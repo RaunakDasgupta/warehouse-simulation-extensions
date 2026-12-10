@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     secret_key: str = "change-me-before-sharing-this-server"
     access_token_minutes: int = 12 * 60
 
+    # --- warehouse simulation -------------------------------------------------------------------------------
+    # The Isaac Sim extensions send this as "Authorization: Bearer ..." to /simulation. Empty: /simulation answers 503 (switched off).
+    warehouse_mission_token: str = ""
+
     # --- imports ---------------------------------------------------------------------------------------------
     # SQLite files for the "SQLite" import source must live inside this folder.
     import_sqlite_dir: str = "./data/import"

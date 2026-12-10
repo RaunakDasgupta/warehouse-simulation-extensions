@@ -1,4 +1,6 @@
 """Orders. The server is the authority on prices and stock: what the browser sends is only used to know *which* products and how many."""
+import hashlib
+import json
 import re
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -13,8 +15,9 @@ from app.models.payment import Payment
 from app.models.product import Product
 from app.models.employee import Employee
 from app.models.user import User
+from app.models.warehouse import JourneyEvent, Load, Mission
 from app.schemas.auth import UserOut
-from app.schemas.order import Address, OrderCreate, OrderLineOut, OrderOut
+from app.schemas.order import Address, LoadOut, OrderCreate, OrderLineOut, OrderOut
 
 
 def parse_code(code: str) -> int:
@@ -31,7 +34,8 @@ def to_out(order: Order) -> OrderOut:
         id=order.code, date=created.astimezone(timezone.utc).date(), channel=order.channel, customer=UserOut(name=order.customer_name, email=order.customer_email),
         shipping=Address(full_name=order.ship_full_name, phone=order.ship_phone, line1=order.ship_line1, line2=order.ship_line2, city=order.ship_city, state=order.ship_state, pin=order.ship_pin),
         items=[OrderLineOut(id=i.product_id, name=i.name, size=i.size, qty=i.qty, price=float(i.unit_price)) for i in order.items],
-        total=float(order.total), step=order.step,
+        total=float(order.total), step=order.step, commitment=order.commitment,
+        loads=[LoadOut(id=l.id, kind=l.kind, state=l.state) for l in order.loads],
     )
 
 
@@ -55,7 +59,13 @@ def _take_stock(product: Product, qty: int) -> None:
             break
 
 
-def create_orders(db: Session, user: User, data: OrderCreate) -> list[Order]:
+def _fingerprint(wanted: dict[str, int], shipping: Address) -> str:
+    """What a checkout asked for: the same cart and address sent again with the same payment is a retry, not a new order."""
+    return hashlib.sha256(json.dumps({"items": sorted(wanted.items()), "shipping": shipping.model_dump()}, sort_keys=True).encode()).hexdigest()
+
+
+def create_orders(db: Session, user: User, data: OrderCreate) -> tuple[list[Order], bool]:
+    """Returns the orders and whether they were made now (False: a retry of a checkout that already succeeded)."""
     # 1. what was asked for: product id -> quantity (the same product listed twice is added up)
     wanted: dict[str, int] = defaultdict(int)
     for group in data.groups:
@@ -63,8 +73,19 @@ def create_orders(db: Session, user: User, data: OrderCreate) -> list[Order]:
             wanted[line.id] += line.qty
     if not wanted:
         raise ApiError(422, "Your cart is empty.")
+    fingerprint = _fingerprint(wanted, data.shipping)
 
-    # 2. the products, locked so two checkouts cannot both take the last unit
+    # 2. the payment must be this customer's and successful; it is locked so two checkouts with it run one after the other
+    payment = db.scalar(select(Payment).where(Payment.ref == data.payment_ref).with_for_update())
+    if payment is None or payment.user_id != user.id or payment.status != "succeeded":
+        raise ApiError(402, "We could not find a successful payment for this order. Pay again.")
+    used = list(db.scalars(select(Order).where(Order.payment_id == payment.id).options(selectinload(Order.items)).order_by(Order.id)))
+    if used:
+        if all(o.request_hash == fingerprint for o in used):
+            return used, False
+        raise ApiError(409, "This payment has already been used for a different order.")
+
+    # 3. the products, locked so two checkouts cannot both take the last unit
     stmt = select(Product).where(Product.id.in_(list(wanted)), Product.deleted_at.is_(None)).options(selectinload(Product.locations)).with_for_update()
     products = {p.id: p for p in db.scalars(stmt)}
     for product_id in wanted:
@@ -75,29 +96,21 @@ def create_orders(db: Session, user: User, data: OrderCreate) -> list[Order]:
         if product.stock < qty:
             raise ApiError(409, f"Only {product.stock} of {product.name} left." if product.stock else f"{product.name} is out of stock.")
 
-    # 3. price it from our own catalog, one order per channel
+    # 4. price it from our own catalog, one order per channel; the payment must be for exactly this total
     by_channel: dict[str, list[tuple[Product, int]]] = defaultdict(list)
     for product_id, qty in wanted.items():
         by_channel[products[product_id].channel].append((products[product_id], qty))
     totals = {channel: sum((p.price * qty for p, qty in lines), Decimal(0)) for channel, lines in by_channel.items()}
-    grand_total = sum(totals.values(), Decimal(0))
-
-    # 4. the payment must be this customer's, successful, unused, and for exactly this total
-    payment = db.scalar(select(Payment).where(Payment.ref == data.payment_ref))
-    if payment is None or payment.user_id != user.id or payment.status != "succeeded":
-        raise ApiError(402, "We could not find a successful payment for this order. Pay again.")
-    if db.scalar(select(Order.id).where(Order.payment_id == payment.id).limit(1)) is not None:
-        raise ApiError(409, "This payment has already been used for an order.")
-    if Decimal(payment.amount) != grand_total:
+    if Decimal(payment.amount) != sum(totals.values(), Decimal(0)):
         raise ApiError(409, "The prices changed after you paid, so the amount no longer matches. Check your cart and pay again.")
 
-    # 5. place the orders and take the stock
+    # 5. place the orders, take the stock, and plan each order's load (a carton for retail, a pallet for bulk) for the warehouse
     made: list[Order] = []
     for channel in ("retail", "bulk"):
         if channel not in by_channel:
             continue
         order = Order(
-            user_id=user.id, payment_id=payment.id, channel=channel, step=0, total=totals[channel],
+            user_id=user.id, payment_id=payment.id, channel=channel, step=0, total=totals[channel], request_hash=fingerprint,
             customer_name=user.name, customer_email=user.email,
             ship_full_name=data.shipping.full_name, ship_phone=data.shipping.phone, ship_line1=data.shipping.line1, ship_line2=data.shipping.line2,
             ship_city=data.shipping.city, ship_state=data.shipping.state, ship_pin=data.shipping.pin,
@@ -107,9 +120,17 @@ def create_orders(db: Session, user: User, data: OrderCreate) -> list[Order]:
             order.items.append(OrderItem(product_id=product.id, name=product.name, size=product.size, unit_price=product.price, qty=qty))
             _take_stock(product, qty)
         db.add(order)
+        db.flush()  # the order id names its load
+        load = Load(id=f"{'CARTON' if channel == 'retail' else 'PALLET'}_{order.id:04d}", order_id=order.id, kind="carton" if channel == "retail" else "pallet")
+        db.add(load)
+        if channel == "retail":  # bulk pallets need no picking mission
+            db.add(Mission(order_id=order.id, load_id=load.id))
+        db.add(JourneyEvent(code=load.id, event="load_planned", detail={"order": order.code}, at=datetime.now(timezone.utc)))
         made.append(order)
     db.commit()
-    return made
+    for order in made:
+        db.refresh(order)  # load the new loads into order.loads
+    return made, True
 
 
 def _get(db: Session, code: str, *, include_deleted: bool = False) -> Order:

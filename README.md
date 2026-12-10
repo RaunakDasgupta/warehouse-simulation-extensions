@@ -47,6 +47,7 @@ Open **http://localhost:8000/docs**. On the first start the API creates the tabl
 | `AUTO_CREATE_SCHEMA` | `true` | Create and update the tables on start. |
 | `SEED_DEMO_DATA` | `true` | Fill an empty database with demo data on start. |
 | `IMPORT_SQLITE_DIR` | `./data/import` | Folder the admin's "SQLite" import source may read from. |
+| `WAREHOUSE_MISSION_TOKEN` | empty | The Bearer token the Isaac Sim warehouse extensions send to `/simulation`. Empty switches `/simulation` off (503). Set the same value where Isaac Sim starts. |
 
 `.env.example` has them all, and any of them can be a normal environment variable instead.
 
@@ -103,10 +104,32 @@ All routes are under `/api/v1`. Errors are always `{ "message": "..." }`.
 | `POST /products/import` | admin | Import rows (what `validate` and `/import/connect` return) |
 | `POST /import/connect` | admin | Read the catalog from PostgreSQL, AWS RDS (PostgreSQL) or SQLite |
 | `POST /payments` | customer | The dummy card gateway, returns a payment `ref` |
-| `POST /orders` | customer | Checkout: needs the `ref`, creates one order per channel |
+| `POST /orders` | customer | Checkout: needs the `ref`, creates one order per channel and its warehouse load. The same checkout sent again returns the same orders (200) |
+| `POST /orders/{id}/cancel` | customer / admin | Cancel: at once before the warehouse starts, `cancelling` while it removes the load, 409 once picked up |
 | `GET /orders` | customer / admin | The customer's own orders, or everyone's for an admin |
 | `PATCH /orders/{id}` | admin | Change the status (step 0 to 3) |
 | `DELETE /orders/{id}`, `POST /orders/{id}/restore` | admin | Soft delete and Undo |
+
+### Warehouse simulation (`/simulation`)
+
+The Isaac Sim extensions (`warehouse.wms` client in warehouse-simulation-extensions) run the warehouse against this API: they poll
+`/simulation/missions/next` for work and report each step back. Every route needs `Authorization: Bearer <WAREHOUSE_MISSION_TOKEN>`.
+The ledger lives in the same database: `sim_runs`, `loads`, `missions`, `slots`, `transports`, `returns`, `sim_effects`,
+`route_revisions`, `journey_events`, plus `orders.commitment` (open, committed, cancelling, cancelled) and `products.quarantined`.
+
+| Area | Routes |
+|---|---|
+| Missions | `GET /status`, `GET /missions/next[?order=]` (claims; 204 if none), `GET`/`PATCH /missions/{id}` |
+| Runs | `POST /runs`, `GET /runs/current`, `POST /runs/current/{start,pause,stop}`, `POST /runs/current/effects`, `.../effects/{key}/verify` |
+| Ports and loads | `GET /slots`, `POST /slots/sync`, `POST /slots/{port}/{reserve,spawn,departure,placement,mark-unknown,reconcile}`, `GET /loads`, `POST /loads/{id}/receipt`, `POST /loads/{id}/discard`, `GET /journeys/{code}` |
+| Stock moves | `GET /transports`, `POST /transports/{replenishment,trolley}`, `POST /transports/{id}/{accept,abort}` |
+| Returns | `GET`/`POST /returns`, `POST /returns/{id}/decision` |
+| Checks | `GET /stock`, `GET /reconciliation` |
+| Route network | `GET /routes/revisions`, `GET /routes/active`, `POST /routes/revisions`, `.../{n}/validation`, `.../{n}/activate` |
+| Demo | `POST /demo/seed` |
+
+A message with an older run's `epoch` is refused (409). Rows two requests can race on are locked (`SELECT ... FOR UPDATE`), so on
+PostgreSQL a cancel, a pickup and a receipt for one order run one after the other. SQLite does not lock rows: use it only for tests.
 
 The server decides what matters:
 

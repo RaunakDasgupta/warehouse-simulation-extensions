@@ -98,7 +98,7 @@ def _place_demo_orders(db: Session, customers: list[User]) -> int:
             payment = Payment(ref=f"PAY_DEMO{placed:04d}", user_id=user.id, amount=total, currency="INR", status="succeeded", card_last4="4242")
             db.add(payment)
             db.commit()
-            made = order_service.create_orders(
+            made, _ = order_service.create_orders(
                 db, user, OrderCreate(shipping=ADDRESSES[address_index], payment_ref=payment.ref, groups=[OrderGroupIn(channel="retail", items=items)]),
             )
             for order in made:

@@ -5,5 +5,6 @@ from app.models.payment import Payment
 from app.models.product import Product, StockLocation
 from app.models.employee import Employee
 from app.models.user import User
+from app.models.warehouse import JourneyEvent, Load, Mission, ReturnRequest, RouteRevision, SideEffect, SimRun, Slot, Transport
 
-__all__ = ["Employee", "ImportJob", "Order", "OrderItem", "Payment", "Product", "StockLocation", "User"]
+__all__ = ["Employee", "ImportJob", "Order", "OrderItem", "Payment", "Product", "StockLocation", "User", "JourneyEvent", "Load", "Mission", "ReturnRequest", "RouteRevision", "SideEffect", "SimRun", "Slot", "Transport"]

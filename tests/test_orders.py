@@ -41,8 +41,11 @@ def test_a_payment_must_match_the_total_belong_to_the_customer_and_be_used_once(
     assert checkout(client, customer, [("r-1", 1)], "PAY_NOPE").status_code == 402
     ref = pay(client, customer, 100).json()["ref"]
     assert checkout(client, other_customer, [("r-1", 1)], ref).status_code == 402  # someone else's payment
-    assert checkout(client, customer, [("r-1", 1)], ref).status_code == 201
-    again = checkout(client, customer, [("r-1", 1)], ref)
+    first = checkout(client, customer, [("r-1", 1)], ref)
+    assert first.status_code == 201
+    retry = checkout(client, customer, [("r-1", 1)], ref)  # the same checkout sent again gets the same orders back
+    assert retry.status_code == 200 and retry.json() == first.json()
+    again = checkout(client, customer, [("r-1", 2)], ref)
     assert again.status_code == 409 and "already been used" in again.json()["message"]
 
 

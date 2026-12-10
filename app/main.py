@@ -18,7 +18,7 @@ log = logging.getLogger("storefront")
 
 DESCRIPTION = "The API behind Everyday Market. Authentication is switched off: every route can be called without logging in."
 
-TAGS = [{"name": n} for n in ("Health", "Customer auth", "Admin auth", "Users", "Products", "Orders", "Payments", "Import sources")]
+TAGS = [{"name": n} for n in ("Health", "Customer auth", "Admin auth", "Users", "Products", "Orders", "Payments", "Import sources", "Warehouse simulation")]
 
 
 @asynccontextmanager

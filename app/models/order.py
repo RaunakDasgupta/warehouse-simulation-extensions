@@ -21,6 +21,11 @@ class Order(Base):
     payment_id: Mapped[int | None] = mapped_column(ForeignKey("payments.id"), index=True)
     channel: Mapped[str] = mapped_column(String(10))
     step: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # open: can be cancelled; committed: the warehouse has it (picked, on a trolley, or received); cancelling: waits for the
+    # warehouse to remove its load; cancelled: stock is back
+    commitment: Mapped[str] = mapped_column(String(12), default="open", server_default="open")
+    # what the checkout asked for, so a retried checkout with the same payment gets the same orders back
+    request_hash: Mapped[str | None] = mapped_column(String(64))
     total: Mapped[Decimal] = mapped_column(Numeric(12, 2))
 
     # who ordered, as of the order (the account's name can change later)
@@ -40,11 +45,13 @@ class Order(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
 
     items: Mapped[list["OrderItem"]] = relationship(back_populates="order", cascade="all, delete-orphan", order_by="OrderItem.id")
+    loads: Mapped[list["Load"]] = relationship(order_by="Load.id", lazy="selectin", viewonly=True)  # noqa: F821 (app.models.warehouse)
 
     __table_args__ = (
         CheckConstraint("step BETWEEN 0 AND 3", name="step_valid"),
         CheckConstraint("channel IN ('retail', 'bulk')", name="channel_valid"),
         CheckConstraint("total >= 0", name="total_not_negative"),
+        CheckConstraint("commitment IN ('open', 'committed', 'cancelling', 'cancelled')", name="commitment_valid"),
     )
 
     @property

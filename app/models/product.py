@@ -28,6 +28,8 @@ class Product(Base):
     # what can be sold now: the available quantity across the product's stock locations
     stock: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     channel: Mapped[str] = mapped_column(String(10), default=RETAIL, server_default=RETAIL)
+    # returned units whose condition is uncertain: not sellable until someone checks them
+    quarantined: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     image: Mapped[str | None] = mapped_column(String(500))
 
     country: Mapped[str | None] = mapped_column(String(60))

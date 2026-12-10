@@ -9,6 +9,7 @@ from app.models.employee import Employee
 from app.models.user import ADMIN, CUSTOMER, User
 from app.schemas.order import OrderCreate, OrderOut, StepUpdate
 from app.services import orders as service
+from app.services import warehouse
 
 router = APIRouter(prefix="/orders", tags=["Orders"])
 AUTH_ERRORS = {k: COMMON_ERRORS[k] for k in (422,)}  # was (401, 403, 422) while auth was on
@@ -31,7 +32,8 @@ def list_orders(
     description=(
         "Creates one order per channel (retail, bulk) that has items. **The server prices the order itself** from its catalog and checks stock; "
         "the names and prices in the request are ignored. `paymentRef` must be a successful payment of this customer (`POST /payments`) for exactly "
-        "the total, and can only be used once. Stock is taken from the products."
+        "the total, and can only be used once: sending the same checkout again returns the same orders (200), a different one is refused (409). "
+        "Stock is taken from the products, and each order gets a load (CARTON_ or PALLET_) for the warehouse."
     ),
     responses=AUTH_ERRORS | {
         402: {"model": ErrorResponse, "description": "No successful payment found for this customer and reference."},
@@ -40,10 +42,31 @@ def list_orders(
 )
 def create_orders(
     data: OrderCreate,
+    response: Response,
     db: Session = Depends(get_db),
     user: User = Depends(acting_as(CUSTOMER)),  # auth disabled, was Depends(require_customer)
 ):
-    return [service.to_out(o) for o in service.create_orders(db, user, data)]
+    orders, new = service.create_orders(db, user, data)
+    if not new:
+        response.status_code = 200  # the same checkout sent again: the orders it already made
+    return [service.to_out(o) for o in orders]
+
+
+@router.post(
+    "/{order_id}/cancel", response_model=OrderOut, response_model_exclude_none=True, summary="Cancel an order",
+    description=(
+        "A customer cancels their own order (an admin any order). Before the warehouse starts, it is cancelled at once and the stock is put "
+        "back (`commitment` cancelled). Once the warehouse has started it becomes `cancelling` until the warehouse removes the load. "
+        "Once picked up, on a trolley or received it can no longer be cancelled (409). Cancelling twice is fine."
+    ),
+    responses=AUTH_ERRORS | NOT_FOUND | {409: {"model": ErrorResponse, "description": "The warehouse already has it."}},
+)
+def cancel_order(
+    order_id: str,
+    db: Session = Depends(get_db),
+    user: User | Employee = Depends(acting_as(CUSTOMER, any_role=True)),
+):
+    return service.to_out(warehouse.cancel(db, order_id, user))
 
 
 @router.patch(
