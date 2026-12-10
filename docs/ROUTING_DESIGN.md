@@ -24,7 +24,7 @@ So the split the user asked for matches the frozen design: **AGVs never improvis
   sends the polyline to Nav2 `FollowPath` (`fleet_worker.authored`); without one Nav2 plans freely (`planner_id="GridBased"`).
 - Nav2 per vehicle (`warehouse.vehicles/config/fleet_nav2_launch.py`): planner `GridBased` = Smac Hybrid-A*,
   `motion_model_for_search` DUBIN for forklifts (forward only), `minimum_turning_radius` 2.0 m pallet / 0.5 m AMRs;
-  controller Regulated Pure Pursuit (`lookahead_dist` 1.5, min 1.2, max 3.0; `allow_reversing` false); local costmap has only an
+  controller Regulated Pure Pursuit (`lookahead_dist` 1.5, min 1.2, max 3.0; `allow_reversing` false) — to be replaced by MPPI (§6); local costmap has only an
   inflation layer (no obstacle layer: lidar is off); map → odom is a static transform (ground-truth pose, no AMCL).
 - `fleet_traffic.py`: capacity-one grants on the actual path corridor (0.5 m cells, radius + 0.6 m tracking margin).
 
@@ -55,7 +55,7 @@ a holding point (TR-16), never improvise.
    `speed_limit` (m/s) and a `direction` where aisles must be one-way for forklifts.
 2. **Optimal lane sequence per mission, computed once per revision.** For every (start node, mission) pair (start = each port,
    charge dock and holding point an AGV can stop at), run Dijkstra on a **turn-expanded graph** (state = (node, incoming edge)),
-   cost = `length / speed_limit` + `turn_cost(angle)` + `junction_penalty` + `reverse_forbidden` (∞). This is the slide 55 cost
+   cost = `length / speed_limit` + `turn_cost(angle)` + `junction_penalty` + `gear_change_cost` (reverse allowed on validated edges, §6). This is the slide 55 cost
    without the congestion term, because fixed routes must not change with traffic.
 3. **Geometry: curvature-feasible path.** Replace the angle-based corner cut with circular fillets of radius ≥ R_min (2.0 m
    pallet, from `TURNING_RADIUS`), plus straight approach segments of ≥ 1 vehicle length into each port so the final heading is
@@ -121,10 +121,18 @@ Two layers:
 - Deadlock test: a forced circular wait is detected within one FMS tick and resolved by reroute/retreat or held with a reason.
 - Throughput: with 3 AMRs on retail + trolley legs, mean leg time with dynamic routing ≤ fixed-shortest routing (A/B replay).
 
-## 6. Decisions to confirm before implementing
+## 6. Decisions (confirmed by the owner 2026-12-11)
 
-1. Stay on Jazzy for Phase 1 (recommended), with `nav2_route` only if it is present in the pixi env.
-2. Forklifts forward-only (current) or allow reverse into pallet ports? Reverse needs validated segments (TR-22) and
-   Reeds-Shepp / RPP `allow_reversing`.
-3. Switch AMR controller from RPP to MPPI (recommended) — needs a tuning session in the live scene.
-4. Target platform for the next live runs: the Windows workstation, or the Linux Brev L40S instance (needs `process.py` port).
+1. **Platform:** Windows 11 workstation, Isaac Sim 6.0.1. `process.py` stays Windows-only; no Linux port.
+2. **ROS:** ROS 2 Jazzy via pixi + Zenoh. Use `nav2_route` only if present in the Jazzy env; the FMS route table does not depend on it.
+3. **Reversing allowed for AGVs and AMRs.**
+   - Route edges carry a `direction` (`forward`, `reverse`, `both`); a reverse segment must be validated like any other (TR-22).
+   - AGV route search is over (node, heading, gear); a gear change costs `gear_change_cost` and only happens at a node.
+   - Offline fallback planner: Smac Hybrid-A* `REEDS_SHEPP` (`reverse_penalty` 2.0, `change_penalty` 0.0 → tune), not `DUBIN`.
+   - AMR global planner: Smac Lattice with `allow_reverse_expansion: true`.
+4. **Controller: MPPI for every vehicle** (replaces Regulated Pure Pursuit).
+   - Forklifts: `motion_model: Ackermann` (`min_turning_r` 2.0 loaded), `vx_min` = −`vx_max`·0.5 (reverse allowed, slower),
+     high `PathAlignCritic` / `PathFollowCritic` weights so the fixed path is followed, `PreferForwardCritic` kept but light,
+     `CostCritic` for obstacles.
+   - AMRs: `motion_model: DiffDrive`, `vx_min` −0.3, `PreferForwardCritic` light, `CostCritic`, `ObstaclesCritic` off.
+   - Tracking targets unchanged (cross-track p95 ≤ 0.10 m AGV); MPPI needs a tuning session in the live scene.
