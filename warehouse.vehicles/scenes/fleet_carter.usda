@@ -1,0 +1,105 @@
+#usda 1.0
+(
+    defaultPrim = "Carter"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "Carter"
+{
+    def Xform "chassis_link"
+    {
+        over "visual" {
+            token visibility = "invisible"
+        }
+        over "sensors" {
+            token visibility = "invisible"
+        }
+
+        def Xform "WarehouseCarter" (
+            prepend references = @./Final_Assembly.usd@</World/Nova_Carter>
+        )
+        {
+            # Source +Y is forward; put its drive axle on the stock chassis axle.
+            double3 xformOp:translate:fleet = (-0.2057, 0, 0)
+            float xformOp:rotateZ:fleet = -90
+            double3 xformOp:scale:fleet = (1.0932180786132812, 1, 1)
+            uniform token[] xformOpOrder = ["xformOp:translate:fleet", "xformOp:rotateZ:fleet", "xformOp:scale:fleet"]
+        }
+
+        def Xform "FrontOptical"
+        {
+            double3 xformOp:translate = (0.134, 0, 0.374)
+            quatd xformOp:orient = (0.5, -0.5, 0.5, -0.5)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+            def Camera "Camera"
+            {
+                # USD looks down -Z with +Y up; ROS optical uses +Z and -Y.
+                float xformOp:rotateX = 180
+                uniform token[] xformOpOrder = ["xformOp:rotateX"]
+                float focalLength = 12
+                float horizontalAperture = 20.955
+                float verticalAperture = 11.7871875
+                float2 clippingRange = (0.03, 100)
+            }
+        }
+    }
+
+    over "wheel_left" {
+        token visibility = "invisible"
+    }
+    over "wheel_right" {
+        token visibility = "invisible"
+    }
+    over "caster_frame_base" {
+        token visibility = "invisible"
+    }
+    over "caster_swivel_left" {
+        token visibility = "invisible"
+    }
+    over "caster_swivel_right" {
+        token visibility = "invisible"
+    }
+    over "caster_wheel_left" {
+        token visibility = "invisible"
+    }
+    over "caster_wheel_right" {
+        token visibility = "invisible"
+    }
+
+    over "Telemetry"
+    {
+        def OmniGraphNode "RenderProduct" (prepend apiSchemas = ["NodeGraphNodeAPI"])
+        {
+            token node:type = "isaacsim.core.nodes.IsaacCreateRenderProduct"
+            int node:typeVersion = 3
+            custom rel inputs:cameraPrim = </Carter/chassis_link/FrontOptical/Camera> (
+                customData = { dictionary omni = { dictionary graph = { string relType = "target" } } }
+            )
+            custom uint inputs:execIn.connect = </Carter/Telemetry/Tick.outputs:tick>
+            custom uint inputs:width = 640
+            custom uint inputs:height = 360
+            custom uint outputs:execOut (customData = { bool isExecution = true })
+            custom token outputs:renderProductPath
+        }
+        def OmniGraphNode "RGB" (prepend apiSchemas = ["NodeGraphNodeAPI"])
+        {
+            token node:type = "isaacsim.ros2.bridge.ROS2CameraHelper"
+            int node:typeVersion = 3
+            custom uint inputs:execIn.connect = </Carter/Telemetry/RenderProduct.outputs:execOut>
+            custom uint64 inputs:context.connect = </Carter/Telemetry/Context.outputs:context>
+            custom token inputs:renderProductPath.connect = </Carter/Telemetry/RenderProduct.outputs:renderProductPath>
+            custom token inputs:type = "rgb"
+            custom string inputs:topicName = "front_camera/image_raw"
+        }
+        def OmniGraphNode "CameraInfo" (prepend apiSchemas = ["NodeGraphNodeAPI"])
+        {
+            token node:type = "isaacsim.ros2.bridge.ROS2CameraInfoHelper"
+            int node:typeVersion = 1
+            custom uint inputs:execIn.connect = </Carter/Telemetry/RenderProduct.outputs:execOut>
+            custom uint64 inputs:context.connect = </Carter/Telemetry/Context.outputs:context>
+            custom token inputs:renderProductPath.connect = </Carter/Telemetry/RenderProduct.outputs:renderProductPath>
+            custom string inputs:topicName = "front_camera/camera_info"
+        }
+    }
+}

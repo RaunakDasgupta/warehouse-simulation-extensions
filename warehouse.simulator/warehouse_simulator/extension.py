@@ -1,0 +1,1139 @@
+"""Native Isaac Sim extension for the AutoStore-to-Nova-Carter mission.
+
+Every visible movement is authored into the live USD stage from Isaac Sim's update
+event stream.  The WMS is only a control/telemetry client; it does not animate the
+carton or robot in the browser.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import json
+import math
+import os
+import queue
+import sys
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import carb
+import omni.ext
+import omni.kit.app
+import omni.timeline
+import omni.ui as ui
+import omni.usd
+from pxr import Gf, Sdf, Usd, UsdGeom
+from forklift_nav2.runtime import VehicleRuntime
+from forklift_nav2.process import RosProcess
+import warehouse_fms
+from warehouse_fms import FmsDispatch
+from warehouse_stations.runtime import StationRuntime
+from warehouse_stations.workflow import StationWorkflow
+from warehouse_wms import WmsClient
+
+
+def _load_sibling(filename, module_name):
+    # Loaded by path so the modules also work when this file is imported outside its package.
+    spec = importlib.util.spec_from_file_location(module_name, Path(__file__).with_name(filename))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+run_control = _load_sibling("run_control.py", "warehouse_simulator_run_control")
+load_spawn = _load_sibling("load_spawn.py", "load_spawn")  # station_flow imports it by this name
+station_flow = _load_sibling("station_flow.py", "station_flow")
+setup_view = _load_sibling("setup_view.py", "warehouse_simulator_setup_view")
+route_editor = _load_sibling("route_editor.py", "warehouse_simulator_route_editor")
+lidar_guard = _load_sibling("lidar_guard.py", "warehouse_simulator_lidar_guard")
+sim_commissioning = _load_sibling("sim_commissioning.py", "warehouse_simulator_sim_commissioning")
+
+TABS = ("Setup", "Overview", "Fleet", "Loads", "Stations", "Diagnostics", "WMS", "FMS", "Vehicles")
+
+EXTENSION_TITLE = "Warehouse Simulator"
+
+
+def discover_fleet(stage):
+    """Describe composed records, not station capacity or live ROS status."""
+    def children(group):
+        prim = stage.GetPrimAtPath("/World/Fleet/" + group)
+        return prim.GetChildren() if prim else []
+
+    def targets(prim, field):
+        rel = prim.GetRelationship("warehouse:" + field)
+        return [str(p) for p in rel.GetTargets()] if rel else []
+
+    def attribute(prim, field):
+        attr = prim.GetAttribute("warehouse:" + field)
+        return attr.Get() if attr else None
+
+    def flag(value):
+        return ("yes" if value else "no") if type(value) is bool else "not authored"
+
+    def binding(prim, name):
+        paths = targets(prim, name)
+        if len(paths) != 1:
+            return "Missing or ambiguous binding"
+        target = stage.GetPrimAtPath(paths[0])
+        return paths[0] if target and target.IsActive() and target.IsDefined() else f"{paths[0]} (unresolved)"
+
+    routes = children("Missions")
+    sources = {p for route in routes for p in targets(route, "source")}
+    destinations = {p for route in routes for p in targets(route, "destination")}
+    records = []
+    for port in children("Ports"):
+        path = str(port.GetPath())
+        spawn = attribute(port, "allowsNewLoad")
+        roles = []
+        if path in sources:
+            roles.append("Source release" if spawn is True else "Existing-load handoff" if spawn is False else "Source")
+        if path in destinations:
+            roles.append("Delivery")
+        records.append(("Port", path, f"Use: {', '.join(roles) or 'No bound leg'}\n"
+                        f"Allows new load: {flag(spawn)}   |   Docking validated: "
+                        f"{flag(attribute(port, 'dockingValidated'))}\nStation: {binding(port, 'station')}\n"
+                        "This is a vehicle approach marker, not a load placement or occupancy reading."))
+    for vehicle in children("Vehicles"):
+        records.append(("Vehicle", str(vehicle.GetPath()), f"Role: {attribute(vehicle, 'role') or 'not authored'}"
+                        f"   |   Namespace: {attribute(vehicle, 'rosNamespace') or 'not authored'}\n"
+                        f"Robot: {binding(vehicle, 'robot')}\n"
+                        f"Dispatch approval authored: {flag(attribute(vehicle, 'dispatchReady'))}"))
+    return records
+
+
+class WarehouseSimulatorExtension(omni.ext.IExt):
+    """Drive the real USD prims and publish their actual poses to the WMS."""
+
+    def on_startup(self, ext_id: str) -> None:
+        self._ext_id = ext_id
+        self._settings = carb.settings.get_settings()
+        self._usd = omni.usd.get_context()
+        self._timeline = omni.timeline.get_timeline_interface()
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="warehouse-isaac")
+        self._reports: list[Future[Any]] = []
+        self._worker: RosProcess | None = None
+        self._finishing = False
+        self._update_sub = omni.kit.app.get_app().get_update_event_stream().create_subscription_to_pop(
+            self._on_update, name="warehouse.simulator.update"
+        )
+        self._stage_event_sub = self._usd.get_stage_event_stream().create_subscription_to_pop(
+            self._on_stage_event, name="warehouse.simulator.stage"
+        )
+        self._stage: Usd.Stage | None = None
+        self._config: dict[str, Any] = {}
+        self._mission: dict[str, Any] | None = None
+        self._elapsed = 0.0
+        self._running = False
+        self._paused = False
+        self._ready = False
+        self._poll_elapsed = 0.0
+        self._pose_update_elapsed = 0.0
+        self._poll_future: Future[Any] | None = None
+        self._nav_future: Future[Any] | None = None
+        self._worker_failed = False
+        self._awaiting_nav2 = False
+        self._ros_mode = False
+        self._update_failed = False
+        self._expected_scene_name = ""
+        self._scene_path: Path | None = None
+        self._last_status = "initializing"
+        self._fleet_scene = False
+        self._run: dict[str, Any] | None = None
+        self._run_error: str | None = None
+        self._run_future: Future[Any] | None = None
+        self._run_pending = "refresh"
+        self._run_notice = None
+        self._run_elapsed = 99.0
+        self._slots: list[dict[str, Any]] = []
+        self._loads: list[dict[str, Any]] = []
+        self._slots_synced = False
+        self._station_error: str | None = None
+        self._station_future: Future[Any] | None = None
+        self._station_elapsed = 99.0
+        self._spawn: dict[str, Any] | None = None
+        self._spawn_message = ""
+        self._draft = None
+        self._route_outcome = None
+        self._route_history: list[dict[str, Any]] = []
+        self._route_future: Future[Any] | None = None
+        self._route_job = ""
+        self._route_message = ""
+        self._wms = WmsClient(self._api_url)
+        from warehouse_ui import hub
+
+        hub.register("Simulator", self)
+        self._fms = FmsDispatch()
+        self._vehicles = VehicleRuntime(self)
+        self._stations = StationRuntime(self)
+        self._window: ui.Window | None = None
+        self._status_label: ui.Label | None = None
+        self._progress_label: ui.Label | None = None
+        self._build_ui()
+        self._load_task = asyncio.ensure_future(self._load_stage())
+        carb.log_info("[warehouse.simulator] Simulation extension started")
+
+    def on_shutdown(self) -> None:
+        from warehouse_ui import hub
+
+        hub.unregister("Simulator", self)
+        self._stop_fleet()
+        if self._worker:
+            self._cancel_worker()
+        self._update_sub = None
+        self._stage_event_sub = None
+        if self._load_task and not self._load_task.done():
+            self._load_task.cancel()
+        self._load_task = None
+        if self._executor:
+            self._executor.shutdown(wait=False, cancel_futures=True)
+        self._window = None
+        self._stage = None
+
+    def _cancel_worker(self) -> None:
+        worker, self._worker = self._worker, None
+        if worker is None:
+            return
+        if worker.process.poll() is not None:
+            worker.close()
+            self._timeline.pause()
+            return
+        try:
+            worker.send("cancel")
+        except (BrokenPipeError, OSError, RuntimeError) as error:
+            carb.log_warn(f"[warehouse.simulator] Carter cancellation request: {error}")
+        asyncio.ensure_future(self._await_worker_shutdown(worker))
+
+    async def _await_worker_shutdown(self, worker: RosProcess) -> None:
+        deadline = time.monotonic() + 35
+        try:
+            while worker.process.poll() is None and time.monotonic() < deadline:
+                await asyncio.sleep(0.1)
+            if worker.process.poll() not in (0, 1, 130):
+                carb.log_error("[warehouse.simulator] Carter shutdown unconfirmed; inspect Nav2 before resuming")
+        finally:
+            self._timeline.pause()
+            worker.close()
+
+    def _build_ui(self) -> None:
+        # The Kit widgets load here, not at import, so the plain-Python logic stays importable without Kit.
+        self._view = _load_sibling("window.py", "warehouse_simulator_window")
+        self._setup_view, self._run_control, self._route_editor, self._load_spawn = setup_view, run_control, route_editor, load_spawn
+        self._fleet_details = SimpleNamespace(text="")
+        self._view.build(self, EXTENSION_TITLE, TABS)
+
+    def _open_prepared_scene(self) -> None:
+        if self._scene_path is not None and not (self._load_task and not self._load_task.done()):
+            asyncio.ensure_future(self._usd.open_stage_async(str(self._scene_path)))
+            self._set_ui(f"Opening {self._scene_path.name}…", "")
+
+    def _rebuild_footer(self) -> None:
+        frame = getattr(self, "_footer_frame", None)
+        if frame is not None:
+            frame.rebuild()
+
+    async def _load_stage(self) -> None:
+        try:
+            await self._prepare_stage()
+        except (OSError, ValueError, KeyError, RuntimeError) as error:
+            self._set_ui(f"Mission setup failed: {error}", "0%")
+            carb.log_error(f"[warehouse.simulator] Mission setup failed: {error}")
+
+    async def _prepare_stage(self) -> None:
+        configured_scene = self._settings.get_as_string("/exts/warehouse.simulator/scenePath")
+        configured_config = self._settings.get_as_string("/exts/warehouse.simulator/configPath")
+        self._set_ui("Loading Final_Assembly.usd...", "0%")
+        default_scene = "Final_Assembly.usd"
+        current_stage = self._usd.get_stage()
+        attach = self._settings.get_as_bool("/exts/warehouse.simulator/attachToCurrentStage")
+        current_path = Path(current_stage.GetRootLayer().realPath) if current_stage else None
+        if configured_scene:
+            scene_path = Path(configured_scene).resolve(strict=True)
+        elif attach and current_path and current_path.name.lower() == default_scene.lower():
+            scene_path = current_path
+        else:
+            scene_path = Path(__file__).resolve().parents[1] / default_scene
+        self._scene_path = scene_path.resolve()
+        self._expected_scene_name = scene_path.name.lower()
+        self._config_path = (Path(configured_config) if configured_config else
+                             Path(__file__).resolve().parents[1] / "config" / "fulfillment_mission.json")
+        deadline = time.monotonic() + 120
+        while True:
+            current_stage = self._usd.get_stage()
+            if attach and current_stage and Path(current_stage.GetRootLayer().realPath) == self._scene_path:
+                self._stage = current_stage
+                break
+            ok, error = await self._usd.open_stage_async(str(scene_path.resolve()))
+            if ok:
+                self._stage = self._usd.get_stage()
+                break
+            if error != "UsdContext busy" or time.monotonic() >= deadline:
+                raise RuntimeError(f"Could not open {scene_path}: {error}")
+            await asyncio.sleep(0.5)
+        if self._stage is None:
+            self._set_ui("Scene load failed", "0%")
+            carb.log_error(f"[warehouse.simulator] Could not open {scene_path}")
+            return
+        # Runtime references, graph settings, and animation transforms belong
+        # in the anonymous session layer. Final_Assembly.usd stays untouched.
+        self._stage.SetEditTarget(self._stage.GetSessionLayer())
+        self._fleet_scene = bool(self._stage.GetPrimAtPath("/World/Fleet"))
+        self._lidar_note = ""
+        if self._fleet_scene:
+            lidar_guard.suspend_map_tf(self._stage)  # each Nav2 stack publishes map -> odom itself
+        if self._fleet_scene and not self._settings.get_as_bool("/exts/warehouse.simulator/enableLidar"):
+            self._lidar_note = lidar_guard.describe(lidar_guard.suspend_lidar(self._stage))
+            if self._lidar_note:
+                carb.log_warn(f"[warehouse.simulator] {self._lidar_note}")
+        self._tab_row_visible = self._fleet_scene
+        self._view.set_mode(self, self._fleet_scene)
+        self._apply_tab()
+        self._window.height = 860 if self._fleet_scene else 300
+        self._subtitle.text = ("warehouse.simulator   |   Fleet setup   |   Motion owner: FMS" if self._fleet_scene
+                               else "warehouse.simulator   |   AutoStore → Nova Carter native USD mission")
+        if self._fleet_scene:
+            # The fleet scene owns its rigs and clock. Do not claim a retail order
+            # with the legacy single-Carter workflow or install a second rig.
+            self._ready = False
+            self._refresh_setup()
+            bridge_enabled = await self._enable_ros2_bridge()
+            if not bridge_enabled:
+                self._subtitle.text = "warehouse.simulator   |   Fleet setup   |   ROS 2 Bridge unavailable; scene discovery only"
+            return
+        if not await self._enable_ros2_bridge():
+            self._set_ui("ROS 2 Bridge could not be enabled", "0%")
+            carb.log_error("[warehouse.simulator] isaacsim.ros2.bridge is required for wheel control")
+            return
+        self._config = json.loads(self._config_path.read_text(encoding="utf-8"))
+        self._vehicles.install_articulated_carter()
+        await omni.kit.app.get_app().next_update_async()
+        self._ros_mode = self._stage.GetPrimAtPath(Sdf.Path(self._config["ros_robot_prim"])).IsValid()
+        self._stations.ensure_prims()
+        # Enabling the extension must be passive.  Do not switch cameras or
+        # author moving transforms until a new queued order is claimed.
+        self._timeline.pause()
+        if not self._api_url() or not os.environ.get("WAREHOUSE_MISSION_TOKEN"):
+            raise ValueError("Set the storefront API URL and WAREHOUSE_MISSION_TOKEN before enabling missions")
+        self._ready = True
+        self._set_ui("Ready — waiting for a WMS mission", "0%")
+        if self._settings.get_as_bool("/exts/warehouse.simulator/autoRun"):
+            self._poll_elapsed = 999.0
+
+    def _refresh_setup(self):
+        stage = self._usd.get_stage()
+        if not stage or stage != self._stage:
+            self._records = []
+            self._selected_prim = None
+            self._fleet_details.text = ""
+            self._set_ui("Stage changed; waiting for warehouse setup", "")
+        else:
+            self._records = discover_fleet(stage)
+            if self._selected_prim not in {record[1] for record in self._records}:
+                self._selected_prim = self._records[0][1] if self._records else None
+            self._inspect_fleet_routes()
+        self._setup_frame.rebuild()
+        self._rebuild_footer()
+        self._render_run()
+
+    def _setup_ready(self) -> bool:
+        kinds = {kind for kind, _, _ in self._records}
+        return "Port" in kinds and len(kinds) > 1
+
+    def _run_action(self, action: str) -> None:
+        if self._run_future is None:
+            if action == "initialize" and getattr(self, "_stage", None) is not None and getattr(self, "_fleet_scene", False):
+                state = sim_commissioning.status(self._stage)
+                if not any(row["ready"] for row in state["vehicles"].values()):
+                    sim_commissioning.apply(self._stage)  # nothing was set by hand: derive the flags from the scene, so Start can follow
+                    self._refresh_setup()  # the docking preflight and the Fleet tab show the new flags at once
+            if action == "start" and (self._run or {}).get("state") == "ready":
+                try:
+                    self._prepare_fleet()
+                except (ValueError, RuntimeError, OSError) as error:
+                    self._run_notice = run_control.action_notice(action, error=str(error))
+                    self._render_run()
+                    return
+            self._run_pending = action
+            self._run_notice = run_control.action_notice(action, pending=True)
+            self._run_future = self._executor.submit(self._call_run_api, action)
+            self._render_run()
+
+    def _vehicles_page(self):
+        from warehouse_ui import hub
+
+        return hub.get("Vehicles")
+
+    def _prepare_fleet(self) -> None:
+        """First Start of a run: flags (unless the operator set them), scoped controls on the stopped timeline, then the Nav2 stacks."""
+        vehicles = self._vehicles_page()
+        if vehicles is None or not hasattr(vehicles, "commission_all"):
+            raise ValueError("The Vehicles extension is not available, so no vehicle can be commissioned")
+        if not self._timeline.is_stopped():
+            raise ValueError("Stop the timeline before the first Start: the controls are installed on a stopped timeline")
+        state = sim_commissioning.status(self._stage)
+        if not any(row["ready"] for row in state["vehicles"].values()):
+            sim_commissioning.apply(self._stage)  # nothing was set by hand: derive the flags from the scene
+        self._run_message = vehicles.commission_all(strict=True)
+        self._run_message += " | " + vehicles.start_stacks()
+        self._setup_frame.rebuild()
+
+    def _stop_fleet(self) -> None:
+        vehicles = self._vehicles_page()
+        if vehicles is not None and hasattr(vehicles, "stop_stacks"):
+            vehicles.stop_stacks()
+
+    def _commission_summary(self, head: str) -> str:
+        state = sim_commissioning.status(self._stage)
+        ready = sum(1 for row in state["vehicles"].values() if row["ready"])
+        ports = sum(1 for row in state["ports"].values() if row["valid"])
+        return f"{head}: {ready}/{len(state['vehicles'])} vehicles ready, {ports}/{len(state['ports'])} ports docking-validated"
+
+    def _commission_auto(self) -> None:
+        sim_commissioning.apply(self._stage)
+        self._run_notice = run_control.Chip(self._commission_summary("Commissioned (simulation)"), True)
+        self._refresh_setup()
+
+    def _commission_clear(self) -> None:
+        sim_commissioning.clear(self._stage)
+        self._run_notice = run_control.Chip(self._commission_summary("Commissioning cleared"), True)
+        self._refresh_setup()
+
+    def _set_vehicle_ready(self, name, ready) -> None:
+        try:
+            sim_commissioning.set_vehicle(self._stage, name, bool(ready))
+        except ValueError as error:
+            self._run_notice = run_control.Chip(f"{name}: {error}", False)
+        self._refresh_setup()
+
+    def _set_port_validated(self, name, valid) -> None:
+        try:
+            sim_commissioning.set_port(self._stage, name, bool(valid))
+        except ValueError as error:
+            self._run_notice = run_control.Chip(f"{name}: {error}", False)
+        self._refresh_setup()
+
+    def spawn_scene_object(self, port: str, code: str) -> bool:
+        """Called by the FMS for a replenishment pallet (no load row, so no ledger step): make its scene object at the source if the spot is
+        free. True once the object exists; False while something else stands there."""
+        if not getattr(self, "_fleet_scene", False) or self._stage is None:
+            return False
+        if code in load_spawn.scene_loads(self._stage):
+            return True
+        if load_spawn.occupants(self._stage, port):
+            return False
+        load_spawn.spawn_load(self._stage, port, code, [])
+        return True
+
+    def request_spawn(self, port: str, load_id: str) -> bool:
+        """Called by the FMS: create the object of `load_id` at its source. False while another creation is in progress."""
+        if not getattr(self, "_fleet_scene", False) or self._spawn is not None:
+            return False
+        self._start_spawn(port, load_id)
+        return self._spawn is not None
+
+    def _discover(self) -> None:
+        """Discover & Validate: reread the scene and the run state, and say what was found."""
+        self._refresh_setup()
+        stage = self._stage
+        if stage is not None and getattr(self, "_fleet_scene", False):
+            counts = self._setup_view.summary(stage)
+            checks = self._setup_view.chips(stage)[:-1]
+            self._run_notice = run_control.discover_notice(counts["vehicles"], counts["access_points"], checks)
+        self._run_elapsed = 99.0
+        self._render_run()
+
+    def _call_run_api(self, action: str) -> tuple[str, dict[str, Any] | None]:
+        # Runs on the worker thread: network and file reads never block the Kit thread.
+        if action == "refresh":
+            return action, self._wms.current_run()
+        if action == "initialize":
+            config_dir = Path(__file__).resolve().parents[1] / "config"
+            manifest, scene = run_control.checkpoint_fingerprints(self._scene_path, config_dir)
+            return action, self._wms.create_run(manifest, scene)
+        return action, self._wms.run_action("stop" if action == "reset" else action)
+
+    def _poll_run(self, dt: float) -> None:
+        self._run_elapsed += dt
+        future = self._run_future
+        if future is not None:
+            if not future.done():
+                return
+            self._run_future = None
+            self._run_elapsed = 0.0
+            pending, self._run_pending = self._run_pending, "refresh"
+            try:
+                action, run = future.result()
+                self._run, self._run_error = run, None
+                if pending != "refresh":
+                    self._run_notice = run_control.action_notice(pending, run)
+                self._sync_timeline(action)
+                if action in ("stop", "reset"):
+                    self._stop_fleet()
+            except Exception as error:
+                if pending == "refresh":
+                    self._run_error = str(error)
+                else:
+                    self._run_notice = run_control.action_notice(pending, error=str(error))
+                    carb.log_warn(f"[warehouse.simulator] {pending} failed: {error}")
+            self._render_run()
+        elif self._run_elapsed >= 2.0 and self._api_url():
+            self._run_elapsed = 0.0
+            self._run_pending = "refresh"
+            self._run_future = self._executor.submit(self._call_run_api, "refresh")
+
+    def _sync_timeline(self, action: str) -> None:
+        # Simulation time follows the run: it plays only while the run is running.
+        state = (self._run or {}).get("state")
+        if action == "start" and state == "running":
+            self._timeline.play()
+        elif state in ("paused", "recovery_hold", "stopped", None) and self._timeline.is_playing():
+            self._timeline.pause()
+
+    def _render_run(self) -> None:
+        if not getattr(self, "_fleet_scene", False) or not hasattr(self, "_run_label"):
+            return
+        enabled = run_control.controls(self._run, self._setup_ready())
+        self._initialize_button.enabled = enabled.initialize
+        self._start_button.enabled = enabled.start
+        self._start_button.text = enabled.start_label
+        self._pause_run_button.enabled = enabled.pause
+        self._stop_button.enabled = enabled.stop
+        self._reset_run_button.enabled = enabled.reset
+        error = self._run_error or (None if self._api_url() else "storefront API URL is not set")
+        chip = run_control.run_chip(self._run, error)
+        notice = self._run_notice
+        text = f"{chip.label}   |   {notice.label}" if notice else chip.label  # the run state comes first: a long notice must not push it off the line
+        ok = notice.ok and chip.ok if notice else chip.ok
+        self._run_label.text = ("● " if ok else "○ ") + text
+        view = getattr(self, "_view", None)
+        if view is not None:
+            self._run_label.style = view.run_colors(ok)
+
+    def _set_tab(self, name):
+        self._tab_name = name
+        self._apply_tab()
+        self._tab_row.rebuild()
+        self._setup_frame.rebuild()
+
+    def _apply_tab(self):
+        self._view.show_tab(self)
+
+    def _selected_port(self):
+        prefix = "/World/Fleet/Ports/"
+        path = self._selected_prim or ""
+        return path[len(prefix):] if path.startswith(prefix) else None
+
+    def _station_call(self, ports):
+        # Worker thread: register the scene's ports once, then read the slot ledger, the loads and the route revisions.
+        if ports is not None:
+            self._wms.sync_slots(ports)
+        return self._wms.slots() or [], self._wms.loads() or [], self._wms.route_history() or []
+
+    def _config_dir(self):
+        return Path(__file__).resolve().parents[1] / "config"
+
+    def _load_route_draft(self):
+        try:
+            self._draft = route_editor.load_draft(self._config_dir() / route_editor.DRAFT_FILE)
+            self._route_message = (f"Loaded {self._draft.nodes} nodes, {self._draft.edges} lanes and "
+                                   f"{self._draft.junctions} controlled junctions from {route_editor.DRAFT_FILE}")
+        except Exception as error:
+            self._route_message = f"Could not load the draft: {error}"
+        self._setup_frame.rebuild()
+
+    def _validate_route(self):
+        if self._route_future is not None or self._stage is None:
+            return
+        self._load_route_draft()  # always check the file as it is now, so an edit is never validated by an old result
+        if self._draft is None:
+            return
+        try:
+            prepared = route_editor.prepare(self._stage)
+        except Exception as error:
+            self._route_message = f"Cannot validate: {error}"
+            self._setup_frame.rebuild()
+            return
+        self._route_job = "validate"
+        self._route_future = self._executor.submit(route_editor.run, self._draft, prepared)
+        self._route_message = "Validating against the scene's docking poses and the occupancy map…"
+        self._setup_frame.rebuild()
+
+    def _save_call(self, draft):
+        revision = self._wms.save_route(draft.network, draft.hash)
+        self._wms.validate_route(revision["number"], draft.hash, True, [])  # only a passed validation can be saved
+        return revision
+
+    def _save_route(self):
+        draft, outcome = self._draft, self._route_outcome
+        if self._route_future is not None or draft is None:
+            return
+        if not route_editor.controls(draft.hash, outcome, self._route_history).save:
+            return
+        self._route_job = "save"
+        self._route_future = self._executor.submit(self._save_call, draft)
+        self._route_message = "Saving the validated draft as a revision…"
+        self._setup_frame.rebuild()
+
+    def _poll_route(self):
+        future = self._route_future
+        if future is None or not future.done():
+            return
+        self._route_future, job = None, self._route_job
+        try:
+            result = future.result()
+            if job == "validate":
+                self._route_outcome = result
+                self._route_message = "Validation passed" if result.passed else f"Validation failed with {len(result.issues)} issue(s)"
+            else:
+                self._route_message = f"Saved as revision {result['number']} (draft). Activate it from the FMS console when the fleet is clear."
+                self._station_elapsed = 99.0
+        except Exception as error:
+            self._route_message = f"Route {job} failed: {error}"
+        self._setup_frame.rebuild()
+
+    def _poll_station(self, dt):
+        self._station_elapsed += dt
+        self._poll_route()
+        if self._spawn is not None:
+            self._advance_spawn()
+        future = self._station_future
+        if future is not None:
+            if not future.done():
+                return
+            self._station_future = None
+            self._station_elapsed = 0.0
+            try:
+                self._slots, self._loads, self._route_history = future.result()
+                self._slots_synced, self._station_error = True, None
+            except Exception as error:
+                self._station_error = str(error)
+            self._setup_frame.rebuild()
+        elif self._station_elapsed >= 3.0 and self._api_url() and self._stage is not None:
+            self._station_elapsed = 0.0
+            ports = None if self._slots_synced else setup_view.ports_payload(self._stage)
+            self._station_future = self._executor.submit(self._station_call, ports)
+
+    def _start_spawn(self, port, load_id=None):
+        run = self._run if (self._run or {}).get("state") in ("running", "paused") else None
+        if self._spawn is not None or (self._run or {}).get("state") == "recovery_hold":
+            return
+        if load_id:  # the FMS names the load it needs (a pallet or a carton, whichever its journey calls for)
+            load = next((row for row in self._loads if row.get("id") == load_id and row.get("state") == "planned"), None)
+        else:
+            load = setup_view.next_planned_load(self._stage, port, self._loads)
+        if load is None:
+            self._spawn_message = f"No planned load can be created at {port}."
+            self._setup_frame.rebuild()
+            return
+        digits = "".join(ch for ch in str(load.get("orderId", "")) if ch.isdigit())
+        epoch, mission = (run["epoch"] if run else None), int(digits or 0)
+        job = {"port": port, "load": load["id"], "contents": load.get("contents", []), "epoch": epoch, "phase": "reserve"}
+        job["future"] = self._executor.submit(station_flow.reserve_and_journal, self._wms, port, load["id"], epoch, mission)
+        self._spawn, self._spawn_message = job, f"Reserving {port} for {load['id']}…"
+        self._setup_frame.rebuild()
+
+    def _advance_spawn(self):
+        job = self._spawn
+        if not job["future"].done():
+            return
+        try:
+            result = job["future"].result()
+            if job["phase"] == "reserve":
+                if result is not None:  # the source is occupied: the load waits
+                    self._finish_spawn(f"{job['load']} waits: {result.detail}")
+                    return
+                try:  # the scene edit happens here, on the Kit thread
+                    job["outcome"] = station_flow.create_in_scene(self._stage, job["port"], job["load"], job["contents"])
+                    created = True
+                except Exception as error:
+                    job["error"], created = str(error), False
+                job["phase"] = "confirm"
+                job["future"] = self._executor.submit(
+                    station_flow.confirm, self._wms, job["port"], job["load"], job["epoch"], created)
+                return
+            if "error" in job:
+                self._finish_spawn(f"Could not create {job['load']}: {job['error']}")
+            else:
+                self._finish_spawn(f"{job['load']} {job['outcome'].status.replace('_', ' ')} at {job['port']}")
+        except Exception as error:
+            self._finish_spawn(f"Creating {job['load']} failed: {error}")
+
+    def _finish_spawn(self, message):
+        self._spawn, self._spawn_message, self._station_elapsed = None, message, 99.0
+        self._setup_frame.rebuild()
+
+    def _build_setup(self):
+        stage = self._stage
+        if stage is None or not getattr(self, "_fleet_scene", False):
+            return
+        with ui.VStack(spacing=10, height=0):
+            self._view.tab(self, stage)
+
+    def _choose_record(self, model, item):
+        index = model.get_item_value_model().as_int
+        if 0 <= index < len(self._records):
+            self._selected_prim = self._records[index][1]
+            self._setup_frame.rebuild()
+
+    def _select_in_scene(self):
+        stage = self._usd.get_stage()
+        if (stage and stage == self._stage and self._selected_prim
+                and stage.GetPrimAtPath(self._selected_prim)):
+            self._usd.get_selection().set_selected_prim_paths([self._selected_prim], True)
+        else:
+            self._refresh_setup()
+
+    def _inspect_fleet_routes(self) -> None:
+        group = self._stage.GetPrimAtPath("/World/Fleet/Missions")
+        routes = group.GetChildren() if group else []
+        details = []
+        ready = 0
+        for route in routes:
+            name = route.GetName()
+            bindings = (route.GetRelationship("warehouse:" + side) for side in ("source", "destination"))
+            ends = [binding.GetTargets() if binding else [] for binding in bindings]
+            label = (f"{name}: {ends[0][0].name} → {ends[1][0].name}"
+                     if all(len(targets) == 1 for targets in ends) else name)
+            try:
+                plan = self._fms.preflight_route(self._stage, name, time_code=Usd.TimeCode.Default(), map_frame="map")
+            except ValueError as error:
+                details.append(f"{label}\n  {error}")
+            else:
+                enabled = [v["vehicle_id"] for v in plan["vehicles"] if v["dispatch_ready"]]
+                details.append(f"{label}\n  Ports validated; "
+                               + (", ".join(enabled) if enabled else "no vehicle commissioned"))
+                ready += 1
+        self._fleet_details.text = "\n".join(details) or "No fleet transport legs discovered."
+        self._set_ui("Phase 1 transport legs — no motion commands sent" + (" | lidar off" if getattr(self, "_lidar_note", "") else ""),
+                     f"Docking preflight: {ready}/{len(routes)} passed")
+
+    async def _enable_ros2_bridge(self) -> bool:
+        """Enable the built-in bridge after Kit and the viewport have settled."""
+        app = omni.kit.app.get_app()
+        manager = app.get_extension_manager()
+        if manager.is_extension_enabled("isaacsim.ros2.bridge"):
+            return True
+        if not self._fleet_scene:
+            self._set_ui("Enabling ROS 2 Bridge...", "0%")
+        for _ in range(5):
+            await app.next_update_async()
+        try:
+            manager.set_extension_enabled_immediate("isaacsim.ros2.bridge", True)
+        except Exception as error:
+            carb.log_error(f"[warehouse.simulator] ROS 2 Bridge enable failed: {error}")
+            return False
+        for _ in range(3):
+            await app.next_update_async()
+        return bool(manager.is_extension_enabled("isaacsim.ros2.bridge"))
+
+    def _set_attribute(self, prim_path: str, attribute_name: str, value: Any) -> None:
+        assert self._stage is not None
+        prim = self._stage.GetPrimAtPath(Sdf.Path(prim_path))
+        if not prim.IsValid():
+            return
+        attribute = prim.GetAttribute(attribute_name)
+        if attribute:
+            attribute.Set(value)
+
+    def _on_stage_event(self, event: Any) -> None:
+        if int(event.type) != int(omni.usd.StageEventType.OPENED) or not self._expected_scene_name:
+            return
+        current_stage = self._usd.get_stage()
+        if current_stage is None:
+            return
+        current_name = Path(current_stage.GetRootLayer().identifier).name.lower()
+        if current_stage == self._stage:
+            return
+        if self._load_task and not self._load_task.done():
+            return
+        self._ready = False
+        self._running = False
+        self._awaiting_nav2 = False
+        self._timeline.pause()
+        if self._worker:
+            self._cancel_worker()
+        self._set_ui("Checking warehouse stage...", "0%")
+        carb.log_info(f"[warehouse.simulator] Stage changed: {current_name}")
+        self._load_task = asyncio.ensure_future(self._load_stage())
+
+    def _set_mission_camera(self) -> None:
+        assert self._stage is not None
+        camera_path = f"{self._config['simulation_root']}/MissionCamera"
+        camera = UsdGeom.Camera.Define(self._stage, camera_path)
+        # Frame the complete operational final warehouse at startup.  The
+        # former roof close-up made the full scene look identical to ROS Lite.
+        camera.CreateFocalLengthAttr(28.0)
+        camera.CreateClippingRangeAttr(Gf.Vec2f(0.1, 10000.0))
+        eye = Gf.Vec3d(105.0, 5.0, 175.0)
+        target = Gf.Vec3d(-34.0, -159.0, 3.0)
+        matrix = Gf.Matrix4d(1.0).SetLookAt(eye, target, Gf.Vec3d(0.0, 0.0, 1.0)).GetInverse()
+        UsdGeom.Xformable(camera).MakeMatrixXform().Set(matrix)
+        try:
+            from omni.kit.viewport.utility import get_active_viewport
+
+            viewport = get_active_viewport()
+            if viewport:
+                viewport.camera_path = Sdf.Path(camera_path)
+        except Exception as error:
+            carb.log_warn(f"[warehouse.simulator] Could not select mission camera: {error}")
+
+    def _run_from_ui(self) -> None:
+        if self._stage and self._stage.GetPrimAtPath("/World/Fleet"):
+            self._inspect_fleet_routes()
+            return
+        if not self._ready:
+            self._set_ui("Scene is still loading", "0%")
+            return
+        if self._running or self._awaiting_nav2 or self._finishing or self._update_failed:
+            return
+        self._poll_elapsed = 1.0
+        self._poll_api()
+
+    def _start_mission(self, mission: dict[str, Any]) -> None:
+        if not self._ready:
+            return
+        self._mission = mission
+        self._last_status = "mission_claimed"
+        self._elapsed = 0.0
+        self._poll_elapsed = 0.0
+        self._pose_update_elapsed = 999.0
+        self._paused = False
+        self._awaiting_nav2 = False
+        self._nav_future = None
+        self._worker_failed = False
+        self._running = True
+        # AutoStore uses lightweight USD motion while paused. Playback begins
+        # only after handoff, when Carter's wheel Action Graph takes control.
+        self._reset_ros_robot()
+        self._apply_pose(0.0)
+        self._set_ui("Mission started in Isaac Sim", "0%")
+        carb.log_info(f"[warehouse.simulator] Running mission {self._mission.get('orderId')}")
+
+    def _toggle_pause(self) -> None:
+        if self._running:
+            self._paused = not self._paused
+            self._set_ui("Mission paused" if self._paused else self._last_status, self._progress_text())
+        elif self._awaiting_nav2:
+            self._set_ui("Nav2 controls the active pickup; station pause is unavailable", "")
+
+    def _reset(self) -> None:
+        if self._running or self._awaiting_nav2 or self._finishing:
+            self._set_ui("Reset unavailable during a claimed mission", self._progress_text())
+            return
+        self._running = False
+        self._awaiting_nav2 = False
+        self._paused = False
+        self._elapsed = 0.0
+        self._reset_ros_robot()
+        if self._ready:
+            self._apply_pose(0.0)
+        self._set_ui("Reset — ready", "0%")
+
+    def _on_update(self, event: Any) -> None:
+        if self._fleet_scene:
+            self._poll_run(float((event.payload or {}).get("dt", 1.0 / 60.0)))
+            self._poll_station(float((event.payload or {}).get("dt", 1.0 / 60.0)))
+            return
+        if not self._ready or self._update_failed:
+            return
+        try:
+            self._on_update_safe(event)
+        except Exception as error:
+            # Never retry a bad USD operation every rendered frame.  Apart from
+            # flooding the log, that can starve Kit and contribute to a GPU
+            # device-lost crash while a large scene is resident.
+            self._running = False
+            self._awaiting_nav2 = False
+            self._update_failed = True
+            if self._worker:
+                self._cancel_worker()
+            else:
+                self._timeline.pause()
+            self._set_ui(f"Mission stopped: {error}", "0%")
+            carb.log_error(f"[warehouse.simulator] Mission update stopped after one error: {error}")
+            if self._mission:
+                failure = self._executor.submit(
+                    self._wms.update_mission, self._mission["missionId"],
+                    {"status": "mission_failed", "error": str(error)},
+                )
+                failure.add_done_callback(self._log_failure_report)
+
+    @staticmethod
+    def _log_failure_report(future: Future[Any]) -> None:
+        if not future.cancelled() and future.exception() is not None:
+            carb.log_error(f"[warehouse.simulator] Storefront did not acknowledge failure: {future.exception()}")
+
+    def _on_update_safe(self, event: Any) -> None:
+        dt = float((event.payload or {}).get("dt", 1.0 / 60.0))
+        while self._reports and self._reports[0].done():
+            self._reports.pop(0).result()
+        if self._finishing:
+            if not self._reports:
+                self._finishing = False
+                self._mission = None
+                self._set_ui("Pickup complete — storefront confirmed", "100%")
+            return
+        if self._ros_mode and self._timeline.is_playing():
+            self._sync_carrier_visual()
+        if self._running and not self._paused:
+            speed = max(0.05, self._settings.get_as_float("/exts/warehouse.simulator/speed"))
+            self._elapsed += dt * speed
+            self._pose_update_elapsed += dt
+            # The complete final scene is renderer-heavy.  Twelve transform
+            # updates per second are visually smooth and avoid rebuilding RTX
+            # scene data for seven moving instances on every rendered frame.
+            if self._pose_update_elapsed < (1.0 / 12.0):
+                return
+            self._pose_update_elapsed = 0.0
+            status, progress, robot_pose, carton_pose = self._apply_pose(self._elapsed)
+            changed = self._last_status != status
+            self._last_status = status
+            self._set_ui(status.replace("_", " ").title(), f"{round(progress * 100)}%")
+            if self._ros_mode and status == "carton_ready":
+                self._running = False
+                self._awaiting_nav2 = True
+                self._timeline.play()
+                self._report(status, progress, robot_pose, carton_pose)
+                self._worker = RosProcess(
+                    Path(warehouse_fms.__file__).with_name("carter_worker.py"),
+                    [str(self._mission["missionId"]), str(self._config_path.resolve())],
+                    environment_overrides={"WAREHOUSE_API_URL": self._api_url()},
+                )
+                self._set_ui("Carton ready - waiting for Nav2", f"{round(progress * 100)}%")
+                carb.log_info("[warehouse.simulator] Action Graph and Nav2 now own Nova Carter")
+            elif changed:
+                self._report(status, progress, robot_pose, carton_pose)
+        elif self._awaiting_nav2:
+            self._poll_nav2_handoff(dt)
+        # A configured API is always watched.  This keeps the browser's "Run real
+        # mission" command authoritative even if a persisted Kit setting from an
+        # older Isaac session contains watchApi=false.
+        elif not self._running and (self._poll_future is not None or
+                                    self._settings.get_as_bool("/exts/warehouse.simulator/autoRun")):
+            self._poll_elapsed += dt
+            self._poll_api()
+
+    def _poll_nav2_handoff(self, dt: float) -> None:
+        if self._worker:
+            while True:
+                try:
+                    event = self._worker.events.get_nowait()
+                except queue.Empty:
+                    break
+                if event["event"] == "exit":
+                    self._worker.close()
+                    self._worker = None
+                    if event["code"]:
+                        carb.log_error(f"[warehouse.simulator] Nav2 worker exited {event['code']}")
+                        self._worker_failed = True
+                    break
+                carb.log_info(f"[warehouse.simulator] {event.get('message', '')}")
+        self._poll_elapsed += dt
+        if self._nav_future is not None:
+            if not self._nav_future.done():
+                return
+            try:
+                state = self._nav_future.result()
+            except Exception as error:
+                carb.log_warn(f"[warehouse.simulator] Nav2 status poll failed: {error}")
+                self._set_ui(f"Waiting for storefront: {error}", "")
+                state = None
+            self._nav_future = None
+            if isinstance(state, dict):
+                if self._fms.mission_id(state) != self._fms.mission_id(self._mission):
+                    raise RuntimeError("Storefront returned a different mission during Carter handoff")
+                status = str(state.get("status", "waiting_for_nav2"))
+                handoff = self._fms.handoff_status(state)
+                percent = round(float(state["progress"]))
+                self._set_ui(status.replace("_", " ").title(), f"{percent}%")
+                if handoff == "arrived":
+                    robot_pose, carton_pose = self._vehicles.load_carton()
+                    self._report("pickup_complete", 1.0, list(robot_pose[:3]), carton_pose)
+                    self._awaiting_nav2 = False
+                    self._finishing = True
+                    if self._worker:
+                        self._worker.close()
+                        self._worker = None
+                    self._timeline.pause()
+                    self._set_ui("Confirming pickup with storefront", "99%")
+                    carb.log_info("[warehouse.simulator] Nav2 arrived; carton loaded on Nova Carter")
+                    return
+                if handoff == "failed":
+                    self._awaiting_nav2 = False
+                    self._timeline.stop()
+                    self._timeline.pause()
+                    if self._worker:
+                        self._worker.close()
+                        self._worker = None
+                    self._set_ui(str(state.get("error") or status), f"{percent}%")
+                    return
+                if self._worker_failed:
+                    raise RuntimeError("Nav2 worker exited without a confirmed arrival")
+        if self._poll_elapsed < 0.5 or self._nav_future is not None:
+            return
+        self._poll_elapsed = 0.0
+        mission = self._mission or {}
+        mission_id = self._fms.mission_id(mission)
+        api_url = self._api_url()
+        if api_url and mission_id:
+            self._nav_future = self._executor.submit(self._wms.mission, mission_id)
+
+    def _poll_api(self) -> None:
+        if self._poll_future is not None:
+            if not self._poll_future.done():
+                return
+            try:
+                mission = self._poll_future.result()
+            except Exception as error:
+                carb.log_warn(f"[warehouse.simulator] Mission poll failed: {error}")
+                self._set_ui(f"Storefront mission claim failed: {error}", "0%")
+                self._poll_future = None
+                self._poll_elapsed = 0.0
+                return
+            self._poll_future = None
+            if self._fms.can_start(mission):
+                self._start_mission(mission)
+                return
+            if mission is None:
+                self._set_ui("Ready — no queued retail missions", "0%")
+                if not self._settings.get_as_bool("/exts/warehouse.simulator/autoRun"):
+                    return
+        if self._poll_elapsed < 1.0 or self._poll_future is not None:
+            return
+        self._poll_elapsed = 0.0
+        api_url = self._api_url()
+        if not api_url:
+            return
+        self._poll_future = self._executor.submit(self._wms.next_mission)
+
+    def _apply_pose(self, elapsed: float) -> tuple[str, float, list[float], list[float]]:
+        assert self._stage is not None
+        config = self._config
+        frame = StationWorkflow.retrieval_frame(config, elapsed)
+        if self._stations.has_retrieval_bot:
+            self._stations.set_retrieval_bot_position(frame.retrieval_bot_pose)
+        self._set_translate(
+            self._stage.GetPrimAtPath(Sdf.Path(config["carton_prim"])), frame.carton_pose,
+        )
+        if not self._ros_mode:
+            self._set_translate(
+                self._stage.GetPrimAtPath(Sdf.Path(config["robot_prim"])), frame.vehicle_pose,
+            )
+            self._set_rotation(
+                self._stage.GetPrimAtPath(Sdf.Path(config["robot_prim"])), frame.vehicle_yaw,
+            )
+        self._stations.animate_roof_fleet(elapsed)
+        root = self._stage.GetPrimAtPath(Sdf.Path(config["simulation_root"]))
+        if root.IsValid():
+            root.GetAttribute("warehouse:missionStatus").Set(frame.status)
+            root.GetAttribute("warehouse:missionProgress").Set(frame.progress)
+        return frame.status, frame.progress, frame.vehicle_pose, frame.carton_pose
+
+    @staticmethod
+    def _set_world_translate(prim: Usd.Prim, position: list[float]) -> None:
+        """Set a child prim from a measured world-space position."""
+        if not prim.IsValid():
+            return
+        parent_to_world = UsdGeom.XformCache().GetLocalToWorldTransform(prim.GetParent())
+        local = parent_to_world.GetInverse().Transform(Gf.Vec3d(*position))
+        WarehouseSimulatorExtension._set_translate(
+            prim, [float(local[0]), float(local[1]), float(local[2])]
+        )
+
+    @staticmethod
+    def _set_translate(prim: Usd.Prim, position: list[float]) -> None:
+        if not prim.IsValid():
+            return
+        attribute = prim.GetAttribute("xformOp:translate")
+        if not attribute:
+            attribute = UsdGeom.Xformable(prim).AddTranslateOp().GetAttr()
+        attribute.Set(Gf.Vec3d(*position))
+
+    @staticmethod
+    def _set_rotation(prim: Usd.Prim, yaw: float) -> None:
+        if not prim.IsValid():
+            return
+        attribute = prim.GetAttribute("xformOp:rotateXYZ")
+        if not attribute:
+            try:
+                attribute = UsdGeom.Xformable(prim).AddRotateXYZOp().GetAttr()
+            except Exception:
+                return
+        current = attribute.Get() or Gf.Vec3f(0.0, 0.0, 0.0)
+        attribute.Set(Gf.Vec3f(float(current[0]), float(current[1]), float(yaw)))
+
+    @staticmethod
+    def _set_orientation(prim: Usd.Prim, yaw_radians: float) -> None:
+        if not prim.IsValid():
+            return
+        attribute = prim.GetAttribute("xformOp:orient")
+        if not attribute:
+            attribute = UsdGeom.Xformable(prim).AddOrientOp().GetAttr()
+        rotation = Gf.Rotation(Gf.Vec3d(0.0, 0.0, 1.0), math.degrees(yaw_radians))
+        quat_type = {Sdf.ValueTypeNames.Quatf: Gf.Quatf, Sdf.ValueTypeNames.Quatd: Gf.Quatd,
+                     Sdf.ValueTypeNames.Quath: Gf.Quath}[attribute.GetTypeName()]
+        attribute.Set(quat_type(rotation.GetQuat()))
+
+    def _reset_ros_robot(self) -> None:
+        self._vehicles.reset_ros_robot()
+
+    def _sync_carrier_visual(self) -> None:
+        self._vehicles.sync_carrier_visual()
+
+    def _report(self, status: str, progress: float, robot_pose: list[float], carton_pose: list[float]) -> None:
+        mission = self._mission or {}
+        payload = {
+            "missionId": mission.get("missionId", mission.get("id", "demo")),
+            "orderId": mission["orderId"],
+            "cartonId": mission["cartonId"],
+            "vehicle": self._config["vehicle_id"],
+            "origin": self._config["station_id"],
+            "destination": self._config["vehicle_id"],
+            "status": status,
+            "progress": progress,
+            "navigationMode": "ros_nav2" if self._ros_mode else "isaac_native_extension",
+            "robotPose": dict(zip(("x", "y", "z"), robot_pose, strict=True)),
+            "cartonPose": carton_pose,
+            "telemetry": {"isaacLive": True},
+            "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "error": None,
+        }
+        # A mission claimed during a run must echo the run ID and epoch or the API rejects it as stale.
+        payload.update({k: mission[k] for k in ("runId", "epoch") if mission.get(k) is not None})
+        runtime = Path(__file__).resolve().parents[3] / "runtime"
+        runtime.mkdir(parents=True, exist_ok=True)
+        path = runtime / "mission_status.json"
+        temporary = path.with_suffix(".tmp")
+        try:
+            temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            os.replace(temporary, path)
+        except OSError as error:
+            carb.log_warn(f"[warehouse.simulator] Could not write local telemetry: {error}")
+        api_url = self._api_url()
+        mission_id = self._fms.mission_id(mission)
+        if api_url and mission_id and mission_id != "demo":
+            self._reports.append(self._executor.submit(
+                self._publish_report, mission_id, {**payload, "progress": progress * 100},
+            ))
+
+    def _publish_report(self, mission_id: str, payload: dict[str, Any]) -> None:
+        state = self._wms.update_mission(mission_id, payload)
+        if (not isinstance(state, dict) or str(state.get("missionId")) != mission_id
+                or state.get("status") != payload["status"]):
+            raise RuntimeError(f"Storefront did not acknowledge mission {mission_id} {payload['status']}")
+
+    def _api_url(self) -> str:
+        return self._settings.get_as_string("/exts/warehouse.wms/apiUrl").rstrip("/")
+
+    def _progress_text(self) -> str:
+        return f"{round(min(1.0, max(0.0, self._elapsed / 30.0)) * 100)}%"
+
+    def _set_ui(self, status: str, progress: str) -> None:
+        if self._status_label:
+            self._status_label.text = status
+        if self._progress_label:
+            self._progress_label.text = progress

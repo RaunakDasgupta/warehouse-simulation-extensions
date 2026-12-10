@@ -1,0 +1,925 @@
+#usda 1.0
+(
+    doc = "Draft route network generated from the occupancy map and docking poses. Validate, save as a revision and activate before the fleet uses it."
+)
+
+def Xform "World"
+{
+    def Xform "Fleet"
+    {
+        def Scope "RouteNetwork"
+        {
+            def Scope "Nodes"
+            {
+                def Xform "ASRS_OUT"
+                {
+                    custom token warehouse:kind = "port"
+                    custom double2 warehouse:xy = (5.94, -104.97)
+                    custom string warehouse:port = "ASRS_OUT"
+                }
+                def Xform "AUTOSTORE_OUT"
+                {
+                    custom token warehouse:kind = "port"
+                    custom double2 warehouse:xy = (13.33, -167.3)
+                    custom string warehouse:port = "AUTOSTORE_OUT"
+                }
+                def Xform "DOCK_AGV_01"
+                {
+                    custom token warehouse:kind = "dock"
+                    custom double2 warehouse:xy = (-13.479452256859517, -66.52660190410278)
+                    custom string warehouse:port = "DOCK_AGV_01"
+                }
+                def Xform "DOCK_AGV_02"
+                {
+                    custom token warehouse:kind = "dock"
+                    custom double2 warehouse:xy = (-13.0, -75.0)
+                    custom string warehouse:port = "DOCK_AGV_02"
+                }
+                def Xform "DOCK_AMR_01"
+                {
+                    custom token warehouse:kind = "dock"
+                    custom double2 warehouse:xy = (-2.8, -194.748)
+                    custom string warehouse:port = "DOCK_AMR_01"
+                }
+                def Xform "DOCK_AMR_02"
+                {
+                    custom token warehouse:kind = "dock"
+                    custom double2 warehouse:xy = (1.0, -194.748)
+                    custom string warehouse:port = "DOCK_AMR_02"
+                }
+                def Xform "DOCK_AMR_03"
+                {
+                    custom token warehouse:kind = "dock"
+                    custom double2 warehouse:xy = (5.0, -194.748)
+                    custom string warehouse:port = "DOCK_AMR_03"
+                }
+                def Xform "H28"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-15.447590518960872, -77.27468094881579)
+                }
+                def Xform "H29"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-57.11992728757772, -187.5167724200912)
+                }
+                def Xform "H30"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-62.88464591333915, -193.28149104585262)
+                }
+                def Xform "H31"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-57.11992728757772, -179.03149104585262)
+                }
+                def Xform "H32"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-66.87728660045843, -136.2741317329719)
+                }
+                def Xform "H33"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-48.429467069554484, -181.28904043842792)
+                }
+                def Xform "H34"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-45.127286600458426, -181.2741317329719)
+                }
+                def Xform "H35"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-7.127286600458433, -163.2741317329719)
+                }
+                def Xform "H36"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-14.68630359483338, -163.2741317329719)
+                }
+                def Xform "H37"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-66.87728660045843, -128.2741317329719)
+                }
+                def Xform "H38"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-70.37728660045843, -85.52413173297191)
+                }
+                def Xform "H39"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-62.38759294092889, -131.96974572215635)
+                }
+                def Xform "H40"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-15.377286600458433, -77.77413173297191)
+                }
+                def Xform "H41"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-15.117170120536262, -77.29954829073237)
+                }
+                def Xform "H42"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (1.4391221632460214, -189.9416988151693)
+                }
+                def Xform "H43"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-67.14588148302448, -202.02409331395705)
+                }
+                def Xform "H44"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (0.872713399541567, -163.2741317329719)
+                }
+                def Xform "H45"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-18.089731697167405, -145.0015088491671)
+                }
+                def Xform "H46"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-72.1276969434731, -77.2866054997576)
+                }
+                def Xform "H47"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-2.127286600458434, -107.52413173297191)
+                }
+                def Xform "H48"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-71.57397035892534, -201.27876140889418)
+                }
+                def Xform "H49"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-71.1921250458999, -195.95929328753044)
+                }
+                def Xform "H50"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-10.460150691577175, -108.44583076714144)
+                }
+                def Xform "H51"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-12.919894306086238, -145.06109320483287)
+                }
+                def Xform "H52"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-6.202276185961403, -103.02475660279372)
+                }
+                def Xform "H53"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-13.079189561602151, -85.8222287718282)
+                }
+                def Xform "H54"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-37.12728660045843, -181.2741317329719)
+                }
+                def Xform "H55"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-19.79698260709734, -167.89092091486665)
+                }
+                def Xform "H56"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-41.117030706483135, -176.77414342002723)
+                }
+                def Xform "H57"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (0.4711732345072266, -189.92255858367284)
+                }
+                def Xform "H58"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-3.0772896865924357, -167.77385398091164)
+                }
+                def Xform "H59"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-2.9272835143244302, -181.27440948503215)
+                }
+                def Xform "H60"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-19.127286600458433, -159.5241317329719)
+                }
+                def Xform "H61"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-18.119927287577717, -153.5167724200912)
+                }
+                def Xform "H62"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-2.8385322089257556, -190.27396485178164)
+                }
+                def Xform "H63"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-66.87728660045843, -77.47387920127774)
+                }
+                def Xform "H64"
+                {
+                    custom token warehouse:kind = "holding"
+                    custom double2 warehouse:xy = (-9.73368199370218, -148.45447264772807)
+                }
+                def Xform "INBOUND_OUT"
+                {
+                    custom token warehouse:kind = "port"
+                    custom double2 warehouse:xy = (-74.27, -76.55)
+                    custom string warehouse:port = "INBOUND_OUT"
+                }
+                def Xform "J1"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double2 warehouse:xy = (-70.37728660045843, -81.52413173297191)
+                }
+                def Xform "J10"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double2 warehouse:xy = (-3.127286600458433, -163.2741317329719)
+                }
+                def Xform "J11"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double2 warehouse:xy = (-2.877286600458433, -185.7741317329719)
+                }
+                def Xform "J2"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double2 warehouse:xy = (-67.12728660045843, -197.5241317329719)
+                }
+                def Xform "J3"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double2 warehouse:xy = (-66.87728660045843, -132.2741317329719)
+                }
+                def Xform "J4"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double2 warehouse:xy = (-52.87728660045843, -183.2741317329719)
+                }
+                def Xform "J5"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double2 warehouse:xy = (-41.12728660045843, -181.2741317329719)
+                }
+                def Xform "J6"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double2 warehouse:xy = (-19.127286600458433, -163.5241317329719)
+                }
+                def Xform "J7"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double2 warehouse:xy = (-15.377286600458433, -81.77413173297191)
+                }
+                def Xform "J8"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double2 warehouse:xy = (-13.877286600458433, -149.2741317329719)
+                }
+                def Xform "J9"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double2 warehouse:xy = (-6.127286600458433, -107.52413173297191)
+                }
+                def Xform "OUTBOUND_PALLET"
+                {
+                    custom token warehouse:kind = "port"
+                    custom double2 warehouse:xy = (-74.77, -201.3)
+                    custom string warehouse:port = "OUTBOUND_PALLET"
+                }
+                def Xform "PACKING_IN"
+                {
+                    custom token warehouse:kind = "port"
+                    custom double2 warehouse:xy = (-41.085, -162.72)
+                    custom string warehouse:port = "PACKING_IN"
+                }
+                def Xform "PACKING_OUT"
+                {
+                    custom token warehouse:kind = "port"
+                    custom double2 warehouse:xy = (-41.08, -145.57)
+                    custom string warehouse:port = "PACKING_OUT"
+                }
+                def Xform "SHIPPING_IN"
+                {
+                    custom token warehouse:kind = "port"
+                    custom double2 warehouse:xy = (-75.77, -195.18)
+                    custom string warehouse:port = "SHIPPING_IN"
+                }
+                def Xform "SORTING_OUT"
+                {
+                    custom token warehouse:kind = "port"
+                    custom double2 warehouse:xy = (-50.5, -129.0)
+                    custom string warehouse:port = "SORTING_OUT"
+                }
+                def Xform "STINGRAY_IN"
+                {
+                    custom token warehouse:kind = "port"
+                    custom double2 warehouse:xy = (-7.0, -145.71)
+                    custom string warehouse:port = "STINGRAY_IN"
+                }
+                def Xform "TROLLEY_STAGING"
+                {
+                    custom token warehouse:kind = "port"
+                    custom double2 warehouse:xy = (-75.9, -262.4)
+                    custom string warehouse:port = "TROLLEY_STAGING"
+                }
+                def Xform "V14"
+                {
+                    custom token warehouse:kind = "via"
+                    custom double2 warehouse:xy = (-15.627286600458433, -65.77413173297191)
+                }
+            }
+            def Scope "Edges"
+            {
+                def Xform "E001"
+                {
+                    custom string warehouse:a = "V14"
+                    custom string warehouse:b = "H28"
+                    custom double2[] warehouse:points = [(-15.627286600458433, -65.77413173297191), (-15.447590518960872, -77.27468094881579)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E002"
+                {
+                    custom string warehouse:a = "H28"
+                    custom string warehouse:b = "J7"
+                    custom double2[] warehouse:points = [(-15.447590518960872, -77.27468094881579), (-15.377286600458433, -81.77413173297191)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E003"
+                {
+                    custom string warehouse:a = "J4"
+                    custom string warehouse:b = "H29"
+                    custom double2[] warehouse:points = [(-52.87728660045843, -183.2741317329719), (-57.11992728757772, -187.5167724200912)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E004"
+                {
+                    custom string warehouse:a = "H29"
+                    custom string warehouse:b = "H30"
+                    custom double2[] warehouse:points = [(-57.11992728757772, -187.5167724200912), (-62.88464591333915, -193.28149104585262)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E005"
+                {
+                    custom string warehouse:a = "H30"
+                    custom string warehouse:b = "J2"
+                    custom double2[] warehouse:points = [(-62.88464591333915, -193.28149104585262), (-67.12728660045843, -197.5241317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E006"
+                {
+                    custom string warehouse:a = "J4"
+                    custom string warehouse:b = "H31"
+                    custom double2[] warehouse:points = [(-52.87728660045843, -183.2741317329719), (-57.11992728757772, -179.03149104585262)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E007"
+                {
+                    custom string warehouse:a = "H31"
+                    custom string warehouse:b = "H32"
+                    custom double2[] warehouse:points = [(-57.11992728757772, -179.03149104585262), (-65.10951964749206, -171.04189868593826), (-66.87728660045843, -166.7741317329719), (-66.87728660045843, -136.2741317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E008"
+                {
+                    custom string warehouse:a = "H32"
+                    custom string warehouse:b = "J3"
+                    custom double2[] warehouse:points = [(-66.87728660045843, -136.2741317329719), (-66.87728660045843, -132.2741317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E009"
+                {
+                    custom string warehouse:a = "J4"
+                    custom string warehouse:b = "H33"
+                    custom double2[] warehouse:points = [(-52.87728660045843, -183.2741317329719), (-51.87728660045843, -182.2741317329719), (-48.429467069554484, -181.28904043842792)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E010"
+                {
+                    custom string warehouse:a = "H33"
+                    custom string warehouse:b = "H34"
+                    custom double2[] warehouse:points = [(-48.429467069554484, -181.28904043842792), (-48.37728660045843, -181.2741317329719), (-45.127286600458426, -181.2741317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E011"
+                {
+                    custom string warehouse:a = "H34"
+                    custom string warehouse:b = "J5"
+                    custom double2[] warehouse:points = [(-45.127286600458426, -181.2741317329719), (-41.12728660045843, -181.2741317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E012"
+                {
+                    custom string warehouse:a = "J10"
+                    custom string warehouse:b = "H35"
+                    custom double2[] warehouse:points = [(-3.127286600458433, -163.2741317329719), (-7.127286600458433, -163.2741317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E013"
+                {
+                    custom string warehouse:a = "H35"
+                    custom string warehouse:b = "H36"
+                    custom double2[] warehouse:points = [(-7.127286600458433, -163.2741317329719), (-14.68630359483338, -163.2741317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E014"
+                {
+                    custom string warehouse:a = "H36"
+                    custom string warehouse:b = "J6"
+                    custom double2[] warehouse:points = [(-14.68630359483338, -163.2741317329719), (-18.627286600458433, -163.2741317329719), (-19.127286600458433, -163.5241317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E015"
+                {
+                    custom string warehouse:a = "J3"
+                    custom string warehouse:b = "H37"
+                    custom double2[] warehouse:points = [(-66.87728660045843, -132.2741317329719), (-66.87728660045843, -128.2741317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E016"
+                {
+                    custom string warehouse:a = "H37"
+                    custom string warehouse:b = "H38"
+                    custom double2[] warehouse:points = [(-66.87728660045843, -128.2741317329719), (-66.87728660045843, -109.77413173297191), (-68.62728660045843, -105.52413173297191), (-69.50228660045843, -104.64913173297191), (-70.37728660045843, -101.27413173297191), (-70.37728660045843, -85.52413173297191)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E017"
+                {
+                    custom string warehouse:a = "H38"
+                    custom string warehouse:b = "J1"
+                    custom double2[] warehouse:points = [(-70.37728660045843, -85.52413173297191), (-70.37728660045843, -81.52413173297191)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E018"
+                {
+                    custom string warehouse:a = "J3"
+                    custom string warehouse:b = "H39"
+                    custom double2[] warehouse:points = [(-66.87728660045843, -132.2741317329719), (-62.38759294092889, -131.96974572215635)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E019"
+                {
+                    custom string warehouse:a = "H39"
+                    custom string warehouse:b = "SORTING_OUT"
+                    custom double2[] warehouse:points = [(-62.38759294092889, -131.96974572215635), (-54.62156085575263, -131.44323507231388), (-51.25228660045843, -132.1491317329719), (-51.25228660045843, -132.1491317329719), (-50.43864330022922, -131.01206586648595), (-50.5, -129.0)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E020"
+                {
+                    custom string warehouse:a = "J7"
+                    custom string warehouse:b = "H40"
+                    custom double2[] warehouse:points = [(-15.377286600458433, -81.77413173297191), (-15.377286600458433, -77.77413173297191)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E021"
+                {
+                    custom string warehouse:a = "H40"
+                    custom string warehouse:b = "DOCK_AGV_01"
+                    custom double2[] warehouse:points = [(-15.377286600458433, -77.77413173297191), (-15.377286600458433, -70.77413173297191), (-14.428369428658975, -67.40036681853735), (-13.479452256859517, -66.52660190410278)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E022"
+                {
+                    custom string warehouse:a = "J7"
+                    custom string warehouse:b = "H41"
+                    custom double2[] warehouse:points = [(-15.377286600458433, -81.77413173297191), (-15.219815751733133, -77.52241881738883), (-15.117170120536262, -77.29954829073237)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E023"
+                {
+                    custom string warehouse:a = "H41"
+                    custom string warehouse:b = "DOCK_AGV_02"
+                    custom double2[] warehouse:points = [(-15.117170120536262, -77.29954829073237), (-14.641729525981175, -76.26724234193739), (-14.086775588047892, -75.63663763759018), (-13.265910825057304, -75.00301646662149), (-13.0, -75.0)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E024"
+                {
+                    custom string warehouse:a = "DOCK_AMR_03"
+                    custom string warehouse:b = "H42"
+                    custom double2[] warehouse:points = [(5.0, -194.748), (4.372713399541567, -192.7741317329719), (1.4391221632460214, -189.9416988151693)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E025"
+                {
+                    custom string warehouse:a = "H42"
+                    custom string warehouse:b = "J11"
+                    custom double2[] warehouse:points = [(1.4391221632460214, -189.9416988151693), (-2.877286600458433, -185.7741317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E026"
+                {
+                    custom string warehouse:a = "TROLLEY_STAGING"
+                    custom string warehouse:b = "H43"
+                    custom double2[] warehouse:points = [(-75.9, -262.4), (-73.88864330022922, -262.46206586648594), (-70.10951964749206, -260.7563647800055), (-67.37728660045843, -258.0241317329719), (-67.14588148302448, -202.02409331395705)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "trolley"]
+                }
+                def Xform "E027"
+                {
+                    custom string warehouse:a = "H43"
+                    custom string warehouse:b = "J2"
+                    custom double2[] warehouse:points = [(-67.14588148302448, -202.02409331395705), (-67.12728660045843, -197.5241317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E028"
+                {
+                    custom string warehouse:a = "AUTOSTORE_OUT"
+                    custom string warehouse:b = "H44"
+                    custom double2[] warehouse:points = [(13.33, -167.3), (13.34067834988539, -166.293532933243), (12.112035049656175, -164.28059879972892), (10.872713399541567, -163.2741317329719), (0.872713399541567, -163.2741317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton"]
+                }
+                def Xform "E029"
+                {
+                    custom string warehouse:a = "H44"
+                    custom string warehouse:b = "J10"
+                    custom double2[] warehouse:points = [(0.872713399541567, -163.2741317329719), (-3.127286600458433, -163.2741317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E030"
+                {
+                    custom string warehouse:a = "PACKING_OUT"
+                    custom string warehouse:b = "H45"
+                    custom double2[] warehouse:points = [(-41.08, -145.57), (-41.12728660045843, -135.0241317329719), (-40.62728660045843, -134.0241317329719), (-37.87728660045843, -131.2741317329719), (-33.62728660045843, -131.0241317329719), (-32.87728660045843, -131.5241317329719), (-32.12728660045843, -131.5241317329719), (-29.622101143496362, -133.3043912678906), (-18.089731697167405, -145.0015088491671)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton"]
+                }
+                def Xform "E031"
+                {
+                    custom string warehouse:a = "H45"
+                    custom string warehouse:b = "J8"
+                    custom double2[] warehouse:points = [(-18.089731697167405, -145.0015088491671), (-13.877286600458433, -149.2741317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E032"
+                {
+                    custom string warehouse:a = "INBOUND_OUT"
+                    custom string warehouse:b = "H46"
+                    custom double2[] warehouse:points = [(-74.27, -76.55), (-73.2968216501146, -76.54353293324297), (-72.1276969434731, -77.2866054997576)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E033"
+                {
+                    custom string warehouse:a = "H46"
+                    custom string warehouse:b = "J1"
+                    custom double2[] warehouse:points = [(-72.1276969434731, -77.2866054997576), (-71.35046495034382, -77.78059879972893), (-70.37728660045843, -79.02413173297191), (-70.37728660045843, -81.52413173297191)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E034"
+                {
+                    custom string warehouse:a = "ASRS_OUT"
+                    custom string warehouse:b = "H47"
+                    custom double2[] warehouse:points = [(5.94, -104.97), (5.906356699770784, -106.99706586648595), (5.639535049656176, -107.76059879972894), (5.381124224598871, -108.01736526635042), (5.189418812070219, -108.08324849966117), (5.062316105805893, -108.08494011631655), (4.903963399541567, -108.05538173297191), (4.872713399541567, -108.02413173297191), (2.372713399541567, -107.52413173297191), (-2.127286600458434, -107.52413173297191)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E035"
+                {
+                    custom string warehouse:a = "H47"
+                    custom string warehouse:b = "J9"
+                    custom double2[] warehouse:points = [(-2.127286600458434, -107.52413173297191), (-6.127286600458433, -107.52413173297191)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E036"
+                {
+                    custom string warehouse:a = "OUTBOUND_PALLET"
+                    custom string warehouse:b = "H48"
+                    custom double2[] warehouse:points = [(-74.77, -201.3), (-71.57397035892534, -201.27876140889418)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E037"
+                {
+                    custom string warehouse:a = "H48"
+                    custom string warehouse:b = "J2"
+                    custom double2[] warehouse:points = [(-71.57397035892534, -201.27876140889418), (-70.87728660045843, -201.2741317329719), (-67.12728660045843, -197.5241317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E038"
+                {
+                    custom string warehouse:a = "SHIPPING_IN"
+                    custom string warehouse:b = "H49"
+                    custom double2[] warehouse:points = [(-75.77, -195.18), (-71.87728660045843, -195.2741317329719), (-71.1921250458999, -195.95929328753044)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "trolley"]
+                }
+                def Xform "E039"
+                {
+                    custom string warehouse:a = "H49"
+                    custom string warehouse:b = "J2"
+                    custom double2[] warehouse:points = [(-71.1921250458999, -195.95929328753044), (-70.75228660045843, -196.3991317329719), (-68.37728660045843, -197.5241317329719), (-67.12728660045843, -197.5241317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E040"
+                {
+                    custom string warehouse:a = "J9"
+                    custom string warehouse:b = "H50"
+                    custom double2[] warehouse:points = [(-6.127286600458433, -107.52413173297191), (-8.002286600458433, -107.52413173297191), (-10.460150691577175, -108.44583076714144)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E041"
+                {
+                    custom string warehouse:a = "H50"
+                    custom string warehouse:b = "H51"
+                    custom double2[] warehouse:points = [(-10.460150691577175, -108.44583076714144), (-11.002286600458433, -108.64913173297191), (-12.127286600458433, -109.77413173297191), (-13.377286600458433, -112.77413173297191), (-13.377286600458433, -142.7741317329719), (-12.919894306086238, -145.06109320483287)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E042"
+                {
+                    custom string warehouse:a = "H51"
+                    custom string warehouse:b = "J8"
+                    custom double2[] warehouse:points = [(-12.919894306086238, -145.06109320483287), (-12.752286600458433, -145.8991317329719), (-12.752286600458433, -145.8991317329719), (-13.002286600458433, -147.8991317329719), (-13.877286600458433, -149.2741317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E043"
+                {
+                    custom string warehouse:a = "J9"
+                    custom string warehouse:b = "H52"
+                    custom double2[] warehouse:points = [(-6.127286600458433, -107.52413173297191), (-6.202276185961403, -103.02475660279372)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E044"
+                {
+                    custom string warehouse:a = "H52"
+                    custom string warehouse:b = "H53"
+                    custom double2[] warehouse:points = [(-6.202276185961403, -103.02475660279372), (-6.377286600458433, -92.52413173297191), (-13.079189561602151, -85.8222287718282)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E045"
+                {
+                    custom string warehouse:a = "H53"
+                    custom string warehouse:b = "J7"
+                    custom double2[] warehouse:points = [(-13.079189561602151, -85.8222287718282), (-15.377286600458433, -83.52413173297191), (-15.377286600458433, -81.77413173297191)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E046"
+                {
+                    custom string warehouse:a = "J5"
+                    custom string warehouse:b = "H54"
+                    custom double2[] warehouse:points = [(-41.12728660045843, -181.2741317329719), (-37.12728660045843, -181.2741317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E047"
+                {
+                    custom string warehouse:a = "H54"
+                    custom string warehouse:b = "H55"
+                    custom double2[] warehouse:points = [(-37.12728660045843, -181.2741317329719), (-33.37728660045843, -181.2741317329719), (-30.377286600458433, -180.0241317329719), (-20.895053553424802, -170.54189868593826), (-19.79698260709734, -167.89092091486665)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E048"
+                {
+                    custom string warehouse:a = "H55"
+                    custom string warehouse:b = "J6"
+                    custom double2[] warehouse:points = [(-19.79698260709734, -167.89092091486665), (-19.127286600458433, -166.2741317329719), (-19.127286600458433, -163.5241317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E049"
+                {
+                    custom string warehouse:a = "J5"
+                    custom string warehouse:b = "H56"
+                    custom double2[] warehouse:points = [(-41.12728660045843, -181.2741317329719), (-41.117030706483135, -176.77414342002723)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "trolley"]
+                }
+                def Xform "E050"
+                {
+                    custom string warehouse:a = "H56"
+                    custom string warehouse:b = "PACKING_IN"
+                    custom double2[] warehouse:points = [(-41.117030706483135, -176.77414342002723), (-41.085, -162.72)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton"]
+                }
+                def Xform "E051"
+                {
+                    custom string warehouse:a = "DOCK_AMR_02"
+                    custom string warehouse:b = "H57"
+                    custom double2[] warehouse:points = [(1.0, -194.748), (0.4711732345072266, -189.92255858367284)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E052"
+                {
+                    custom string warehouse:a = "H57"
+                    custom string warehouse:b = "J11"
+                    custom double2[] warehouse:points = [(0.4711732345072266, -189.92255858367284), (0.372713399541567, -189.0241317329719), (-2.877286600458433, -185.7741317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E053"
+                {
+                    custom string warehouse:a = "J10"
+                    custom string warehouse:b = "H58"
+                    custom double2[] warehouse:points = [(-3.127286600458433, -163.2741317329719), (-3.0772896865924357, -167.77385398091164)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E054"
+                {
+                    custom string warehouse:a = "H58"
+                    custom string warehouse:b = "H59"
+                    custom double2[] warehouse:points = [(-3.0772896865924357, -167.77385398091164), (-2.9272835143244302, -181.27440948503215)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E055"
+                {
+                    custom string warehouse:a = "H59"
+                    custom string warehouse:b = "J11"
+                    custom double2[] warehouse:points = [(-2.9272835143244302, -181.27440948503215), (-2.877286600458433, -185.7741317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E056"
+                {
+                    custom string warehouse:a = "J6"
+                    custom string warehouse:b = "H60"
+                    custom double2[] warehouse:points = [(-19.127286600458433, -163.5241317329719), (-19.127286600458433, -159.5241317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E057"
+                {
+                    custom string warehouse:a = "H60"
+                    custom string warehouse:b = "H61"
+                    custom double2[] warehouse:points = [(-19.127286600458433, -159.5241317329719), (-19.127286600458433, -157.0241317329719), (-18.623606944018075, -154.02045207653157), (-18.119927287577717, -153.5167724200912)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E058"
+                {
+                    custom string warehouse:a = "H61"
+                    custom string warehouse:b = "J8"
+                    custom double2[] warehouse:points = [(-18.119927287577717, -153.5167724200912), (-13.877286600458433, -149.2741317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E059"
+                {
+                    custom string warehouse:a = "DOCK_AMR_01"
+                    custom string warehouse:b = "H62"
+                    custom double2[] warehouse:points = [(-2.8, -194.748), (-2.8385322089257556, -190.27396485178164)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E060"
+                {
+                    custom string warehouse:a = "H62"
+                    custom string warehouse:b = "J11"
+                    custom double2[] warehouse:points = [(-2.8385322089257556, -190.27396485178164), (-2.877286600458433, -185.7741317329719)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E061"
+                {
+                    custom string warehouse:a = "V14"
+                    custom string warehouse:b = "H63"
+                    custom double2[] warehouse:points = [(-15.627286600458433, -65.77413173297191), (-15.627286600458433, -62.27413173297191), (-27.127286600458433, -50.77413173297191), (-30.127286600458433, -49.52413173297191), (-57.87728660045843, -49.52413173297191), (-60.37728660045843, -52.02413173297191), (-61.62728660045843, -55.02413173297191), (-61.62728660045843, -62.52413173297191), (-63.3950535534248, -66.79189868593828), (-65.37728660045843, -68.77413173297191), (-66.87728660045843, -72.27413173297191), (-66.87728660045843, -77.47387920127774)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E062"
+                {
+                    custom string warehouse:a = "H63"
+                    custom string warehouse:b = "J1"
+                    custom double2[] warehouse:points = [(-66.87728660045843, -77.47387920127774), (-66.87728660045843, -77.74900546712482), (-68.62728660045843, -79.77413173297191), (-70.37728660045843, -81.52413173297191)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E063"
+                {
+                    custom string warehouse:a = "J8"
+                    custom string warehouse:b = "H64"
+                    custom double2[] warehouse:points = [(-13.877286600458433, -149.2741317329719), (-12.627286600458433, -148.2741317329719), (-9.73368199370218, -148.45447264772807)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+                def Xform "E064"
+                {
+                    custom string warehouse:a = "H64"
+                    custom string warehouse:b = "STINGRAY_IN"
+                    custom double2[] warehouse:points = [(-9.73368199370218, -148.45447264772807), (-9.191893410154588, -148.4882390609185), (-9.15959000530651, -148.5061853969452), (-8.56397407297709, -148.3375884343638), (-8.000661545495747, -148.15104513575565), (-8.000661545495747, -148.15104513575565), (-6.969321650114608, -146.726032933243), (-7.0, -145.71)]
+                    custom bool warehouse:oneWay = false
+                    custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
+                }
+            }
+            def Scope "Resources"
+            {
+                def Scope "J1"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double4 warehouse:bounds = (-73.87728660045843, -85.02413173297191, -66.87728660045843, -78.02413173297191)
+                }
+                def Scope "J10"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double4 warehouse:bounds = (-6.627286600458433, -166.7741317329719, 0.372713399541567, -159.7741317329719)
+                }
+                def Scope "J11"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double4 warehouse:bounds = (-6.377286600458433, -189.2741317329719, 0.622713399541567, -182.2741317329719)
+                }
+                def Scope "J2"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double4 warehouse:bounds = (-70.62728660045843, -201.0241317329719, -63.62728660045843, -194.0241317329719)
+                }
+                def Scope "J3"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double4 warehouse:bounds = (-70.37728660045843, -135.7741317329719, -63.37728660045843, -128.7741317329719)
+                }
+                def Scope "J4"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double4 warehouse:bounds = (-56.37728660045843, -186.7741317329719, -49.37728660045843, -179.7741317329719)
+                }
+                def Scope "J5"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double4 warehouse:bounds = (-44.62728660045843, -184.7741317329719, -37.62728660045843, -177.7741317329719)
+                }
+                def Scope "J6"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double4 warehouse:bounds = (-22.627286600458433, -167.0241317329719, -15.627286600458433, -160.0241317329719)
+                }
+                def Scope "J7"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double4 warehouse:bounds = (-18.877286600458433, -85.27413173297191, -11.877286600458433, -78.27413173297191)
+                }
+                def Scope "J8"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double4 warehouse:bounds = (-17.377286600458433, -152.7741317329719, -10.377286600458433, -145.7741317329719)
+                }
+                def Scope "J9"
+                {
+                    custom token warehouse:kind = "junction"
+                    custom double4 warehouse:bounds = (-9.627286600458433, -111.02413173297191, -2.627286600458433, -104.02413173297191)
+                }
+            }
+        }
+    }
+}

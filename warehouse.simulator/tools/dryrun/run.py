@@ -1,0 +1,110 @@
+"""Dry run launcher: a full order-to-dispatch run in the real Isaac Sim app, with Nav2 and ROS 2, against a disposable database and API.
+
+    C:\\storefront\\backend\\venv\\Scripts\\python.exe -B tools\\dryrun\\run.py --out DIR [--retail 1 --bulk 1 --replenish 1] [--minutes 30]
+
+Needs: PostgreSQL running, the Zenoh router running (pixi run zenoh), Isaac Sim closed. Starts a scratch UTF-8 database and the storefront API on
+a private port with its own mission token, then Isaac Sim through the pixi workspace (the same ROS environment `pixi run sim` uses) with the
+warehouse extensions and tools/dryrun/driver.py. A heartbeat watchdog stops the whole process tree if Isaac stalls. Writes DIR/dryrun.jsonl and
+DIR/dryrun-summary.json, removes the database and leaves no process behind.
+"""
+import argparse
+import importlib.util
+import os
+import secrets
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import uvicorn
+
+HERE = Path(__file__).resolve().parent
+EXTS = HERE.parents[2]
+PIXI = Path(os.environ.get("FORKLIFT_NAV2_PIXI_WORKSPACE", r"C:\IsaacSim-ros_workspaces\jazzy_ws")) / "pixi.toml"
+
+
+def load_pack():
+    spec = importlib.util.spec_from_file_location("run_pack", EXTS / "warehouse.simulator" / "tools" / "acceptance" / "run_pack.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["run_pack"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def kill_tree(pid):
+    subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--retail", type=int, default=1)
+    parser.add_argument("--bulk", type=int, default=1)
+    parser.add_argument("--replenish", type=int, default=1)
+    parser.add_argument("--minutes", type=float, default=30)
+    parser.add_argument("--startup", type=int, default=480, help="seconds Isaac may take before the driver reports in")
+    parser.add_argument("--idle", type=int, default=120, help="seconds without a heartbeat before Isaac is stopped")
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    log, heartbeat = args.out / "dryrun.jsonl", args.out / "heartbeat"
+    for stale in (log, heartbeat, args.out / "dryrun-summary.json", args.out / "isaac.log"):
+        stale.unlink(missing_ok=True)
+    pack, report = load_pack(), {}
+    with pack.scratch_database(report) as url:
+        token = secrets.token_urlsafe(24)
+        work = Path(os.environ["TEMP"]) / ("dry_" + secrets.token_hex(4))
+        work.mkdir()
+        os.environ.update(DATABASE_URL=url, TEST_DATABASE_URL=url, SEED_DEMO_DATA="true", AUTO_CREATE_SCHEMA="true", API_PREFIX="/api/v1",
+                          SECRET_KEY=secrets.token_urlsafe(32), WAREHOUSE_MISSION_TOKEN=token, IMPORT_SQLITE_DIR=str(work))
+        sys.path.insert(0, str(pack.BACKEND))
+        from app.main import app
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+            server = uvicorn.Server(uvicorn.Config(app, access_log=False, log_level="warning", lifespan="on"))
+            thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]})
+            thread.start()
+            process = None
+            try:
+                while not server.started and thread.is_alive():
+                    time.sleep(.05)
+                command = ["pixi", "run", "--manifest-path", str(PIXI), "sim",
+                           # Kit restarts an extension mid-run when anything re-stamps one of its files (sync or indexing tools do)
+                           "--/app/extensions/fsWatcherEnabled=false",
+                           "--ext-folder", str(EXTS), "--enable", "omni.pip.compute", "--enable", "warehouse.simulator",
+                           f"--/exts/warehouse.wms/apiUrl=http://127.0.0.1:{port}/api/v1",
+                           f"--/exts/warehouse.fms/demoRetail={args.retail}", f"--/exts/warehouse.fms/demoBulk={args.bulk}",
+                           f"--/exts/warehouse.fms/demoReplenish={args.replenish}",
+                           "--exec", str(HERE / "driver.py")]
+                env = dict(os.environ, DRYRUN_OUT=str(log), DRYRUN_SECONDS=str(args.minutes * 60), SHOT_HEARTBEAT=str(heartbeat),
+                           WAREHOUSE_MISSION_TOKEN=token, DRYRUN_PIXI=str(PIXI))
+                with (args.out / "isaac.log").open("w", encoding="utf-8", errors="replace") as out:
+                    process = subprocess.Popen(command, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=0x00000200)  # new process group
+                    started = time.monotonic()
+                    while process.poll() is None:
+                        time.sleep(2)
+                        age = time.time() - heartbeat.stat().st_mtime if heartbeat.exists() else None
+                        if age is None and time.monotonic() - started > args.startup:
+                            print(f"STARTUP: no heartbeat {args.startup} s after launch, stopping Isaac")
+                            break
+                        if age is not None and age > args.idle:
+                            print(f"IDLE: no heartbeat for {args.idle} s, stopping Isaac")
+                            break
+                        if time.monotonic() - started > args.minutes * 60 + 300:
+                            print("TIMEOUT: hard limit reached, stopping Isaac")
+                            break
+            finally:
+                if process is not None:
+                    if process.poll() is None:
+                        kill_tree(process.pid)
+                    process.wait(timeout=30)
+                server.should_exit = True
+                thread.join(30)
+    print("database removed:", report.get("database_removed"))
+    print("summary:", (args.out / "dryrun-summary.json").read_text() if (args.out / "dryrun-summary.json").exists() else "none written")
+
+
+if __name__ == "__main__":
+    main()

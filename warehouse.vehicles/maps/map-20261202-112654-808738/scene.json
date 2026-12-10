@@ -1,0 +1,1692 @@
+{
+  "scene": "C:\\Users\\radasgupta\\Downloads\\exts\\exts\\warehouse.forklift.nav2\\scenes\\Final_Assembly.usd",
+  "stage_meters_per_unit": 1.0,
+  "height_band_m": [
+    -0.7181518598098823,
+    2.2971132016181945
+  ],
+  "forklift_start_m": [
+    -13.479452256859517,
+    -66.52660190410278
+  ],
+  "forklift_prim": "/World/Forklift_B01_PR_V_NVD_01",
+  "floor_prim": "/World/Refrence_plane",
+  "landmarks": {
+    "charger": {
+      "prim": "/World/sm_Forklift_charger_a01_01",
+      "bounds_min_m": [
+        -9.790446174809395,
+        -70.16637522283213,
+        -0.7337359354064018
+      ],
+      "bounds_max_m": [
+        -7.815444958874641,
+        -64.26182896199839,
+        0.8862646058037726
+      ]
+    },
+    "h2": {
+      "prim": "/World/Refrence_plane",
+      "waypoint_m": [
+        -6.52898262998357,
+        -100.1117462956023
+      ],
+      "tolerance_m": 0.5
+    },
+    "z02": {
+      "prim": "/World/ASRS_scene/conveyers",
+      "bounds_min_m": [
+        5.188127616456569,
+        -102.6573949404364,
+        -0.7462657191039979
+      ],
+      "bounds_max_m": [
+        23.28252957927093,
+        -94.87756582583324,
+        -0.14754723786934765
+      ],
+      "approach_bounds": [
+        {
+          "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New",
+          "bounds_min_m": [
+            18.514763076221563,
+            -97.60653156897581,
+            -0.7462657191039983
+          ],
+          "bounds_max_m": [
+            19.969863100325973,
+            -94.89862572412846,
+            -0.1683606049017201
+          ]
+        },
+        {
+          "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_01",
+          "bounds_min_m": [
+            8.407628644904293,
+            -102.65739494043639,
+            -0.7416905393833368
+          ],
+          "bounds_max_m": [
+            9.862728669008703,
+            -99.94948909558906,
+            -0.16378542518105865
+          ]
+        },
+        {
+          "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_02",
+          "bounds_min_m": [
+            15.153653357137472,
+            -97.63495809158853,
+            -0.7462657191039983
+          ],
+          "bounds_max_m": [
+            16.60875338124189,
+            -94.9270522467412,
+            -0.1683606049017201
+          ]
+        },
+        {
+          "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_03",
+          "bounds_min_m": [
+            11.708119635713423,
+            -97.65351887593408,
+            -0.7462657191039983
+          ],
+          "bounds_max_m": [
+            13.163219659817841,
+            -94.94561303108674,
+            -0.1683606049017201
+          ]
+        },
+        {
+          "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_04",
+          "bounds_min_m": [
+            5.188127616456562,
+            -97.63451070836206,
+            -0.7462657191039983
+          ],
+          "bounds_max_m": [
+            6.643227640560966,
+            -94.92660486351468,
+            -0.1683606049017201
+          ]
+        },
+        {
+          "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_05",
+          "bounds_min_m": [
+            5.209793682338294,
+            -102.57082121552331,
+            -0.7462657191039983
+          ],
+          "bounds_max_m": [
+            6.664893706442712,
+            -99.86291537067596,
+            -0.1683606049017201
+          ]
+        },
+        {
+          "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_07",
+          "bounds_min_m": [
+            21.805486328474153,
+            -102.5878974958033,
+            -0.7406822025830402
+          ],
+          "bounds_max_m": [
+            23.26058633089589,
+            -99.8799916913069,
+            -0.16277709699222065
+          ]
+        },
+        {
+          "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_12",
+          "bounds_min_m": [
+            8.459565104946428,
+            -97.6982936625295,
+            -0.7440260559920415
+          ],
+          "bounds_max_m": [
+            9.91466510736818,
+            -94.99038785803307,
+            -0.16612095040122066
+          ]
+        },
+        {
+          "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_08",
+          "bounds_min_m": [
+            18.430759653036702,
+            -102.58933300949668,
+            -0.7462657191039983
+          ],
+          "bounds_max_m": [
+            19.885859677141106,
+            -99.88142716464935,
+            -0.1683606049017201
+          ]
+        },
+        {
+          "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_09",
+          "bounds_min_m": [
+            11.82235464226428,
+            -102.60077040083144,
+            -0.7254523520716267
+          ],
+          "bounds_max_m": [
+            13.27745466636869,
+            -99.89286455598409,
+            -0.1475472378693481
+          ]
+        },
+        {
+          "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_10",
+          "bounds_min_m": [
+            21.827429555166503,
+            -97.58547167068056,
+            -0.7462657191039983
+          ],
+          "bounds_max_m": [
+            23.28252957927092,
+            -94.87756582583323,
+            -0.1683606049017201
+          ]
+        },
+        {
+          "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_11",
+          "bounds_min_m": [
+            15.134475101434269,
+            -102.59287288707858,
+            -0.7320674359527022
+          ],
+          "bounds_max_m": [
+            16.589575125538687,
+            -99.88496704223122,
+            -0.154162321750424
+          ]
+        }
+      ]
+    },
+    "z03": {
+      "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets",
+      "bounds_min_m": [
+        -61.23970946932522,
+        -126.26071705616565,
+        -0.9697901810281325
+      ],
+      "bounds_max_m": [
+        -25.049078906986647,
+        -56.23518852493885,
+        0.21653176435731336
+      ],
+      "approach_bounds": [
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_09",
+          "bounds_min_m": [
+            -47.835414457586744,
+            -113.17055272812989,
+            -0.7302729990770502
+          ],
+          "bounds_max_m": [
+            -46.38031431751983,
+            -110.46264681681167,
+            -0.1523678660372102
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_10",
+          "bounds_min_m": [
+            -47.83541445758682,
+            -115.87535649314347,
+            -0.7302729990770502
+          ],
+          "bounds_max_m": [
+            -46.3803143175199,
+            -113.16745058182526,
+            -0.1523678660372102
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_11",
+          "bounds_min_m": [
+            -40.183320955828194,
+            -113.17055272812989,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -38.72822081576128,
+            -110.46264681681167,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_12",
+          "bounds_min_m": [
+            -40.18332095582834,
+            -115.87535649314347,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -38.728220815761425,
+            -113.16745058182526,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_13",
+          "bounds_min_m": [
+            -40.183320955828194,
+            -120.83425272941915,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -38.728220815761276,
+            -118.12634681810093,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_14",
+          "bounds_min_m": [
+            -40.18332095582821,
+            -123.53905649443263,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -38.72822081576129,
+            -120.83115058311444,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_15",
+          "bounds_min_m": [
+            -32.5371052781849,
+            -113.17055272812992,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -31.082005138117992,
+            -110.46264681681168,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_16",
+          "bounds_min_m": [
+            -32.53710527818491,
+            -115.8753564931435,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -31.082005138117992,
+            -113.16745058182528,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_17",
+          "bounds_min_m": [
+            -32.53710527818491,
+            -120.83425272941918,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -31.08200513811799,
+            -118.12634681810094,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_18",
+          "bounds_min_m": [
+            -32.53710527818491,
+            -126.24240405379398,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -31.082005138117992,
+            -123.53449814247575,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_07",
+          "bounds_min_m": [
+            -43.25005162579879,
+            -109.91802905015092,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -40.54214571448058,
+            -108.462928910084,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_08",
+          "bounds_min_m": [
+            -45.94213664850608,
+            -109.91802905015092,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -43.23423073718787,
+            -108.462928910084,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_09",
+          "bounds_min_m": [
+            -35.603835948155506,
+            -117.61226222556635,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -32.89593003683729,
+            -116.15716208549944,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_10",
+          "bounds_min_m": [
+            -38.29592097086279,
+            -117.61226222556635,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -35.58801505954458,
+            -116.15716208549944,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_01",
+          "bounds_min_m": [
+            -53.59423015026455,
+            -117.61226222556635,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -50.886324238946344,
+            -116.15716208549944,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_02",
+          "bounds_min_m": [
+            -50.90214512755729,
+            -117.61226222556635,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -48.194239216239076,
+            -116.15716208549944,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet",
+          "bounds_min_m": [
+            -55.53184254216243,
+            -126.26071705616565,
+            -0.7302729990770502
+          ],
+          "bounds_max_m": [
+            -54.076742402095505,
+            -123.55281114484744,
+            -0.1523678660372102
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_01",
+          "bounds_min_m": [
+            -55.53184254216243,
+            -123.55613204820696,
+            -0.7302729990770502
+          ],
+          "bounds_max_m": [
+            -54.076742402095505,
+            -120.84822613688874,
+            -0.1523678660372102
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_02",
+          "bounds_min_m": [
+            -55.53184254216243,
+            -120.85132828319348,
+            -0.7302729990770502
+          ],
+          "bounds_max_m": [
+            -54.076742402095505,
+            -118.14342237187527,
+            -0.1523678660372102
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_03",
+          "bounds_min_m": [
+            -55.53184254216244,
+            -115.88505482183763,
+            -0.7302729990770502
+          ],
+          "bounds_max_m": [
+            -54.07674240209551,
+            -113.1771489105194,
+            -0.1523678660372102
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_04",
+          "bounds_min_m": [
+            -55.531842542162416,
+            -113.18025105682419,
+            -0.7302729990770502
+          ],
+          "bounds_max_m": [
+            -54.0767424020955,
+            -110.47234514550598,
+            -0.1523678660372102
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_07",
+          "bounds_min_m": [
+            -47.835414457586765,
+            -123.53905649443263,
+            -0.7302729990770502
+          ],
+          "bounds_max_m": [
+            -46.38031431751985,
+            -120.83115058311444,
+            -0.1523678660372102
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_08",
+          "bounds_min_m": [
+            -47.835414457586744,
+            -120.83425272941915,
+            -0.7302729990770502
+          ],
+          "bounds_max_m": [
+            -46.380314317519826,
+            -118.12634681810093,
+            -0.1523678660372102
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_11",
+          "bounds_min_m": [
+            -43.25005162579879,
+            -117.61226222556635,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -40.54214571448058,
+            -116.15716208549944,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_12",
+          "bounds_min_m": [
+            -45.94213664850608,
+            -117.61226222556635,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -43.23423073718787,
+            -116.15716208549944,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_13",
+          "bounds_min_m": [
+            -58.54762444661784,
+            -109.91802905015092,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -55.83971853529962,
+            -108.462928910084,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_14",
+          "bounds_min_m": [
+            -61.23970946932522,
+            -109.91802905015092,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -58.53180355800701,
+            -108.462928910084,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_15",
+          "bounds_min_m": [
+            -27.930844774985097,
+            -109.91802905015092,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -25.222938863666887,
+            -108.462928910084,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_16",
+          "bounds_min_m": [
+            -30.622929797692393,
+            -109.91802905015092,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -27.915023886374183,
+            -108.462928910084,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_19",
+          "bounds_min_m": [
+            -32.53710527818491,
+            -123.53905649443266,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -31.082005138117992,
+            -120.83115058311444,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_20",
+          "bounds_min_m": [
+            -40.1853351325932,
+            -126.24240405379395,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -38.73023499252629,
+            -123.53449814247573,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_21",
+          "bounds_min_m": [
+            -47.83685550355565,
+            -126.24240405379395,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -46.381755363488736,
+            -123.53449814247573,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_17",
+          "bounds_min_m": [
+            -50.884618364970876,
+            -109.91802905015092,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -48.17671245365266,
+            -108.462928910084,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_18",
+          "bounds_min_m": [
+            -53.5767033876782,
+            -109.91802905015092,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -50.86879747635998,
+            -108.462928910084,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_19",
+          "bounds_min_m": [
+            -35.63740380257756,
+            -109.91802905015092,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -32.929497891259345,
+            -108.462928910084,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_20",
+          "bounds_min_m": [
+            -38.32948882528491,
+            -109.91802905015092,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -35.621582913966705,
+            -108.462928910084,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_21",
+          "bounds_min_m": [
+            -30.622929797692393,
+            -109.91802905015092,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -27.915023886374183,
+            -108.462928910084,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_22",
+          "bounds_min_m": [
+            -27.930844774985097,
+            -109.91802905015092,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -25.222938863666887,
+            -108.462928910084,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_09",
+          "bounds_min_m": [
+            -47.66155450090652,
+            -72.03325876429281,
+            -0.7302729990770502
+          ],
+          "bounds_max_m": [
+            -46.20645436083961,
+            -69.3253528529746,
+            -0.1523678660372102
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_10",
+          "bounds_min_m": [
+            -47.66155450090657,
+            -69.32845499927924,
+            -0.7302729990770502
+          ],
+          "bounds_max_m": [
+            -46.20645436083964,
+            -66.62054908796104,
+            -0.1523678660372102
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_11",
+          "bounds_min_m": [
+            -40.00946099914797,
+            -72.03325876429281,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -38.55436085908106,
+            -69.3253528529746,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_12",
+          "bounds_min_m": [
+            -40.009460999148104,
+            -69.32845499927924,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -38.55436085908118,
+            -66.62054908796104,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_13",
+          "bounds_min_m": [
+            -40.009460999147954,
+            -64.36955876300357,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -38.554360859081044,
+            -61.66165285168536,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_14",
+          "bounds_min_m": [
+            -40.00946099914797,
+            -61.66475499799007,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -38.55436085908106,
+            -58.956849086671866,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_15",
+          "bounds_min_m": [
+            -32.363245321504664,
+            -72.0332587642928,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -30.908145181437746,
+            -69.32535285297458,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_16",
+          "bounds_min_m": [
+            -32.363245321504664,
+            -69.32845499927923,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -30.908145181437746,
+            -66.62054908796101,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_17",
+          "bounds_min_m": [
+            -32.363245321504664,
+            -64.36955876300357,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -30.908145181437746,
+            -61.66165285168536,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_18",
+          "bounds_min_m": [
+            -32.363245321504664,
+            -58.96140743862879,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -30.908145181437746,
+            -56.25350152731058,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_New_07",
+          "bounds_min_m": [
+            -43.07619166911854,
+            -74.03297667102045,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -40.36828575780034,
+            -72.57787653095353,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_New_08",
+          "bounds_min_m": [
+            -45.768276691825825,
+            -74.03297667102045,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -43.06037078050762,
+            -72.57787653095353,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_New_09",
+          "bounds_min_m": [
+            -35.42997599147525,
+            -66.33874349560502,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -32.722070080157046,
+            -64.8836433555381,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_New_10",
+          "bounds_min_m": [
+            -38.122061014182535,
+            -66.33874349560502,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -35.41415510286433,
+            -64.8836433555381,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_New_01",
+          "bounds_min_m": [
+            -53.420370193584304,
+            -66.33874349560502,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -50.7124642822661,
+            -64.8836433555381,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_New_02",
+          "bounds_min_m": [
+            -50.72828517087706,
+            -66.33874349560502,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -48.02037925955884,
+            -64.8836433555381,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet",
+          "bounds_min_m": [
+            -55.35798258548217,
+            -58.94309443625706,
+            -0.7302729990770502
+          ],
+          "bounds_max_m": [
+            -53.90288244541526,
+            -56.23518852493885,
+            -0.1523678660372102
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_01",
+          "bounds_min_m": [
+            -55.35798258548217,
+            -61.64767944421575,
+            -0.7302729990770502
+          ],
+          "bounds_max_m": [
+            -53.90288244541526,
+            -58.93977353289754,
+            -0.1523678660372102
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_02",
+          "bounds_min_m": [
+            -55.35798258548217,
+            -64.35248320922923,
+            -0.7302729990770502
+          ],
+          "bounds_max_m": [
+            -53.90288244541526,
+            -61.64457729791102,
+            -0.1523678660372102
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_03",
+          "bounds_min_m": [
+            -55.35798258548218,
+            -69.3187566705851,
+            -0.7302729990770502
+          ],
+          "bounds_max_m": [
+            -53.902882445415266,
+            -66.61085075926688,
+            -0.1523678660372102
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_04",
+          "bounds_min_m": [
+            -55.35798258548217,
+            -72.02356043559854,
+            -0.7302729990770502
+          ],
+          "bounds_max_m": [
+            -53.90288244541526,
+            -69.31565452428032,
+            -0.1523678660372102
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_07",
+          "bounds_min_m": [
+            -47.661554500906526,
+            -61.664754997990066,
+            -0.7302729990770502
+          ],
+          "bounds_max_m": [
+            -46.206454360839615,
+            -58.95684908667186,
+            -0.1523678660372102
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_08",
+          "bounds_min_m": [
+            -47.661554500906504,
+            -64.36955876300357,
+            -0.7302729990770502
+          ],
+          "bounds_max_m": [
+            -46.20645436083959,
+            -61.66165285168536,
+            -0.1523678660372102
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_New_11",
+          "bounds_min_m": [
+            -43.07619166911854,
+            -66.33874349560502,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -40.36828575780034,
+            -64.8836433555381,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_New_12",
+          "bounds_min_m": [
+            -45.768276691825825,
+            -66.33874349560502,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -43.06037078050762,
+            -64.8836433555381,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_New_13",
+          "bounds_min_m": [
+            -58.37376448993759,
+            -74.03297667102045,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -55.66585857861938,
+            -72.57787653095353,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_New_14",
+          "bounds_min_m": [
+            -61.06584951264499,
+            -74.03297667102045,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -58.35794360132678,
+            -72.57787653095353,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_New_15",
+          "bounds_min_m": [
+            -27.756984818304854,
+            -74.03297667102045,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -25.049078906986647,
+            -72.57787653095353,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_New_16",
+          "bounds_min_m": [
+            -30.449069841012147,
+            -74.03297667102045,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -27.74116392969394,
+            -72.57787653095353,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_19",
+          "bounds_min_m": [
+            -32.363245321504664,
+            -61.66475499799007,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -30.908145181437746,
+            -58.956849086671866,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_20",
+          "bounds_min_m": [
+            -40.01147517591296,
+            -58.96140743862878,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -38.556375035846045,
+            -56.253501527310576,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_21",
+          "bounds_min_m": [
+            -47.66299554687541,
+            -58.961407438628775,
+            -0.73027299907705
+          ],
+          "bounds_max_m": [
+            -46.20789540680849,
+            -56.25350152731057,
+            -0.15236786603721006
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_New_17",
+          "bounds_min_m": [
+            -50.710758408290616,
+            -74.03297667102045,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -48.002852496972416,
+            -72.57787653095353,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_New_18",
+          "bounds_min_m": [
+            -53.40284343099795,
+            -74.03297667102045,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -50.69493751967973,
+            -72.57787653095353,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_New_19",
+          "bounds_min_m": [
+            -35.46354384589731,
+            -74.03297667102045,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -32.7556379345791,
+            -72.57787653095353,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_New_20",
+          "bounds_min_m": [
+            -38.15562886860467,
+            -74.03297667102045,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -35.447722957286466,
+            -72.57787653095353,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_New_21",
+          "bounds_min_m": [
+            -30.449069841012147,
+            -74.03297667102045,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -27.74116392969394,
+            -72.57787653095353,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/Conveyor_Pallets_01/Conveyor_Pellet_New_22",
+          "bounds_min_m": [
+            -27.756984818304854,
+            -74.03297667102045,
+            -0.7327832475390877
+          ],
+          "bounds_max_m": [
+            -25.049078906986647,
+            -72.57787653095353,
+            -0.1548781144992478
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/TurnTable_conveyor_01/turnable_conveyor",
+          "bounds_min_m": [
+            -48.012070452640884,
+            -66.6191676410424,
+            -0.9697901810281289
+          ],
+          "bounds_max_m": [
+            -45.77112642719288,
+            -64.37916731431697,
+            0.18651240666186206
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/TurnTable_conveyor_01/turnable_conveyor_01",
+          "bounds_min_m": [
+            -55.58086546276263,
+            -66.61916764104235,
+            -0.9397708233326774
+          ],
+          "bounds_max_m": [
+            -53.33992143731463,
+            -64.37916731431693,
+            0.21653176435731336
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/TurnTable_conveyor_01/turnable_conveyor_02",
+          "bounds_min_m": [
+            -40.35997695088175,
+            -66.61916764104238,
+            -0.9697901810281305
+          ],
+          "bounds_max_m": [
+            -38.11903292543375,
+            -64.37916731431696,
+            0.18651240666186034
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/TurnTable_conveyor_01/turnable_conveyor_03",
+          "bounds_min_m": [
+            -32.71376127323806,
+            -66.61916764104238,
+            -0.9697901810281325
+          ],
+          "bounds_max_m": [
+            -30.472817247790058,
+            -64.37916731431696,
+            0.18651240666185825
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/TurnTable_conveyor_01/turnable_conveyor_04",
+          "bounds_min_m": [
+            -32.71376127323808,
+            -74.30066419701939,
+            -0.969790181028129
+          ],
+          "bounds_max_m": [
+            -30.472817247790065,
+            -72.06066387029396,
+            0.1865124066618618
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/TurnTable_conveyor_01/turnable_conveyor_05",
+          "bounds_min_m": [
+            -40.51623801247339,
+            -74.30066419701942,
+            -0.9697901810281294
+          ],
+          "bounds_max_m": [
+            -38.275293987025385,
+            -72.060663870294,
+            0.18651240666186147
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/TurnTable_conveyor_01/turnable_conveyor_06",
+          "bounds_min_m": [
+            -47.98134679403219,
+            -74.3006641970194,
+            -0.9697901810281311
+          ],
+          "bounds_max_m": [
+            -45.74040276858419,
+            -72.06066387029398,
+            0.18651240666185984
+          ]
+        },
+        {
+          "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets_Instance/TurnTable_conveyor_01/turnable_conveyor_07",
+          "bounds_min_m": [
+            -55.64983885400699,
+            -74.30066419701942,
+            -0.9697901810281291
+          ],
+          "bounds_max_m": [
+            -53.408894828558985,
+            -72.060663870294,
+            0.18651240666186172
+          ]
+        }
+      ]
+    }
+  },
+  "temporary_geometry_repairs": [],
+  "live_scene_reference_repairs": [],
+  "missing_materials": [],
+  "geometry_count": 18094,
+  "method": "Original USD polygon XY projection clipped to forklift-height band; forklift excluded",
+  "limitations": "Static geometry only; uninflated raster grid. Conveyor approaches are not docking poses.",
+  "geometry_signature": "f037ea6cb80384a5cd8a5b8cd860bbe28e2eabe959de04cc86b925d264cfccbb",
+  "origin_m": [
+    -100.50228660045843,
+    -277.5991317329719
+  ],
+  "resolution_m": 0.05,
+  "size_cells": [
+    3087,
+    4579
+  ],
+  "occupied_cells": 935081,
+  "free_cells": 12461188,
+  "unknown_cells": 739104,
+  "semantic_obstacles": {
+    "version": 1,
+    "map_sha256": "64d22b589d130ec36817442a1123cc176114203c44565548c11a10f1819d32e4",
+    "regions_sha256": "c3e0956375da25daf144dfb01cd80d0e0e0dab0be07a43f406a1434ec459bbbf",
+    "regions": [
+      {
+        "zone": "z02",
+        "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New",
+        "protected_descendants": [
+          "/World/ASRS_scene/conveyers/Conveyor_Pellet_New/Pallet_Base_001/Pallet_Base_001"
+        ],
+        "coincident_targets": [],
+        "origin_m": [
+          12.507713399541572,
+          -103.60913173297189
+        ],
+        "resolution_m": 0.01,
+        "size_cells": [
+          1347,
+          1472
+        ],
+        "target": {
+          "file": "semantic-000-target.png",
+          "sha256": "0c9324c7b9250bc6c64770d9d9a3ba1893067d7c1dc7372d5b9dc98b5ce10f79"
+        },
+        "other": {
+          "file": "semantic-000-other.png",
+          "sha256": "214db3b212a1fe64e2e6cce2113777011058de7b354cdb975544d47b5927e9c7"
+        }
+      },
+      {
+        "zone": "z02",
+        "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_01",
+        "protected_descendants": [
+          "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_01/Pallet_Base_001/Pallet_Base_001"
+        ],
+        "coincident_targets": [],
+        "origin_m": [
+          2.3977133995415727,
+          -108.6591317329719
+        ],
+        "resolution_m": 0.01,
+        "size_cells": [
+          1347,
+          1471
+        ],
+        "target": {
+          "file": "semantic-001-target.png",
+          "sha256": "6a66c5dfa203b62656dd25d6b271678c1079e8844bf1c320db418f8c234043a3"
+        },
+        "other": {
+          "file": "semantic-001-other.png",
+          "sha256": "c25fc824bbc17e6ccd982c27c95d66babfa58cd327fbc89fc2099c813f2649f2"
+        }
+      },
+      {
+        "zone": "z02",
+        "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_02",
+        "protected_descendants": [
+          "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_02/Pallet_Base_001/Pallet_Base_001"
+        ],
+        "coincident_targets": [],
+        "origin_m": [
+          9.147713399541573,
+          -103.63913173297189
+        ],
+        "resolution_m": 0.01,
+        "size_cells": [
+          1347,
+          1472
+        ],
+        "target": {
+          "file": "semantic-002-target.png",
+          "sha256": "cb4c28967f5e123b13e015e0907c8603b8519662b36be1c7848b16ef65ed6388"
+        },
+        "other": {
+          "file": "semantic-002-other.png",
+          "sha256": "dc1265efecc0415bece4ff07884b4292151dc76d4790844ff008a49188bfb5e1"
+        }
+      },
+      {
+        "zone": "z02",
+        "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_03",
+        "protected_descendants": [
+          "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_03/Pallet_Base_001/Pallet_Base_001"
+        ],
+        "coincident_targets": [],
+        "origin_m": [
+          5.707713399541575,
+          -103.6591317329719
+        ],
+        "resolution_m": 0.01,
+        "size_cells": [
+          1346,
+          1472
+        ],
+        "target": {
+          "file": "semantic-003-target.png",
+          "sha256": "4243232578d6631ba7effd336e2158be1e225ba24e7a683ad0891db3547a5cf6"
+        },
+        "other": {
+          "file": "semantic-003-other.png",
+          "sha256": "501b6e7029a68ddd6b568461653da9adb774956a60a9140a549b71c6123e63bb"
+        }
+      },
+      {
+        "zone": "z02",
+        "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_04",
+        "protected_descendants": [
+          "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_04/Pallet_Base_001/Pallet_Base_001"
+        ],
+        "coincident_targets": [],
+        "origin_m": [
+          -0.8122866004584353,
+          -103.63913173297189
+        ],
+        "resolution_m": 0.01,
+        "size_cells": [
+          1346,
+          1472
+        ],
+        "target": {
+          "file": "semantic-004-target.png",
+          "sha256": "65b6aaa977fab3c6bd7c8b8188d3439ab44a1c2dfb95703a047eb115e337eb2d"
+        },
+        "other": {
+          "file": "semantic-004-other.png",
+          "sha256": "b01688c92d6f66274b4558eb364c0695ef1eeba04299115e1f77ad9a9081f2c4"
+        }
+      },
+      {
+        "zone": "z02",
+        "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_05",
+        "protected_descendants": [
+          "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_05/Pallet_Base_001/Pallet_Base_001"
+        ],
+        "coincident_targets": [],
+        "origin_m": [
+          -0.792286600458425,
+          -108.57913173297189
+        ],
+        "resolution_m": 0.01,
+        "size_cells": [
+          1346,
+          1472
+        ],
+        "target": {
+          "file": "semantic-005-target.png",
+          "sha256": "9721b999a7b17e3b53c2b081ca774b8ce2712782be69f83ff5ddf592a6d0c0da"
+        },
+        "other": {
+          "file": "semantic-005-other.png",
+          "sha256": "068c1082d25baa044fce2e32885ea9c0c48385bb88cb01810da555273e5dd3a0"
+        }
+      },
+      {
+        "zone": "z02",
+        "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_07",
+        "protected_descendants": [
+          "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_07/Pallet_Base_001/Pallet_Base_001"
+        ],
+        "coincident_targets": [],
+        "origin_m": [
+          15.797713399541564,
+          -108.58913173297191
+        ],
+        "resolution_m": 0.01,
+        "size_cells": [
+          1347,
+          1471
+        ],
+        "target": {
+          "file": "semantic-006-target.png",
+          "sha256": "c3a31ffd3edb1f3abbd81c48504809f2851714302ee8448eff8dddaa79476adb"
+        },
+        "other": {
+          "file": "semantic-006-other.png",
+          "sha256": "0b66e147506558c863e4bbdfad824e266080406b7c3cf4faa994f34b796e9ef1"
+        }
+      },
+      {
+        "zone": "z02",
+        "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_12",
+        "protected_descendants": [
+          "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_12/Pallet_Base_001/Pallet_Base_001"
+        ],
+        "coincident_targets": [],
+        "origin_m": [
+          2.457713399541575,
+          -103.69913173297189
+        ],
+        "resolution_m": 0.01,
+        "size_cells": [
+          1346,
+          1471
+        ],
+        "target": {
+          "file": "semantic-007-target.png",
+          "sha256": "8fdfc856c6495d983a8f3029df8b985bdd49d4384b8b3173bc689142cd706c52"
+        },
+        "other": {
+          "file": "semantic-007-other.png",
+          "sha256": "c888e0131739258a4b12ca4e44244d0cd411a83c20f62d5a8b62e62c49f617d6"
+        }
+      },
+      {
+        "zone": "z02",
+        "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_08",
+        "protected_descendants": [
+          "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_08/Pallet_Base_001/Pallet_Base_001"
+        ],
+        "coincident_targets": [],
+        "origin_m": [
+          12.427713399541574,
+          -108.5991317329719
+        ],
+        "resolution_m": 0.01,
+        "size_cells": [
+          1346,
+          1472
+        ],
+        "target": {
+          "file": "semantic-008-target.png",
+          "sha256": "a1dd4432bdfd4d0bc2eeb178242589e66d2755fd1343ed1a9040434cb97ad221"
+        },
+        "other": {
+          "file": "semantic-008-other.png",
+          "sha256": "c7c429c394197fed05d8bb43d8ebba6c4c865259da32b421d5cc39043d0414a2"
+        }
+      },
+      {
+        "zone": "z02",
+        "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_09",
+        "protected_descendants": [
+          "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_09/Pallet_Base_001/Pallet_Base_001"
+        ],
+        "coincident_targets": [],
+        "origin_m": [
+          5.817713399541574,
+          -108.60913173297189
+        ],
+        "resolution_m": 0.01,
+        "size_cells": [
+          1346,
+          1472
+        ],
+        "target": {
+          "file": "semantic-009-target.png",
+          "sha256": "8bf20c8bf29a75e9d2081fc46e3295c60b6de6eb53a5f3d43e107cd23a154c05"
+        },
+        "other": {
+          "file": "semantic-009-other.png",
+          "sha256": "e34a0fe16aa6374ef244a3b93db73414dc6a692d2661a3868b35a75896b6fea0"
+        }
+      },
+      {
+        "zone": "z02",
+        "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_10",
+        "protected_descendants": [
+          "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_10/Pallet_Base_001/Pallet_Base_001"
+        ],
+        "coincident_targets": [],
+        "origin_m": [
+          15.817713399541574,
+          -103.58913173297191
+        ],
+        "resolution_m": 0.01,
+        "size_cells": [
+          1347,
+          1472
+        ],
+        "target": {
+          "file": "semantic-010-target.png",
+          "sha256": "68aa4c8fc0e468266636169747aae7cefc546e361e7404298ea5a2238360fb4b"
+        },
+        "other": {
+          "file": "semantic-010-other.png",
+          "sha256": "dd54f02ebda64aef07e7bac63b0acda3609adcf2fc2bfa2891e6694ed6f9e5a0"
+        }
+      },
+      {
+        "zone": "z02",
+        "prim": "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_11",
+        "protected_descendants": [
+          "/World/ASRS_scene/conveyers/Conveyor_Pellet_New_11/Pallet_Base_001/Pallet_Base_001"
+        ],
+        "coincident_targets": [],
+        "origin_m": [
+          9.127713399541562,
+          -108.5991317329719
+        ],
+        "resolution_m": 0.01,
+        "size_cells": [
+          1347,
+          1472
+        ],
+        "target": {
+          "file": "semantic-011-target.png",
+          "sha256": "c286fc970d881d2c4537f98761d8c6f17bb0661ca136a74a026545baa6277934"
+        },
+        "other": {
+          "file": "semantic-011-other.png",
+          "sha256": "69f8394f26008603f01b7afd0a422570141e3452bd52d52b82aecdbe05a809e0"
+        }
+      },
+      {
+        "zone": "z03",
+        "prim": "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_15",
+        "protected_descendants": [
+          "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_15/Pallet_Base_001/Pallet_Base_001",
+          "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_22/Pallet_Base_001/Pallet_Base_001"
+        ],
+        "coincident_targets": [
+          "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/Conveyor_Pallets/Conveyor_Pellet_New_22"
+        ],
+        "origin_m": [
+          -33.932286600458426,
+          -115.91913173297189
+        ],
+        "resolution_m": 0.01,
+        "size_cells": [
+          1471,
+          1346
+        ],
+        "target": {
+          "file": "semantic-012-target.png",
+          "sha256": "5e92b998c49a56b7b35ff734d97a7121946132e183a3864235b6d26b993e0b40"
+        },
+        "other": {
+          "file": "semantic-012-other.png",
+          "sha256": "60783e687edf0ddb4831a2228b59076f60d7ae74fb7c3849222f858067234327"
+        }
+      },
+      {
+        "zone": "charger",
+        "prim": "/World/sm_Forklift_charger_a01_01",
+        "protected_descendants": [],
+        "coincident_targets": [],
+        "origin_m": [
+          -15.792286600458425,
+          -76.16913173297189
+        ],
+        "resolution_m": 0.01,
+        "size_cells": [
+          1398,
+          1791
+        ],
+        "target": {
+          "file": "semantic-013-target.png",
+          "sha256": "7974e9a34500f54f632ef6befbea4ee9ebc096db26b27e3cab3ebe906fa3eb3e"
+        },
+        "other": {
+          "file": "semantic-013-other.png",
+          "sha256": "9086ca9a73cd676dd162f37c6b186a2445036190b02761bbf4236ef395e404b7"
+        }
+      }
+    ]
+  }
+}

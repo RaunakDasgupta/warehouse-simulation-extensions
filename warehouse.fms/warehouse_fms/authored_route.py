@@ -1,0 +1,48 @@
+"""Routes the FMS hands a worker to follow exactly, instead of asking Nav2 to plan. Pure Python (no ROS)."""
+from __future__ import annotations
+
+import math
+
+LEGS = 2
+MAX_POINTS = 5000
+LIMIT_M = 10_000  # nothing in the warehouse is farther than this from the map origin
+
+
+def validate_routes(request: dict):
+    """The authored polylines in a `plan` request, or None when the worker should plan with Nav2."""
+    routes = request.get("routes")
+    if routes is None:
+        return None
+    if not isinstance(routes, list) or len(routes) != LEGS:
+        raise ValueError("routes must hold exactly one polyline per leg")
+    checked = []
+    for leg in routes:
+        if not isinstance(leg, list) or not 2 <= len(leg) <= MAX_POINTS:
+            raise ValueError("each route needs between 2 and 5000 points")
+        polyline = []
+        for point in leg:
+            if (not isinstance(point, (list, tuple)) or len(point) != 2 or
+                    not all(type(v) in (int, float) and math.isfinite(v) and abs(v) <= LIMIT_M for v in point)):
+                raise ValueError("route points must be finite map metres [x, y]")
+            polyline.append((float(point[0]), float(point[1])))
+        checked.append(polyline)
+    return checked
+
+
+def densify(points, step: float = 0.2) -> list:
+    """Points at most `step` apart along the polyline, keeping every original vertex."""
+    dense = [tuple(points[0])]
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        count = max(1, math.ceil(math.hypot(x1 - x0, y1 - y0) / step))
+        dense += [(x0 + (x1 - x0) * i / count, y0 + (y1 - y0) * i / count) for i in range(1, count + 1)]
+    return dense
+
+
+def poses(points, goal_yaw: float) -> list:
+    """(x, y, yaw) along the route, each facing the next point; the last pose takes the goal's heading."""
+    result = []
+    for (x, y), (nx, ny) in zip(points, points[1:]):
+        result.append((x, y, math.atan2(ny - y, nx - x)))
+    x, y = points[-1]
+    result.append((x, y, goal_yaw))
+    return result

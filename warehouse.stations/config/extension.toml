@@ -1,0 +1,11 @@
+[package]
+version = "0.1.0"
+title = "Warehouse Stations"
+description = "Owns AutoStore, conveyor, packing, transfer, and charging station interactions"
+category = "Simulation"
+
+[dependencies]
+"omni.kit.uiapp" = {}
+
+[[python.module]]
+name = "warehouse_stations"

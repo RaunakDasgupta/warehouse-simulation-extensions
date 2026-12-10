@@ -1,0 +1,195 @@
+"""Namespaced Jazzy Nav2 stack for one fleet vehicle (run inside the pixi ROS environment).
+
+Nodes live in /<vehicle> and use that namespace's relative tf/tf_static/odom topics; the global frame is the shared 'map'.
+"""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import threading
+import time
+
+
+NAV2_SERVERS = frozenset({
+    "map_server", "planner_server", "controller_server", "behavior_server",
+    "bt_navigator", "lifecycle_manager",
+})
+SERVERS = (
+    ("nav2_map_server", "map_server"),
+    ("nav2_planner", "planner_server"),
+    ("nav2_controller", "controller_server"),
+    ("nav2_behaviors", "behavior_server"),
+    ("nav2_bt_navigator", "bt_navigator"),
+)
+VEHICLE = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
+ROS = ".ros__parameters."
+
+
+def check_existing_nav2(namespace):
+    import rclpy
+
+    rclpy.init(args=[])
+    node = None
+    try:
+        node = rclpy.create_node("warehouse_fleet_preflight", namespace=namespace)
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            rclpy.spin_once(node, timeout_sec=0.1)
+            conflicts = sorted(
+                f"{ns}/{name}" for name, ns in node.get_node_names_and_namespaces()
+                if ns == namespace and name in NAV2_SERVERS)
+            if conflicts:
+                raise RuntimeError(
+                    f"Another Nav2 stack is already present in {namespace}: " + ", ".join(conflicts) +
+                    ". Use the existing stack or stop it before launching another.")
+    finally:
+        if node is not None:
+            node.destroy_node()
+        rclpy.shutdown()
+
+
+def parameter_rewrites(vehicle, map_yaml, radius, bt_xml, turning_radius=2.0, reverse=True):
+    """RewrittenYaml rewrites; dotted paths are relative to the root key so the same key can differ per node."""
+    odom, base = f"{vehicle}/odom", f"{vehicle}/base_link"
+    return {
+        "yaml_filename": str(Path(map_yaml).resolve()),
+        "default_nav_to_pose_bt_xml": str(bt_xml),
+        "robot_radius": str(radius),
+        "inflation_radius": str(radius + 0.45),
+        "map_server" + ROS + "frame_id": "map",
+        "bt_navigator" + ROS + "global_frame": "map",
+        "bt_navigator" + ROS + "robot_base_frame": base,
+        "behavior_server" + ROS + "local_frame": odom,
+        "behavior_server" + ROS + "global_frame": "map",
+        "behavior_server" + ROS + "robot_base_frame": base,
+        "local_costmap.local_costmap" + ROS + "global_frame": odom,
+        "local_costmap.local_costmap" + ROS + "robot_base_frame": base,
+        "global_costmap.global_costmap" + ROS + "global_frame": "map",
+        "global_costmap.global_costmap" + ROS + "robot_base_frame": base,
+        # the 0.05 m map is 3087x4579 cells (the stacks plan on a 3x coarser copy); Hybrid-A* still needs more time to plan across the warehouse
+        **{f"planner_server{ROS}GridBased.max_planning_time": "30.0"},
+        **{f"planner_server{ROS}GridBased.minimum_turning_radius": str(turning_radius)},
+        # the forklift cannot steer past 60 degrees (curvature 1.24 /m); pure pursuit asks for 2*offset/lookahead^2, so a short lookahead
+        # turns a 0.25 m offset from the path into a command the gate rejects
+        **{f"controller_server{ROS}controller_frequency": "10.0"},
+        # the controller aborts (error 107) when the local costmap is not current within this many sim seconds; the stacks are slow to start
+        **{f"controller_server{ROS}costmap_update_timeout": "10.0"},
+        **{f"controller_server{ROS}FollowPath.{key}": value for key, value in (
+            ("lookahead_dist", "1.5"), ("min_lookahead_dist", "1.2"), ("max_lookahead_dist", "3.0"),
+            # the costmaps hold the static map only and the planner already keeps its path a full footprint clear of it; with 2.0-2.3 m aisles
+            # against a 1.94 m envelope the controller's own footprint check stops the vehicle on centimetres of tracking error
+            ("use_collision_detection", "false"))},
+        # a forklift that reverses off a Reeds-Shepp path tracks badly and drives backwards into aisles it has not looked at; plan forward-only
+        **({} if reverse else {
+            f"planner_server{ROS}GridBased.motion_model_for_search": "DUBIN",
+            f"controller_server{ROS}FollowPath.allow_reversing": "false",
+        }),
+    }
+
+
+def fleet_source(source_file):
+    """nav2.yaml with the local costmap reduced to its inflation layer, written to the temp folder. No obstacle sensor feeds that costmap and the
+    controller does no collision checking, so it needs no map layer; the static layer waits for the map over a transient-local topic, which is
+    not reliably delivered while the machine is busy, and the controller aborts until the costmap is current."""
+    import tempfile
+
+    import yaml
+
+    data = yaml.safe_load(Path(source_file).read_text(encoding="utf-8"))
+    data["local_costmap"]["local_costmap"]["ros__parameters"]["plugins"] = ["inflation_layer"]
+    # The FMS asks only for the GridBased planner. Each Smac hybrid planner builds a heuristic lookup table when it configures, which blocks
+    # the planner server for a long time; five stacks doing that twice at once starve each other (their lifecycle services stop answering).
+    planner = data["planner_server"]["ros__parameters"]
+    planner["planner_plugins"] = ["GridBased"]
+    planner.pop("ForwardOnly", None)
+    planner["GridBased"]["lookup_table_size"] = 10.0
+    target = Path(tempfile.mkdtemp(prefix="warehouse_nav2_")) / "nav2_fleet.yaml"
+    target.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return str(target)
+
+
+def watch_active(vehicle):
+    """Print {"event": "active"} once every Nav2 server of this stack is in the lifecycle ACTIVE state. The costmaps wait for the map
+    transform, so this is only true once the simulator is publishing it; the lifecycle manager's own is_active answer comes too early."""
+    import rclpy
+    from lifecycle_msgs.msg import State
+    from lifecycle_msgs.srv import GetState
+    from rclpy.context import Context
+    from rclpy.executors import SingleThreadedExecutor
+
+    context = Context()
+    rclpy.init(args=[], context=context)
+    node = rclpy.create_node("warehouse_fleet_ready", namespace="/" + vehicle, context=context)
+    executor = SingleThreadedExecutor(context=context)
+    executor.add_node(node)
+    clients = {name: node.create_client(GetState, f"{name}/get_state") for _, name in SERVERS}
+    while True:
+        if all(client.wait_for_service(timeout_sec=0.5) for client in clients.values()):
+            futures = [client.call_async(GetState.Request()) for client in clients.values()]
+            deadline = time.monotonic() + 5.0
+            while not all(f.done() for f in futures) and time.monotonic() < deadline:
+                executor.spin_once(timeout_sec=0.1)
+            if all(f.done() and f.result().current_state.id == State.PRIMARY_STATE_ACTIVE for f in futures):
+                print(json.dumps({"event": "active"}), flush=True)
+                return
+        time.sleep(2.0)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--vehicle", required=True)
+    parser.add_argument("--map", required=True)
+    parser.add_argument("--radius", type=float, required=True)
+    parser.add_argument("--turning-radius", type=float, default=2.0)
+    parser.add_argument("--no-reverse", action="store_true")
+    args = parser.parse_args()
+    folder = Path(__file__).parent
+    if not VEHICLE.fullmatch(args.vehicle):
+        parser.error("--vehicle must be a lowercase ROS namespace such as agv_01")
+    if not Path(args.map).is_file() or not 0 < args.radius < 10:
+        parser.error("Provide an existing map.yaml and a positive vehicle radius below 10 m")
+    namespace = "/" + args.vehicle
+    try:
+        check_existing_nav2(namespace)
+    except RuntimeError as error:
+        print(json.dumps({"event": "startup_failed", "message": str(error)}), flush=True)
+        raise SystemExit(1) from error
+    print(json.dumps({"event": "preflight_ok"}), flush=True)
+    threading.Thread(target=watch_active, args=(args.vehicle,), daemon=True).start()
+
+    from launch import LaunchDescription, LaunchService
+    from launch_ros.actions import Node
+    from nav2_common.launch import RewrittenYaml
+
+    params = RewrittenYaml(
+        source_file=fleet_source(folder / "nav2.yaml"),
+        root_key=args.vehicle,
+        param_rewrites=parameter_rewrites(args.vehicle, args.map, args.radius, folder / "nav2_no_spin.xml", args.turning_radius,
+                                          reverse=not args.no_reverse),
+        convert_types=True,
+    )
+    remappings = [("/tf", "tf"), ("/tf_static", "tf_static")]
+    nodes = [
+        Node(package=package, executable=name, name=name, namespace=args.vehicle,
+             parameters=[params], output="screen", remappings=remappings)
+        for package, name in SERVERS
+    ]
+    nodes.append(Node(
+        package="nav2_lifecycle_manager", executable="lifecycle_manager", name="lifecycle_manager",
+        namespace=args.vehicle, output="screen",
+        parameters=[{"use_sim_time": True, "autostart": True, "node_names": [name for _, name in SERVERS]}],
+    ))
+    # The map frame is the world frame, so map -> odom is the identity. Published once and latched (static), it never goes stale; the
+    # simulator's own dynamic copy stopped refreshing a few seconds into a run (see lidar_guard.suspend_map_tf).
+    nodes.append(Node(
+        package="tf2_ros", executable="static_transform_publisher", name="map_to_odom", namespace=args.vehicle, output="screen",
+        arguments=["--frame-id", "map", "--child-frame-id", f"{args.vehicle}/odom"], remappings=remappings,
+    ))
+    service = LaunchService()
+    service.include_launch_description(LaunchDescription(nodes))
+    raise SystemExit(service.run())
+
+
+if __name__ == "__main__":
+    main()

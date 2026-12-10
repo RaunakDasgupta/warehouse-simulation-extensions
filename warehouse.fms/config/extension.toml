@@ -1,0 +1,15 @@
+[package]
+version = "0.1.0"
+title = "Warehouse Fleet Management"
+description = "Dispatches WMS missions and coordinates vehicle handoffs"
+category = "Simulation"
+
+[dependencies]
+"omni.kit.uiapp" = {}
+"warehouse.ui" = {}
+"omni.usd" = {}
+"omni.timeline" = {}
+"omni.pip.compute" = {}
+
+[[python.module]]
+name = "warehouse_fms"

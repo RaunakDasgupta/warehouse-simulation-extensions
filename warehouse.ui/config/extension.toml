@@ -1,0 +1,13 @@
+[package]
+version = "0.1.0"
+title = "Warehouse UI Kit"
+description = "Shared dark theme and omni.ui widgets for the warehouse Simulator, WMS and FMS windows"
+category = "Simulation"
+authors = ["Warehouse Simulation"]
+keywords = ["warehouse", "ui"]
+
+[dependencies]
+"omni.ui" = {}
+
+[[python.module]]
+name = "warehouse_ui"

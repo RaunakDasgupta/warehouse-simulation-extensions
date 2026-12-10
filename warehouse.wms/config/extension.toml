@@ -1,0 +1,15 @@
+[package]
+version = "0.1.0"
+title = "Warehouse WMS Connector"
+description = "Connects the simulator to the existing warehouse storefront API"
+category = "Simulation"
+
+[dependencies]
+"omni.kit.uiapp" = {}
+"warehouse.ui" = {}
+
+[[python.module]]
+name = "warehouse_wms"
+
+[settings]
+exts."warehouse.wms".apiUrl = "http://localhost:8001/api/v1"

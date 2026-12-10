@@ -1,0 +1,382 @@
+"""The authored route network: lanes between docking nodes, controlled junctions with holding points, validation and routing.
+
+Pure Python (no USD, no ROS) so the Simulator, the FMS and the tests all use the same rules. Coordinates are map metres.
+"""
+from __future__ import annotations
+
+import hashlib
+import heapq
+import json
+import math
+from dataclasses import dataclass, field
+from typing import Callable
+
+ROLES = ("pallet", "carton", "trolley")
+NODE_KINDS = ("port", "dock", "junction", "holding", "via")
+JUNCTION_DEGREE = 3
+DEFAULT_MAX_TURN = {"pallet": 70.0, "carton": 180.0, "trolley": 180.0}
+
+
+@dataclass(frozen=True)
+class Node:
+    id: str
+    kind: str
+    x: float
+    y: float
+    port: str | None = None  # the port (or charge dock) this node is the docking point of
+
+
+@dataclass(frozen=True)
+class Edge:
+    id: str
+    a: str
+    b: str
+    points: tuple
+    one_way: bool = False  # travel only from a to b
+    roles: tuple = ROLES
+    resource: str | None = None  # a capacity-one lane (narrow or one-way) this edge belongs to
+
+
+@dataclass(frozen=True)
+class Resource:
+    name: str
+    kind: str  # junction or lane
+    bounds: tuple
+
+
+@dataclass(frozen=True)
+class Issue:
+    code: str  # structure, connectivity, direction, clearance, turns, resources, holding or docking
+    subject: str
+    message: str
+
+
+@dataclass(frozen=True)
+class Route:
+    nodes: list
+    edges: list
+    points: list
+    length: float
+    resources: list
+
+
+@dataclass
+class Spec:
+    """What the network must satisfy: the scene's docking poses, the journeys and the measured vehicle envelopes."""
+
+    ports: dict
+    docks: dict  # name -> (x, y, role)
+    journeys: list  # (name, role, source port, destination port)
+    radii: dict
+    clearance: Callable | None = None  # free space (metres) around a polyline; None skips the check
+    max_turn_deg: dict = field(default_factory=lambda: dict(DEFAULT_MAX_TURN))
+    dock_tol: float = 0.25
+    hold_min: float = 3.0
+
+
+def _xy(value):
+    return (float(value[0]), float(value[1]))
+
+
+@dataclass
+class Network:
+    nodes: dict
+    edges: dict
+    resources: dict
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Network":
+        nodes = {n["id"]: Node(n["id"], n["kind"], float(n["x"]), float(n["y"]), n.get("port")) for n in data.get("nodes", [])}
+        edges = {e["id"]: Edge(e["id"], e["a"], e["b"], tuple(_xy(p) for p in e["points"]), bool(e.get("one_way", False)),
+                               tuple(e.get("roles", ROLES)), e.get("resource")) for e in data.get("edges", [])}
+        resources = {r["name"]: Resource(r["name"], r["kind"], tuple(float(v) for v in r["bounds"]))
+                     for r in data.get("resources", [])}
+        return cls(nodes, edges, resources)
+
+    def to_dict(self) -> dict:
+        """Canonical form: the same network always serializes (and hashes) the same, whatever order it was authored in."""
+        return {
+            "nodes": [{"id": n.id, "kind": n.kind, "x": n.x, "y": n.y, "port": n.port} for n in sorted(self.nodes.values(), key=lambda n: n.id)],
+            "edges": [{"id": e.id, "a": e.a, "b": e.b, "points": [list(p) for p in e.points], "one_way": e.one_way,
+                       "roles": sorted(e.roles), "resource": e.resource} for e in sorted(self.edges.values(), key=lambda e: e.id)],
+            "resources": [{"name": r.name, "kind": r.kind, "bounds": list(r.bounds)}
+                          for r in sorted(self.resources.values(), key=lambda r: r.name)],
+        }
+
+    def hash(self) -> str:
+        return hashlib.sha256(json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    def _arcs(self, role: str):
+        """Directed arcs usable by `role`: node -> [(neighbour, edge, forward)]."""
+        graph: dict = {}
+        for edge in self.edges.values():
+            if role not in edge.roles:
+                continue
+            graph.setdefault(edge.a, []).append((edge.b, edge, True))
+            if not edge.one_way:
+                graph.setdefault(edge.b, []).append((edge.a, edge, False))
+        return graph
+
+    def junction_resource(self, node: Node) -> str | None:
+        for resource in sorted(self.resources.values(), key=lambda r: r.name):
+            x0, y0, x1, y1 = resource.bounds
+            if resource.kind == "junction" and x0 <= node.x <= x1 and y0 <= node.y <= y1:
+                return resource.name
+        return None
+
+    def junction_bounds(self, node: Node):
+        resource = self.resources.get(self.junction_resource(node) or "")
+        return resource.bounds if resource else None
+
+    def zones(self) -> list[dict]:
+        """The capacity-one areas for the fleet's traffic grants: junctions, and lanes with the direction of their one-way edges."""
+        direction: dict = {}
+        for edge in self.edges.values():
+            if edge.resource and edge.one_way:
+                (x0, y0), (x1, y1) = edge.points[0], edge.points[-1]
+                length = math.hypot(x1 - x0, y1 - y0)
+                if length > 0:
+                    direction.setdefault(edge.resource, ((x1 - x0) / length, (y1 - y0) / length))
+        return [{"name": r.name, "bounds": r.bounds, "direction": direction.get(r.name)}
+                for r in sorted(self.resources.values(), key=lambda r: r.name)]
+
+
+def nearest_node(network: Network, xy, max_distance: float) -> str | None:
+    best = min(network.nodes.values(), key=lambda n: math.dist((n.x, n.y), xy), default=None)
+    return best.id if best and math.dist((best.x, best.y), xy) <= max_distance else None
+
+
+def _oriented(edge: Edge, forward: bool):
+    return list(edge.points) if forward else list(reversed(edge.points))
+
+
+def _smooth_nodes(points, node_indices, limit_deg, reach=2.5):
+    """Round the corners of a route where it turns inside a node (a junction): cut each too-sharp vertex into gentler ones.
+
+    A cut vertex becomes two, which may still be too sharp for a very tight corner, so cutting repeats on the new vertices.
+    """
+    flexible = {points[i] for i in node_indices}
+    for _ in range(4):
+        changed = False
+        for i in range(len(points) - 2, 0, -1):
+            a, b, c = points[i - 1], points[i], points[i + 1]
+            if b in flexible and _turn_deg(a, b, c) > limit_deg:
+                la, lc = math.dist(a, b), math.dist(b, c)
+                ra, rc = min(reach, la / 2.0) / la, min(reach, lc / 2.0) / lc
+                new = [(b[0] + (a[0] - b[0]) * ra, b[1] + (a[1] - b[1]) * ra), (b[0] + (c[0] - b[0]) * rc, b[1] + (c[1] - b[1]) * rc)]
+                points[i:i + 1] = new
+                flexible.update(new)
+                changed = True
+        if not changed:
+            break
+    return points
+
+
+def route(network: Network, start: str, goal: str, role: str, max_turn: float | None = None) -> Route | None:
+    """Shortest directed route for `role`, or None. With `max_turn`, corners inside nodes are rounded to that angle."""
+    if start not in network.nodes or goal not in network.nodes:
+        return None
+    graph = network._arcs(role)
+    best, queue, previous = {start: 0.0}, [(0.0, start)], {}
+    while queue:
+        cost, node = heapq.heappop(queue)
+        if node == goal:
+            break
+        if cost > best.get(node, math.inf):
+            continue
+        for neighbour, edge, forward in graph.get(node, ()):
+            step = cost + sum(math.dist(p, q) for p, q in zip(edge.points, edge.points[1:]))
+            if step < best.get(neighbour, math.inf):
+                best[neighbour], previous[neighbour] = step, (node, edge, forward)
+                heapq.heappush(queue, (step, neighbour))
+    if goal not in best:
+        return None
+    nodes, edges, forwards = [goal], [], []
+    while nodes[-1] != start:
+        node, edge, forward = previous[nodes[-1]]
+        nodes.append(node)
+        edges.append(edge)
+        forwards.append(forward)
+    nodes.reverse(), edges.reverse(), forwards.reverse()
+    points = [(network.nodes[start].x, network.nodes[start].y)]
+    resources: list = []
+    node_indices: list = []
+
+    def note(name):
+        if name and name not in resources:
+            resources.append(name)
+
+    for node_id, edge, forward in zip(nodes, edges, forwards):
+        if node_id != start:
+            node_indices.append(len(points) - 1)  # the vertex where one lane hands over to the next
+        points += [p for p in _oriented(edge, forward)[1:]]
+        note(network.junction_resource(network.nodes[node_id]))
+        note(edge.resource)
+    note(network.junction_resource(network.nodes[goal]))
+    if max_turn is not None:
+        points = _smooth_nodes(points, node_indices, max_turn)
+    return Route(nodes, [e.id for e in edges], points, best[goal], resources)
+
+
+def _inside(bounds, x: float, y: float) -> bool:
+    return bool(bounds) and bounds[0] <= x <= bounds[2] and bounds[1] <= y <= bounds[3]
+
+
+def plan_legs(network: Network, role: str, vehicle_xy, source: str, destination: str, max_turn: float | None = None,
+              snap: float = 3.0) -> list:
+    """The two legs of a job as map polylines: from where the vehicle stands to the source, then source to destination.
+
+    Raises ValueError with the reason when the vehicle is off the network or a leg has no route for its role.
+    """
+    for name in (source, destination):
+        if name not in network.nodes:
+            raise ValueError(f"Unknown port node {name} in the route network")
+    here = nearest_node(network, vehicle_xy, snap)
+    if here is None:
+        raise ValueError(f"The vehicle is not on the route network (no node within {snap:g} m of ({vehicle_xy[0]:.1f}, {vehicle_xy[1]:.1f}))")
+    legs = []
+    for start, goal in ((here, source), (source, destination)):
+        found = route(network, start, goal, role, max_turn)
+        if found is None:
+            raise ValueError(f"No {role} route from {start} to {goal} that respects lane direction and roles")
+        legs.append([tuple(p) for p in found.points])
+    first = legs[0]
+    if math.dist(vehicle_xy, first[0]) > 0.05:  # start from the vehicle's real position, then join the lane
+        legs[0] = [_xy(vehicle_xy)] + first
+    return legs
+
+
+def _turn_deg(a, b, c) -> float:
+    u, v = (b[0] - a[0], b[1] - a[1]), (c[0] - b[0], c[1] - b[1])
+    if not (math.hypot(*u) and math.hypot(*v)):
+        return 0.0
+    cos = (u[0] * v[0] + u[1] * v[1]) / (math.hypot(*u) * math.hypot(*v))
+    return math.degrees(math.acos(max(-1.0, min(1.0, cos))))
+
+
+def _crossing(p, q, r, s):
+    d = (q[0] - p[0]) * (s[1] - r[1]) - (q[1] - p[1]) * (s[0] - r[0])
+    if abs(d) < 1e-12:
+        return None
+    t = ((r[0] - p[0]) * (s[1] - r[1]) - (r[1] - p[1]) * (s[0] - r[0])) / d
+    u = ((r[0] - p[0]) * (q[1] - p[1]) - (r[1] - p[1]) * (q[0] - p[0])) / d
+    return (p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])) if 1e-9 < t < 1 - 1e-9 and 1e-9 < u < 1 - 1e-9 else None
+
+
+def validate(network: Network, spec: Spec) -> list[Issue]:
+    issues: list[Issue] = []
+
+    def add(code, subject, message):
+        issues.append(Issue(code, subject, message))
+
+    for edge in network.edges.values():
+        for end, node_id in ((edge.points[0], edge.a), (edge.points[-1], edge.b)):
+            node = network.nodes.get(node_id)
+            if node is None:
+                add("structure", edge.id, f"{edge.id} uses the unknown node {node_id}")
+            elif math.dist(end, (node.x, node.y)) > 0.01:
+                add("structure", edge.id, f"{edge.id} does not start or end at {node_id}")
+        if edge.resource and edge.resource not in network.resources:
+            add("structure", edge.id, f"{edge.id} names the unknown resource {edge.resource}")
+    if any(i.code == "structure" for i in issues):
+        return issues
+
+    degree: dict = {n: 0 for n in network.nodes}
+    for edge in network.edges.values():
+        degree[edge.a] += 1
+        degree[edge.b] += 1
+
+    # junctions are controlled areas, and every way into one has a holding point to wait at
+    for node in network.nodes.values():
+        controlled = network.junction_resource(node)
+        if node.kind == "junction" and controlled is None:
+            add("resources", node.id, f"Junction {node.id} is not inside a junction resource")
+        if node.kind != "junction" and degree[node.id] >= JUNCTION_DEGREE:
+            add("resources", node.id, f"{node.id} joins {degree[node.id]} lanes but is not a controlled junction")
+        if node.kind == "junction":
+            for edge in network.edges.values():
+                if node.id in (edge.a, edge.b):
+                    other = network.nodes[edge.b if edge.a == node.id else edge.a]
+                    lane_length = sum(math.dist(p, q) for p, q in zip(edge.points, edge.points[1:]))
+                    if other.kind not in ("holding", "port", "dock"):
+                        add("holding", other.id, f"{other.id} is the way into {node.id} but is not a holding point")
+                    elif other.kind == "holding" and lane_length < spec.hold_min:
+                        add("holding", other.id, f"{other.id} is {lane_length:.1f} m along the lane from {node.id}; a holding point needs {spec.hold_min:g} m")
+                    elif other.kind == "holding" and _inside(network.junction_bounds(node), other.x, other.y):
+                        add("holding", other.id, f"{other.id} is inside the area of {node.id}, so a waiting vehicle would block it")
+
+    # lanes that cross away from a junction would let two vehicles meet with no grant
+    edges = list(network.edges.values())
+    for i, first in enumerate(edges):
+        for second in edges[i + 1:]:
+            if {first.a, first.b} & {second.a, second.b}:
+                continue
+            for p, q in zip(first.points, first.points[1:]):
+                for r, s in zip(second.points, second.points[1:]):
+                    spot = _crossing(p, q, r, s)
+                    if spot and not any(res.kind == "junction" and res.bounds[0] <= spot[0] <= res.bounds[2]
+                                        and res.bounds[1] <= spot[1] <= res.bounds[3] for res in network.resources.values()):
+                        add("resources", f"{first.id}/{second.id}", f"{first.id} crosses {second.id} at ({spot[0]:.1f}, {spot[1]:.1f}) outside a junction")
+
+    # direction: every node can be entered and left
+    entered, left = set(), set()
+    for edge in network.edges.values():
+        left.add(edge.a), entered.add(edge.b)
+        if not edge.one_way:
+            left.add(edge.b), entered.add(edge.a)
+    for node_id in network.nodes:
+        if degree[node_id] and (node_id not in entered or node_id not in left):
+            add("direction", node_id, f"{node_id} cannot be {'left' if node_id in entered else 'entered'} with the one-way lanes as drawn")
+
+    # docking links
+    port_nodes = {n.port: n for n in network.nodes.values() if n.kind == "port" and n.port}
+    dock_nodes = {n.port: n for n in network.nodes.values() if n.kind == "dock" and n.port}
+    for name, xy in spec.ports.items():
+        node = port_nodes.get(name)
+        if node is None:
+            add("docking", name, f"Port {name} has no docking node in the network")
+        elif math.dist((node.x, node.y), xy) > spec.dock_tol:
+            add("docking", name, f"{node.id} is {math.dist((node.x, node.y), xy):.2f} m from the {name} docking pose")
+        elif not degree[node.id]:
+            add("docking", name, f"{node.id} is not linked to any lane")
+    for name, (x, y, _) in spec.docks.items():
+        node = dock_nodes.get(name)
+        if node is None:
+            add("docking", name, f"Charge dock {name} has no node in the network")
+        elif math.dist((node.x, node.y), (x, y)) > spec.dock_tol:
+            add("docking", name, f"{node.id} is {math.dist((node.x, node.y), (x, y)):.2f} m from dock {name}")
+        elif not degree[node.id]:
+            add("docking", name, f"{node.id} is not linked to any lane")
+    for name, node in port_nodes.items():
+        if name not in spec.ports:
+            add("docking", name, f"Network node {node.id} names the unknown port {name}")
+
+    # loaded clearance, per role allowed on each lane
+    if spec.clearance is not None:
+        for edge in network.edges.values():
+            free = spec.clearance(edge.points)
+            for role in edge.roles:
+                if role in spec.radii and free < spec.radii[role]:
+                    add("clearance", edge.id, f"{edge.id} has {free:.2f} m of clearance, less than the {role} envelope {spec.radii[role]:.2f} m")
+
+    # every journey is drivable for its role, with turns the vehicle can make
+    sources: dict = {}
+    for name, role, source, destination in spec.journeys:
+        start, goal = port_nodes.get(source), port_nodes.get(destination)
+        found = route(network, start.id, goal.id, role, max_turn=spec.max_turn_deg.get(role)) if start and goal else None
+        if found is None:
+            add("connectivity", name, f"No {role} route from {source} to {destination} that respects lane direction and roles")
+            continue
+        sources.setdefault(role, set()).add(start.id)
+        limit = spec.max_turn_deg.get(role, 180.0)
+        for a, b, c in zip(found.points, found.points[1:], found.points[2:]):
+            turn = _turn_deg(a, b, c)
+            if turn > limit:
+                add("turns", name, f"{name} turns {turn:.0f}° at ({b[0]:.1f}, {b[1]:.1f}); a {role} can turn at most {limit:.0f}°")
+                break
+    for name, (x, y, role) in spec.docks.items():
+        node = dock_nodes.get(name)
+        for source in sorted(sources.get(role, ())):
+            if node and (route(network, node.id, source, role) is None or route(network, source, node.id, role) is None):
+                add("connectivity", name, f"Charge dock {name} cannot reach, or be reached from, {source} for a {role}")
+    return issues

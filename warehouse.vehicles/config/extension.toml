@@ -1,0 +1,24 @@
+[package]
+version = "0.2.0"
+title = "Warehouse Vehicles"
+description = "Owns warehouse vehicle motion, localization handoff, and Nav2 controls"
+category = "Simulation"
+readme = "README.md"
+
+[dependencies]
+"warehouse.ui" = {}
+"omni.kit.uiapp" = {}
+"omni.usd" = {}
+"omni.timeline" = {}
+"omni.physx" = {}
+"omni.physx.fabric" = {}
+"omni.graph.action" = {}
+"omni.graph.scriptnode" = {}
+"isaacsim.core.nodes" = {}
+"isaacsim.core.experimental.prims" = {}
+"isaacsim.ros2.nodes" = {}
+"isaacsim.robot.wheeled_robots.nodes" = {}
+"isaacsim.sensors.physics.nodes" = {}
+
+[[python.module]]
+name = "forklift_nav2"

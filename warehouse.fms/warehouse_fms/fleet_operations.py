@@ -1,0 +1,230 @@
+"""Operator transport requests. Only a granted, checked path may reach FollowPath."""
+
+from dataclasses import dataclass
+import math
+from queue import Empty
+import time
+
+from .fleet_traffic import DirectionConflict, FleetTraffic, corridor
+
+
+@dataclass
+class Movement:
+    vehicle: str
+    load: str
+    plan: dict
+    radius: float
+    worker: object
+    index: int = 0
+    state: str = "Planning"
+    detail: str = ""
+    points: list | None = None
+    proposal: tuple | None = None
+    released: bool = False
+    retry_at: float = 0
+    attempts: int = 0
+
+
+class FleetOperations:
+    def __init__(self, spawn, clock=time.monotonic):
+        self.spawn = spawn
+        self.clock = clock
+        self.traffic = FleetTraffic()
+        self.jobs = {}
+        self.workers = {}  # vehicle -> its long-lived worker (idle between jobs)
+
+    @property
+    def active(self):
+        return [j for j in self.jobs.values() if j.worker is not None]
+
+    def warm(self, vehicle):
+        """Start the vehicle's worker ahead of its first job so ROS discovery happens before anything is waiting on it."""
+        if vehicle not in self.workers:
+            self.workers[vehicle] = self.spawn(vehicle)
+        return self.workers[vehicle]
+
+    def close_worker(self, vehicle):
+        """Stop an idle worker (its Nav2 stack went away). A worker with a job is left to the job's own handling."""
+        worker = self.workers.get(vehicle)
+        if worker is not None and not any(j.worker is worker for j in self.active):
+            self.workers.pop(vehicle)
+            worker.close()
+
+    def close_all(self):
+        for vehicle in list(self.workers):
+            self.workers.pop(vehicle).close()
+
+    def _drain_idle(self):
+        """Events from workers that have no job: their ready/log lines are dropped, and a worker that died is forgotten."""
+        busy = {id(j.worker) for j in self.active}
+        for vehicle, worker in list(self.workers.items()):
+            if id(worker) in busy:
+                continue
+            while True:
+                try:
+                    event = worker.events.get_nowait()
+                except Empty:
+                    break
+                if event.get("event") == "exit":
+                    self.workers.pop(vehicle, None)
+                    worker.close()
+                    break
+
+    def start(self, vehicle, load, plan, field, routes=None):
+        if any(j.state == "Interlocked" for j in self.jobs.values()):
+            raise ValueError("Fleet interlocked: verify stopped robots and clear the fault first")
+        if vehicle not in field or not any(c["vehicle_id"] == vehicle and c["dispatch_ready"]
+                                           and c["namespace"] == "/" + vehicle.lower() for c in plan["vehicles"]):
+            raise ValueError(f"{vehicle} is not commissioned for this route")
+        if not load.strip() or len(load.strip()) > 128:
+            raise ValueError("Enter a load / transport ID (1-128 characters)")
+        load = load.strip()
+        if any(j.vehicle == vehicle or j.load == load for j in self.active):
+            raise ValueError("Robot or load already has an active transport request")
+        xy, radius = field[vehicle]
+        corridor([xy], radius)
+        self._drain_idle()
+        worker = self.warm(vehicle)
+        try:
+            # With an active route revision the worker follows the authored lanes; without one Nav2 plans freely.
+            extra = {"routes": [[list(p) for p in leg] for leg in routes]} if routes else {}
+            worker.send("plan", goals=plan["goals"], radius=radius, **extra)
+        except (OSError, RuntimeError, ValueError):
+            self.workers.pop(vehicle, None)
+            worker.close()
+            raise
+        job = self.jobs[vehicle] = Movement(vehicle, load, plan, radius, worker)
+        return job
+
+    def release_source(self, vehicle):
+        j = self.jobs.get(vehicle)
+        if not j or j.index != 1 or j.state not in ("Planning", "Waiting") or j.released:
+            raise ValueError("No source handoff is waiting on this robot")
+        j.released = True
+
+    def replan(self, vehicle):
+        j = self.jobs.get(vehicle)
+        if not j or j.state != "Waiting":
+            raise ValueError("Replanning is available only before a path is granted")
+        j.worker.send("replan")
+        j.points = j.proposal = None
+        j.state, j.detail = "Planning", "Requested a new path from the robot"
+        j.attempts += 1
+
+    def cancel(self, vehicle):
+        j = self.jobs.get(vehicle)
+        if not j or not j.worker or j.state in ("Canceling", "Interlocked"):
+            raise ValueError("No cancellable movement")
+        j.worker.send("cancel")
+        j.state, j.detail = "Canceling", "Awaiting worker confirmation"
+
+    def interlock(self, j, message):
+        if j.state != "Interlocked" and j.worker:
+            try:
+                j.worker.send("cancel")
+            except (OSError, RuntimeError) as exc:
+                message += f"; cancel not confirmed: {exc}"
+        j.state, j.detail = "Interlocked", message
+
+    def clear(self, vehicle):
+        j = self.jobs.get(vehicle)
+        if not j or j.worker or j.state != "Interlocked":
+            raise ValueError("Wait for the worker to exit before clearing an inspected fault")
+        self.traffic.release(vehicle)
+        j.state, j.detail = "Cleared", "Operator verified Nav2 idle and physical standstill"
+
+    def _event(self, j, e, field, zones):
+        kind = e["event"]
+        if kind in ("exit", "idle"):
+            if kind == "exit":
+                # The process itself ended (a long-lived worker only ends when told to, or when something went wrong).
+                j.worker.close()
+                if self.workers.get(j.vehicle) is j.worker:
+                    self.workers.pop(j.vehicle)
+            j.worker = None
+            if j.state == "Finishing" and e.get("code") == 0:
+                j.state = "Delivered to approach"
+            elif j.state not in ("Stopped", "Interlocked"):
+                self.interlock(j, f"Unexpected ROS worker exit {e.get('code')}: {j.detail}")
+            return
+        if j.state == "Interlocked":
+            return
+        if kind == "failed":
+            message = str(e.get("message", "Unknown ROS failure"))
+            if j.vehicle in self.traffic.grants:
+                self.interlock(j, message)
+            else:
+                j.state, j.detail = "Stopped", message
+        elif kind in ("log", "ready"):
+            return
+        elif j.state == "Canceling":
+            return
+        elif kind == "path" and e.get("index") == j.index and j.state == "Planning":
+            points = e["points"]
+            if math.dist(points[-1], j.plan["goals"][j.index]["position"][:2]) > 0.3:
+                raise ValueError("Planner endpoint does not match the commissioned port")
+            j.points, j.state = points, "Waiting"
+            try:
+                j.proposal = self.traffic.proposal(points, j.radius, zones)
+            except DirectionConflict as error:
+                j.proposal, j.detail = None, str(error)
+            j.retry_at = self.clock() + 10 * min(6, j.attempts+1)
+        elif kind == "arrived" and e.get("index") == j.index and j.state == "Moving":
+            if not field or math.dist(field[j.vehicle][0], j.plan["goals"][j.index]["position"][:2]) > 0.35:
+                raise ValueError("Nav2 arrival disagrees with the live PhysX chassis position")
+            self.traffic.release(j.vehicle)
+            j.index += 1
+            j.attempts = 0
+            j.points = j.proposal = None
+            more = j.index < len(j.plan["goals"])  # a one-goal job (a vehicle stepping aside) ends at its only goal
+            j.state = "Planning" if more else "At destination"
+            j.detail = "Confirm source handoff before departure" if more else "Navigation only"
+        elif kind == "done" and j.state == "At destination":
+            j.state = "Finishing"
+        else:
+            raise ValueError(f"Unexpected worker event {kind!r} in {j.state}")
+
+    def poll(self, field, zones, unavailable="Fleet telemetry unavailable"):
+        self._drain_idle()
+        for j in self.active:
+            try:
+                # Interlock before consuming arrival or granting when live state is lost.
+                if not field and j.state not in ("Interlocked", "Finishing", "Stopped"):
+                    self.interlock(j, unavailable)
+                for _ in range(64):
+                    try:
+                        event = j.worker.events.get_nowait()
+                    except Empty:
+                        break
+                    self._event(j, event, field, zones)
+                    if not j.worker:
+                        break
+                if not j.worker or not field:
+                    continue
+                if j.state == "Moving":
+                    occupied = corridor([field[j.vehicle][0]], j.radius)
+                    granted, held = self.traffic.grants[j.vehicle]
+                    if not occupied.issubset(granted):
+                        self.interlock(j, "Chassis left the granted corridor")
+                    for peer, (xy, size) in field.items():
+                        if peer != j.vehicle and (not granted.isdisjoint(corridor([xy], size))
+                                                  or any(z.name in held and z.intersects(xy, xy, size) for z in zones)):
+                            self.interlock(j, f"{peer} entered the reserved corridor or junction")
+                            break
+                if j.state == "Waiting" and j.index == 1 and not j.released:
+                    j.detail = "Awaiting source handoff confirmation"
+                elif j.state == "Waiting" and not any(k.state == "Interlocked" for k in self.jobs.values()):
+                    if j.proposal is not None:
+                        j.detail = self.traffic.reserve(j.vehicle, j.points, field, zones, j.proposal)
+                    if j.proposal is not None and not j.detail:
+                        j.worker.send("grant")
+                        j.state = "Moving"
+                        j.detail = "Following granted path to " + ("source" if j.index == 0 else "destination")
+                    elif j.attempts < 3 and self.clock() >= j.retry_at:
+                        self.replan(j.vehicle)
+            except (KeyError, TypeError, ValueError, OSError, RuntimeError) as exc:
+                self.interlock(j, str(exc))
+        if any(j.state == "Interlocked" for j in self.jobs.values()):
+            for other in self.active:
+                if other.state not in ("Interlocked", "Stopped", "Finishing"):
+                    self.interlock(other, "Stopped for fleet traffic interlock")

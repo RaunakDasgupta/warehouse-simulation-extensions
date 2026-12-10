@@ -1,0 +1,21 @@
+# Python and tooling
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+.venv-test/
+.vscode/
+
+# Large scene binary (767 MB, over GitHub's file limit); get it from the project archive exts.zip
+warehouse.vehicles/scenes/Final_Assembly.usd
+
+# Duplicate copies of the source documents; the canonical copies live in docs/source/
+/Warehouse_Simulator_Architecture_and_Runtime.pptx
+/Phase1_Warehouse_Simulator_Scope 1.xlsx
+/Phase1_Warehouse_Simulator_Scope 1.xlsx.bak
+warehouse.*/Warehouse_Simulator_Architecture_and_Runtime.pptx
+warehouse.*/Phase1_Warehouse_Simulator_Scope.xlsx
+
+# graphify intermediates (the graph outputs themselves are committed)
+graphify-out/cache/
+graphify-out/.graphify_*

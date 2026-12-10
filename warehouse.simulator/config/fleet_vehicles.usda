@@ -1,0 +1,397 @@
+#usda 1.0
+(
+    doc = "Compose stronger than warehouse.vehicles/scenes/Final_Assembly.usd. Staged vehicles, not dispatch permission."
+)
+
+over "World"
+{
+    over "Nova_Carter" (active = false) {}
+    over "Forklift_B01_PR_V_NVD_01" (active = false)
+    {
+        over "Chassis"
+        {
+            def Xform "FleetScan" (prepend references = @../../warehouse.vehicles/scenes/fleet_planar_scan.usda@</Mount>)
+            {
+                double3 xformOp:translate = (1.35, 0, 1.05)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    def Xform "Fleet"
+    {
+        def OmniGraph "Clock" (
+            prepend references = @../../warehouse.vehicles/scenes/fleet_ros.usda@</Clock>
+        ) {}
+
+        def Scope "Vehicles"
+        {
+            def Xform "AGV_01" (
+                active = true
+                prepend references = </World/Forklift_B01_PR_V_NVD_01>
+            )
+            {
+                custom rel warehouse:robot = </World/Fleet/Vehicles/AGV_01>
+                custom string warehouse:rosNamespace = "/agv_01"
+                custom double warehouse:batteryPercent = 100
+                custom double warehouse:loadedRadius
+                custom token warehouse:role = "pallet"
+                custom bool warehouse:dispatchReady = false
+                def OmniGraph "Telemetry" (prepend references = @../../warehouse.vehicles/scenes/fleet_ros.usda@</Telemetry>)
+                {
+                    over "Measure"
+                    {
+                        rel inputs:chassisPrim = </World/Fleet/Vehicles/AGV_01/Chassis>
+                    }
+                    over "WorldPose"
+                    {
+                        rel inputs:prim = </World/Fleet/Vehicles/AGV_01/Chassis>
+                    }
+                    over "MapTF"
+                    {
+                        string inputs:nodeNamespace = "/agv_01"
+                        string inputs:childFrameId = "agv_01/odom"
+                    }
+                    over "RayRead"
+                    {
+                        rel inputs:raycastSensorPrim = </World/Fleet/Vehicles/AGV_01/Chassis/FleetScan/Rays>
+                    }
+                    over "Scan"
+                    {
+                        string inputs:nodeNamespace = "/agv_01"
+                        string inputs:frameId = "agv_01/scan"
+                    }
+                    over "MountPose"
+                    {
+                        rel inputs:parentPrim = </World/Fleet/Vehicles/AGV_01/Chassis>
+                        rel inputs:targetPrims = </World/Fleet/Vehicles/AGV_01/Chassis/FleetScan/Rays>
+                    }
+                    over "MountTF"
+                    {
+                        string inputs:nodeNamespace = "/agv_01"
+                        token[] inputs:parentFrames = ["agv_01/base_link"]
+                        token[] inputs:childFrames = ["agv_01/scan"]
+                    }
+                    over "Odom"
+                    {
+                        string inputs:nodeNamespace = "/agv_01"
+                        string inputs:odomFrameId = "agv_01/odom"
+                        string inputs:chassisFrameId = "agv_01/base_link"
+                    }
+                    over "TF"
+                    {
+                        string inputs:nodeNamespace = "/agv_01"
+                        string inputs:parentFrameId = "agv_01/odom"
+                        string inputs:childFrameId = "agv_01/base_link"
+                    }
+                }
+            }
+
+            def Xform "AGV_02" (
+                active = true
+                prepend references = </World/Forklift_B01_PR_V_NVD_01>
+            )
+            {
+                custom rel warehouse:robot = </World/Fleet/Vehicles/AGV_02>
+                custom string warehouse:rosNamespace = "/agv_02"
+                custom double warehouse:batteryPercent = 100
+                custom double warehouse:loadedRadius
+                custom token warehouse:role = "pallet"
+                custom bool warehouse:dispatchReady = false
+                matrix4d xformOp:transform = ((0,-1,0,0),(1,0,0,0),(0,0,1,0),(-13,-75,-0.7361518598098823,1))
+                uniform token[] xformOpOrder = ["xformOp:transform"]
+                def OmniGraph "Telemetry" (prepend references = @../../warehouse.vehicles/scenes/fleet_ros.usda@</Telemetry>)
+                {
+                    over "Measure"
+                    {
+                        rel inputs:chassisPrim = </World/Fleet/Vehicles/AGV_02/Chassis>
+                    }
+                    over "WorldPose"
+                    {
+                        rel inputs:prim = </World/Fleet/Vehicles/AGV_02/Chassis>
+                    }
+                    over "MapTF"
+                    {
+                        string inputs:nodeNamespace = "/agv_02"
+                        string inputs:childFrameId = "agv_02/odom"
+                    }
+                    over "RayRead"
+                    {
+                        rel inputs:raycastSensorPrim = </World/Fleet/Vehicles/AGV_02/Chassis/FleetScan/Rays>
+                    }
+                    over "Scan"
+                    {
+                        string inputs:nodeNamespace = "/agv_02"
+                        string inputs:frameId = "agv_02/scan"
+                    }
+                    over "MountPose"
+                    {
+                        rel inputs:parentPrim = </World/Fleet/Vehicles/AGV_02/Chassis>
+                        rel inputs:targetPrims = </World/Fleet/Vehicles/AGV_02/Chassis/FleetScan/Rays>
+                    }
+                    over "MountTF"
+                    {
+                        string inputs:nodeNamespace = "/agv_02"
+                        token[] inputs:parentFrames = ["agv_02/base_link"]
+                        token[] inputs:childFrames = ["agv_02/scan"]
+                    }
+                    over "Odom"
+                    {
+                        string inputs:nodeNamespace = "/agv_02"
+                        string inputs:odomFrameId = "agv_02/odom"
+                        string inputs:chassisFrameId = "agv_02/base_link"
+                    }
+                    over "TF"
+                    {
+                        string inputs:nodeNamespace = "/agv_02"
+                        string inputs:parentFrameId = "agv_02/odom"
+                        string inputs:childFrameId = "agv_02/base_link"
+                    }
+                }
+            }
+
+            def Xform "AMR_01"
+            {
+                custom rel warehouse:robot = </World/Fleet/Vehicles/AMR_01/Robot>
+                custom string warehouse:rosNamespace = "/amr_01"
+                custom double warehouse:batteryPercent = 100
+                custom double warehouse:loadedRadius
+                custom token warehouse:role = "carton"
+                custom bool warehouse:dispatchReady = false
+                double3 xformOp:translate = (-2.8,-194.748,-0.736)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+                def Xform "Robot" (
+                    prepend references = @../../warehouse.vehicles/scenes/fleet_carter.usda@</Carter>
+                    prepend payload = @https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.0/Isaac/Samples/ROS2/Robots/Nova_Carter_ROS.usd@</nova_carter_ros2_sensors>
+                    variants = { string ROS = "Disabled" }
+                )
+                {
+                    over "chassis_link"
+                    {
+                        def Xform "FleetScan" (prepend references = @../../warehouse.vehicles/scenes/fleet_planar_scan.usda@</Mount>) {}
+                    }
+                    def OmniGraph "Telemetry" (prepend references = @../../warehouse.vehicles/scenes/fleet_ros.usda@</Telemetry>)
+                    {
+                        over "RGB"
+                        {
+                            string inputs:nodeNamespace = "/amr_01"
+                            string inputs:frameId = "amr_01/front_camera_optical"
+                        }
+                        over "CameraInfo"
+                        {
+                            string inputs:nodeNamespace = "/amr_01"
+                            string inputs:frameId = "amr_01/front_camera_optical"
+                        }
+                        over "Measure"
+                        {
+                            rel inputs:chassisPrim = </World/Fleet/Vehicles/AMR_01/Robot/chassis_link>
+                        }
+                        over "WorldPose"
+                        {
+                            rel inputs:prim = </World/Fleet/Vehicles/AMR_01/Robot/chassis_link>
+                        }
+                        over "MapTF"
+                        {
+                            string inputs:nodeNamespace = "/amr_01"
+                            string inputs:childFrameId = "amr_01/odom"
+                        }
+                        over "RayRead"
+                        {
+                            rel inputs:raycastSensorPrim = </World/Fleet/Vehicles/AMR_01/Robot/chassis_link/FleetScan/Rays>
+                        }
+                        over "Scan"
+                        {
+                            string inputs:nodeNamespace = "/amr_01"
+                            string inputs:frameId = "amr_01/scan"
+                        }
+                        over "MountPose"
+                        {
+                            rel inputs:parentPrim = </World/Fleet/Vehicles/AMR_01/Robot/chassis_link>
+                            rel inputs:targetPrims = [</World/Fleet/Vehicles/AMR_01/Robot/chassis_link/FleetScan/Rays>, </World/Fleet/Vehicles/AMR_01/Robot/chassis_link/FrontOptical>]
+                        }
+                        over "MountTF"
+                        {
+                            string inputs:nodeNamespace = "/amr_01"
+                            token[] inputs:parentFrames = ["amr_01/base_link", "amr_01/base_link"]
+                            token[] inputs:childFrames = ["amr_01/scan", "amr_01/front_camera_optical"]
+                        }
+                        over "Odom"
+                        {
+                            string inputs:nodeNamespace = "/amr_01"
+                            string inputs:odomFrameId = "amr_01/odom"
+                            string inputs:chassisFrameId = "amr_01/base_link"
+                        }
+                        over "TF"
+                        {
+                            string inputs:nodeNamespace = "/amr_01"
+                            string inputs:parentFrameId = "amr_01/odom"
+                            string inputs:childFrameId = "amr_01/base_link"
+                        }
+                    }
+                }
+            }
+
+            def Xform "AMR_02"
+            {
+                custom rel warehouse:robot = </World/Fleet/Vehicles/AMR_02/Robot>
+                custom string warehouse:rosNamespace = "/amr_02"
+                custom double warehouse:batteryPercent = 100
+                custom double warehouse:loadedRadius
+                custom token warehouse:role = "carton"
+                custom bool warehouse:dispatchReady = false
+                double3 xformOp:translate = (1,-194.748,-0.736)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+                def Xform "Robot" (
+                    prepend references = @../../warehouse.vehicles/scenes/fleet_carter.usda@</Carter>
+                    prepend payload = @https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.0/Isaac/Samples/ROS2/Robots/Nova_Carter_ROS.usd@</nova_carter_ros2_sensors>
+                    variants = { string ROS = "Disabled" }
+                )
+                {
+                    over "chassis_link"
+                    {
+                        def Xform "FleetScan" (prepend references = @../../warehouse.vehicles/scenes/fleet_planar_scan.usda@</Mount>) {}
+                    }
+                    def OmniGraph "Telemetry" (prepend references = @../../warehouse.vehicles/scenes/fleet_ros.usda@</Telemetry>)
+                    {
+                        over "RGB"
+                        {
+                            string inputs:nodeNamespace = "/amr_02"
+                            string inputs:frameId = "amr_02/front_camera_optical"
+                        }
+                        over "CameraInfo"
+                        {
+                            string inputs:nodeNamespace = "/amr_02"
+                            string inputs:frameId = "amr_02/front_camera_optical"
+                        }
+                        over "Measure"
+                        {
+                            rel inputs:chassisPrim = </World/Fleet/Vehicles/AMR_02/Robot/chassis_link>
+                        }
+                        over "WorldPose"
+                        {
+                            rel inputs:prim = </World/Fleet/Vehicles/AMR_02/Robot/chassis_link>
+                        }
+                        over "MapTF"
+                        {
+                            string inputs:nodeNamespace = "/amr_02"
+                            string inputs:childFrameId = "amr_02/odom"
+                        }
+                        over "RayRead"
+                        {
+                            rel inputs:raycastSensorPrim = </World/Fleet/Vehicles/AMR_02/Robot/chassis_link/FleetScan/Rays>
+                        }
+                        over "Scan"
+                        {
+                            string inputs:nodeNamespace = "/amr_02"
+                            string inputs:frameId = "amr_02/scan"
+                        }
+                        over "MountPose"
+                        {
+                            rel inputs:parentPrim = </World/Fleet/Vehicles/AMR_02/Robot/chassis_link>
+                            rel inputs:targetPrims = [</World/Fleet/Vehicles/AMR_02/Robot/chassis_link/FleetScan/Rays>, </World/Fleet/Vehicles/AMR_02/Robot/chassis_link/FrontOptical>]
+                        }
+                        over "MountTF"
+                        {
+                            string inputs:nodeNamespace = "/amr_02"
+                            token[] inputs:parentFrames = ["amr_02/base_link", "amr_02/base_link"]
+                            token[] inputs:childFrames = ["amr_02/scan", "amr_02/front_camera_optical"]
+                        }
+                        over "Odom"
+                        {
+                            string inputs:nodeNamespace = "/amr_02"
+                            string inputs:odomFrameId = "amr_02/odom"
+                            string inputs:chassisFrameId = "amr_02/base_link"
+                        }
+                        over "TF"
+                        {
+                            string inputs:nodeNamespace = "/amr_02"
+                            string inputs:parentFrameId = "amr_02/odom"
+                            string inputs:childFrameId = "amr_02/base_link"
+                        }
+                    }
+                }
+            }
+
+            def Xform "AMR_03"
+            {
+                custom rel warehouse:robot = </World/Fleet/Vehicles/AMR_03/Robot>
+                custom string warehouse:rosNamespace = "/amr_03"
+                custom double warehouse:batteryPercent = 100
+                custom double warehouse:loadedRadius
+                custom token warehouse:role = "trolley"
+                custom bool warehouse:dispatchReady = false
+                double3 xformOp:translate = (5,-194.748,-0.736)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+                def Xform "Robot" (
+                    prepend references = @../../warehouse.vehicles/scenes/fleet_carter.usda@</Carter>
+                    prepend payload = @https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.0/Isaac/Samples/ROS2/Robots/Nova_Carter_ROS.usd@</nova_carter_ros2_sensors>
+                    variants = { string ROS = "Disabled" }
+                )
+                {
+                    over "chassis_link"
+                    {
+                        def Xform "FleetScan" (prepend references = @../../warehouse.vehicles/scenes/fleet_planar_scan.usda@</Mount>) {}
+                    }
+                    def OmniGraph "Telemetry" (prepend references = @../../warehouse.vehicles/scenes/fleet_ros.usda@</Telemetry>)
+                    {
+                        over "RGB"
+                        {
+                            string inputs:nodeNamespace = "/amr_03"
+                            string inputs:frameId = "amr_03/front_camera_optical"
+                        }
+                        over "CameraInfo"
+                        {
+                            string inputs:nodeNamespace = "/amr_03"
+                            string inputs:frameId = "amr_03/front_camera_optical"
+                        }
+                        over "Measure"
+                        {
+                            rel inputs:chassisPrim = </World/Fleet/Vehicles/AMR_03/Robot/chassis_link>
+                        }
+                        over "WorldPose"
+                        {
+                            rel inputs:prim = </World/Fleet/Vehicles/AMR_03/Robot/chassis_link>
+                        }
+                        over "MapTF"
+                        {
+                            string inputs:nodeNamespace = "/amr_03"
+                            string inputs:childFrameId = "amr_03/odom"
+                        }
+                        over "RayRead"
+                        {
+                            rel inputs:raycastSensorPrim = </World/Fleet/Vehicles/AMR_03/Robot/chassis_link/FleetScan/Rays>
+                        }
+                        over "Scan"
+                        {
+                            string inputs:nodeNamespace = "/amr_03"
+                            string inputs:frameId = "amr_03/scan"
+                        }
+                        over "MountPose"
+                        {
+                            rel inputs:parentPrim = </World/Fleet/Vehicles/AMR_03/Robot/chassis_link>
+                            rel inputs:targetPrims = [</World/Fleet/Vehicles/AMR_03/Robot/chassis_link/FleetScan/Rays>, </World/Fleet/Vehicles/AMR_03/Robot/chassis_link/FrontOptical>]
+                        }
+                        over "MountTF"
+                        {
+                            string inputs:nodeNamespace = "/amr_03"
+                            token[] inputs:parentFrames = ["amr_03/base_link", "amr_03/base_link"]
+                            token[] inputs:childFrames = ["amr_03/scan", "amr_03/front_camera_optical"]
+                        }
+                        over "Odom"
+                        {
+                            string inputs:nodeNamespace = "/amr_03"
+                            string inputs:odomFrameId = "amr_03/odom"
+                            string inputs:chassisFrameId = "amr_03/base_link"
+                        }
+                        over "TF"
+                        {
+                            string inputs:nodeNamespace = "/amr_03"
+                            string inputs:parentFrameId = "amr_03/odom"
+                            string inputs:childFrameId = "amr_03/base_link"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

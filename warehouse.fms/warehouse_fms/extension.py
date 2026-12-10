@@ -1,0 +1,898 @@
+"""Kit operator console. ROS action clients run outside Kit, one per active unit."""
+
+from concurrent.futures import ThreadPoolExecutor
+import math
+from pathlib import Path
+import re
+import time
+import uuid
+
+import carb
+import omni.ext
+
+from . import fleet_console
+from . import fleet_scheduler as sch
+from . import route_network as rn
+from . import auto_dispatch, load_carry, yield_spot
+from .battery import BatteryBank
+from .fleet_operations import FleetOperations
+from .fleet_scene import RouteMap, chassis_position, live_field, traffic_zones
+from .fleet_traffic import Zone
+from .route_preflight import FLEET, MISSIONS, ROUTES, VEHICLES, VEHICLE_ROLES, preflight_route
+
+
+TITLE = "Warehouse Fleet Management"
+LEGEND = "Blue: two-way lane   Green: one-way / granted   Amber: junction or waiting"
+REMOTE_SECONDS = 2.0
+ASSIGN_SECONDS = 1.0
+AUTO_SECONDS = 1.0
+STACK_WARMUP_SECONDS = 3.0  # a stack reports 'running' only once its lifecycle manager says every Nav2 server is active
+WORKER_STAGGER_SECONDS = 3.0  # between starting one vehicle's worker and the next
+RETRY_SECONDS = 8.0
+YIELD = "YIELD_"  # the load ID of a vehicle stepping aside
+YIELD_AFTER_SECONDS = 8.0  # how long a path must stay blocked by a parked vehicle before that vehicle is asked to step aside
+YIELD_COOLDOWN_SECONDS = 60.0
+BLOCKED = re.compile(r"Waiting for (\w+) to clear the path")
+
+
+def _spawn(vehicle):
+    from forklift_nav2.process import RosProcess
+
+    return RosProcess(Path(__file__).with_name("fleet_worker.py"), [vehicle], messages=True)
+
+
+def _wms_client(url):
+    try:
+        from warehouse_wms import WmsClient
+    except ImportError:  # the WMS extension is not enabled: no route revisions, queue or slot ledger
+        return None
+    return WmsClient(url)
+
+
+class WarehouseFmsExtension(omni.ext.IExt):
+    def on_startup(self, ext_id):
+        import omni.kit.app
+        import omni.timeline
+        import omni.ui as ui
+        import omni.usd
+
+        self.ui = ui
+        self.usd = omni.usd.get_context()
+        self.timeline = omni.timeline.get_timeline_interface()
+        self.ops = FleetOperations(_spawn)
+        self.stage = self.map = self.mission_stage = None
+        self.zones = ()
+        self.selected = None
+        self.next_update = 0
+        self.rows = {}
+        self.routes = sorted(ROUTES)
+        # route revision, run and queue state; network calls run on the worker thread, never in the Kit update
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="warehouse-fms")
+        self.wms = _wms_client(self._api_url)
+        self.network = self.revision = None
+        self.run_state = None
+        self.remote_error = None
+        self.remote_future, self.remote_at = None, 0.0
+        self.policy = sch.Policy()
+        self.battery, self.battery_time = BatteryBank(), None
+        self.queue, self.queue_notes, self.blocked_until = [], {}, {}
+        self.route_drafts = []
+        self.reserving = None  # (request, vehicle, future) while the destination slot is being reserved
+        self.slot_future = None
+        self.assign_at = 0.0
+        self.vehicle_ids = list(VEHICLE_ROLES)
+        self.built = self.visible = False
+        # automatic operation while a run is running: ledger rows, the one background step in flight, packing clock, carried loads
+        self.remote_data = {}
+        self.auto_busy, self.auto_at, self.auto_note = None, 0.0, ""
+        self.demo_run = None
+        self.pack_started, self.cooldown, self.carrying = {}, {}, {}
+        self.missions, self.mission_sent, self.mission_future = {}, set(), None
+        self.slot_context = None
+        self.stack_seen, self.pinned = {}, None
+        self.blocked_since, self.free_space = {}, None
+        self.worker_at = 0.0
+        from warehouse_ui import hub
+
+        hub.register("FMS", self)
+        self.update = omni.kit.app.get_app().get_update_event_stream().create_subscription_to_pop(
+            self._tick, name="warehouse.fms.fleet_console")
+
+    def build_page(self):
+        """Draw the FMS tab into the current container. The Simulator window calls this once and tells us when the tab is showing."""
+        from . import window
+
+        window.build_page(self, TITLE, LEGEND)
+        self.built = True
+        self.next_update = 0
+
+    def set_visible(self, visible):
+        self.visible = bool(visible)
+        self.next_update = 0
+
+    def _act(self, action):
+        try:
+            action()
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError, ImportError) as error:
+            self.status.text = str(error)
+            carb.log_warn(f"[warehouse.fms] {error}")
+        self.next_update = 0
+
+    def _select(self, vehicle, pin=True):
+        self.selected = vehicle
+        if pin:
+            self.pinned = vehicle  # a click on a vehicle button restricts new assignments to it; a launch only selects it for display
+        self.selection.text = "Assignment: " + (vehicle or "nearest compatible idle robot")
+        self.verified.model.set_value(False)
+        self.next_update = 0
+
+    def _select_rig(self):
+        if not self.selected or not self.stage:
+            raise ValueError("Select a fleet robot first")
+        record = self.stage.GetPrimAtPath(f"{VEHICLES}/{self.selected}")
+        targets = record.GetRelationship("warehouse:robot").GetTargets() if record else []
+        if len(targets) != 1:
+            raise ValueError("Unresolved vehicle prim")
+        self.usd.get_selection().set_selected_prim_paths([str(targets[0])], True)
+
+    def _discover(self):
+        self.stage = self.usd.get_stage()
+        self.map = None
+        fleet = self.stage.GetPrimAtPath(FLEET) if self.stage else None
+        if not fleet:
+            self.zones = ()
+            self.status.text = "Open the Phase 1 fleet scene. No movement is available."
+            self.provider.set_bytes_data([35, 35, 35, 255], [1, 1])
+            return
+        zones = self._zones(self.stage)
+        if self.ops.active and zones != self.zones:
+            raise ValueError("Traffic zones changed with active movements")
+        self.zones = zones
+        asset = fleet.GetAttribute("warehouse:map").Get()
+        if not asset or not asset.resolvedPath:
+            raise ValueError("Fleet occupancy map is missing or unresolved")
+        self.map = RouteMap(asset.resolvedPath)
+        self.status.text = "Fleet discovered. Check the selected route for docking or dispatch blockers."
+
+    def _api_url(self):
+        return carb.settings.get_settings().get_as_string("/exts/warehouse.wms/apiUrl").rstrip("/")
+
+    def _zones(self, stage):
+        """Capacity-one areas for traffic grants: the active route revision's junctions and lanes, else the authored zones."""
+        if self.network is not None:
+            return tuple(Zone(z["name"], tuple(z["bounds"]), tuple(z["direction"]) if z["direction"] else None)
+                         for z in self.network.zones())
+        return traffic_zones(stage)
+
+    def _epoch(self):
+        run = self.run_state or {}
+        return run.get("epoch") if run.get("state") in ("running", "paused") else None
+
+    def _route_id(self):
+        return self.routes[self.route.model.get_item_value_model().as_int]
+
+    def _plan(self, route):
+        if not self.stage or self.stage != self.usd.get_stage():
+            raise ValueError("Refresh the fleet scene")
+        return preflight_route(self.stage, route, time_code=self.timeline.get_current_time()
+                               * self.stage.GetTimeCodesPerSecond(), map_frame="map")
+
+    def _check(self):
+        plan = self._plan(self._route_id())
+        self.status.text = "Ports validated. Eligible: " + ", ".join(
+            c["vehicle_id"] + (" (dispatch approved)" if c["dispatch_ready"] else " (not approved)") for c in plan["vehicles"])
+
+    def _vehicle_records(self):
+        records = []
+        for vehicle, role in VEHICLE_ROLES.items():
+            record = self.stage.GetPrimAtPath(f"{VEHICLES}/{vehicle}") if self.stage else None
+            if not record:
+                continue
+            battery = record.GetAttribute("warehouse:batteryPercent").Get()
+            self.battery.seed(vehicle, battery)  # the authored level is only the starting point
+            level = self.battery.level.get(vehicle)
+            records.append({"id": vehicle, "role": role, "approved": record.GetAttribute("warehouse:dispatchReady").Get() is True,
+                            "battery": level})
+        return records
+
+    def _advance_battery(self, field):
+        """Drain by driven distance and charge while parked on a dock, from the simulation clock (never while paused or rewound)."""
+        now = self.timeline.get_current_time()
+        last, self.battery_time = self.battery_time, now
+        if last is None or now <= last or not self.timeline.is_playing():
+            return
+        docks = [(n.x, n.y) for n in self.network.nodes.values() if n.kind == "dock"] if self.network else []
+        for vehicle, (xy, _) in field.items():
+            self.battery.advance(vehicle, xy, now - last, docks)
+
+    def _states(self, field):
+        from forklift_nav2.fleet_control import commissioned_fleet_ids
+
+        busy = {j.vehicle for j in self.ops.active}
+        faulted = {j.vehicle for j in self.ops.jobs.values() if j.state == "Interlocked"}
+        return fleet_console.vehicle_states(self._vehicle_records(), commissioned_fleet_ids(self.stage), busy, field, faulted)
+
+    def _dispatch(self):
+        """Check the request now and queue it; the queue gives it a robot by priority, oldest first."""
+        self._enqueue(self._route_id(), self.load.model.as_string, float(self.priority.model.as_int))
+
+    def _enqueue(self, route, load, priority):
+        plan = self._plan(route)
+        if not self.timeline.is_playing():
+            raise ValueError("Commission selected drives on a stopped timeline, then play the simulator")
+        in_use = {r.load for r in self.queue} | {j.load for j in self.ops.jobs.values() if j.worker}
+        error = fleet_console.new_load_error(load, in_use)
+        if error:
+            raise ValueError(error)
+        source, destination = fleet_console.endpoints(plan)
+        request = sch.Request(uuid.uuid4().hex[:8], plan["route"].rsplit("/", 1)[-1], plan["role"],
+                              float(priority), time.monotonic(), source, destination,
+                              load.strip(), tuple(plan["goals"][0]["position"][:2]))
+        self.queue.append(request)
+        self.assign_at = 0.0
+        self.status.text = f"Queued {request.load} ({request.route}, priority {request.priority:g})."
+
+    def _remote_call(self):
+        # Worker thread: the run (for the epoch), the active route revision and history, and the ledger rows the automatic operation reads.
+        data = {"run": self.wms.current_run(), "route": self.wms.active_route(), "history": self.wms.route_history()}
+        for name in ("loads", "slots", "transports"):
+            try:
+                data[name] = getattr(self.wms, name)() or []
+            except RuntimeError as error:
+                data[name] = []
+                data.setdefault("ledger_error", str(error))
+        return data
+
+    def _poll_remote(self, now):
+        future = self.remote_future
+        if future is not None:
+            if not future.done():
+                return
+            self.remote_future, self.remote_at = None, now
+            try:
+                data = future.result()
+                self.run_state, self.remote_error = data["run"], None
+                self.remote_data = {name: data.get(name) or [] for name in ("loads", "slots", "transports")}
+                self.route_drafts = sorted((h for h in data.get("history") or []
+                                            if h["status"] == "draft" and (h.get("validation") or {}).get("passed")),
+                                           key=lambda h: -h["number"])
+                self._adopt_revision(data["route"])
+            except Exception as error:
+                self.remote_error = str(error)
+        elif self.wms is not None and self._api_url() and now - self.remote_at >= REMOTE_SECONDS:
+            self.remote_at = now
+            self.remote_future = self.executor.submit(self._remote_call)
+
+    def _adopt_revision(self, revision):
+        """Use the active revision, but never swap the network under a running job."""
+        number = revision["number"] if revision else None
+        if number == (self.revision or {}).get("number") and (revision or {}).get("networkHash") == (self.revision or {}).get("networkHash"):
+            return
+        if self.ops.active:
+            return  # picked up on the next poll once the fleet is idle
+        self.revision = revision
+        self.network = rn.Network.from_dict(revision["network"]) if revision else None
+        if self.stage:
+            self.zones = self._zones(self.stage)
+
+    def _slot_call(self, kind, port, load, vehicle, epoch, transport=False):
+        # Worker thread: confirm a handoff in the slot ledger. A replenishment or trolley run has no load row: its delivery is accepted instead.
+        if transport:
+            if kind == "placement":
+                self.wms.accept_transport(load, port)
+            return f"{kind.title()} of {load} confirmed at {port}"
+        if kind == "departure":
+            self.wms.slot_departure(port, load, vehicle, epoch)
+        else:
+            self.wms.slot_placement(port, load, vehicle, epoch)
+        return f"{kind.title()} of {load} confirmed at {port}"
+
+    def _reserve_destination(self, port, load, vehicle, epoch):
+        # Worker thread: the destination slot is reserved for this load and vehicle before the vehicle goes to pick it up.
+        try:
+            self.wms.slot_reserve(port, load, vehicle, epoch)
+            return True, f"{port} reserved for {load}"
+        except RuntimeError as error:
+            if type(error).__name__ == "ConflictError":
+                return False, str(error)
+            if "HTTP 404" in str(error):
+                return True, f"{load} is not in the load ledger; {port} was not reserved"
+            return False, f"slot ledger unavailable: {error}"
+
+    def _assign(self, now):
+        if self.reserving is not None:
+            request, vehicle, future = self.reserving
+            if not future.done():
+                return
+            self.reserving = None
+            try:
+                ok, message = future.result()
+            except Exception as error:
+                ok, message = False, str(error)
+            if ok:
+                self._launch(request, vehicle, message)
+            else:
+                self.queue_notes[request.id], self.blocked_until[request.id] = message, now + 5.0
+            return
+        if not self.queue or now < self.assign_at or not self.stage or not self.timeline.is_playing():
+            return
+        self.assign_at = now + ASSIGN_SECONDS
+        if any(j.state == "Interlocked" for j in self.ops.jobs.values()):
+            return
+        field = live_field(self.stage)
+        ready = [r for r in self.queue if self.blocked_until.get(r.id, 0) <= now]
+        states = [s for s in self._states(field) if self.pinned in (None, s.id)]
+        held_back = self._stacks_not_ready(now)
+        states = [s for s in states if s.id not in held_back]
+        outcome = sch.plan_assignments(ready, states, now, self.policy, math.dist)
+        self.queue_notes.update(outcome.notes)
+        if not outcome.assignments:
+            return
+        request, vehicle = outcome.assignments[0].request, outcome.assignments[0].vehicle
+        self.queue_notes.pop(request.id, None)
+        if self.wms is None or not self._api_url():
+            self._launch(request, vehicle, "slot ledger not configured; destination not reserved")
+            return
+        future = self.executor.submit(self._reserve_destination, request.destination, request.load, vehicle, self._epoch())
+        self.reserving = (request, vehicle, future)
+
+    def _stack_status(self):
+        """The Simulator's per-vehicle Nav2 stack state ('starting', 'running', 'failed: ...'); empty when no stacks are managed here."""
+        try:
+            from warehouse_ui import hub
+        except ImportError:
+            return {}
+
+        owner = hub.get("Vehicles")
+        return owner.stack_status() if owner is not None and hasattr(owner, "stack_status") else {}
+
+    def _stacks_not_ready(self, now):
+        """Vehicles whose Nav2 stack the Simulator is managing but that is still starting or only just came up: a goal sent too early fails
+        with 'timed out waiting for local_costmap'. Without managed stacks (the operator runs Nav2 themselves) nothing is held back."""
+        status = self._stack_status()
+        if not any(state in ("starting", "running") for state in status.values()):
+            return set()
+        for vehicle, state in status.items():
+            if state == "running":
+                self.stack_seen.setdefault(vehicle, now)
+            else:
+                self.stack_seen.pop(vehicle, None)
+        return {v for v in status if v not in self.stack_seen or now - self.stack_seen[v] < STACK_WARMUP_SECONDS}
+
+    def _manage_workers(self, now):
+        """One long-lived ROS worker per vehicle while its Nav2 stack is active, started a few seconds apart so each finds its stack's
+        services before any job waits on them; closed again when the stack goes away. Without managed stacks the worker starts with the
+        vehicle's first job."""
+        status = self._stack_status()
+        for vehicle in self.vehicle_ids:
+            if status and status.get(vehicle) != "running" and vehicle in self.ops.workers:
+                self.ops.close_worker(vehicle)
+        if now < self.worker_at:
+            return
+        for vehicle in self.vehicle_ids:
+            if status.get(vehicle) == "running" and vehicle not in self.ops.workers:
+                self.worker_at = now + WORKER_STAGGER_SECONDS
+                self.ops.warm(vehicle)
+                return
+
+    def _launch(self, request, vehicle, note):
+        from forklift_nav2.fleet_control import commissioned_fleet_ids
+
+        plan = self._plan(request.route)
+        field = live_field(self.stage)
+        if vehicle not in commissioned_fleet_ids(self.stage):
+            raise ValueError(f"{vehicle} controls are no longer commissioned")
+        zones = self._zones(self.stage)
+        if self.ops.active and (self.stage != self.mission_stage or self.zones != zones):
+            raise ValueError("Scene or traffic rules changed during active dispatch")
+        self.zones = zones
+        routes = fleet_console.plan_routes(self.network, plan, field[vehicle][0], rn.DEFAULT_MAX_TURN)
+        self.ops.start(vehicle, request.load, plan, field, routes)
+        self.queue = [r for r in self.queue if r.id != request.id]
+        self.mission_stage = self.stage
+        self._select(vehicle, pin=False)
+        how = "authored lanes of revision %s" % self.revision["number"] if routes else "free Nav2 planning (no active route revision)"
+        self.status.text = f"{vehicle} assigned {request.load}: {how}. {note}. No movement before an FMS grant."
+
+    def _confirm(self, kind, job):
+        if self.wms is None or not self._api_url():
+            self.status.text = "Slot ledger not configured; handoff not recorded."
+            return
+        source, destination = fleet_console.endpoints(job.plan)
+        port = source if kind == "departure" else destination
+        transport = job.load in {t.get("id") for t in self.remote_data.get("transports", [])}
+        self.slot_future = self.executor.submit(self._slot_call, kind, port, job.load, job.vehicle, self._epoch(), transport)
+        self.slot_context = (kind, job, port)
+        self.status.text = f"Recording {kind} of {job.load} at {port}…"
+
+    def _poll_slot(self):
+        future = self.slot_future
+        if future is not None and future.done():
+            self.slot_future = None
+            kind, job, port = self.slot_context or (None, None, None)
+            try:
+                self.status.text = future.result()
+            except Exception as error:
+                self.status.text = f"Refused: {error}"
+                if job is not None:
+                    self.cooldown[(kind, job.load)] = time.monotonic() + RETRY_SECONDS
+                return
+            if kind == "placement" and job is not None:
+                self.carrying.pop(job.load, None)
+                marker = self._marker(port)
+                if marker and self.stage:
+                    load_carry.snap_to(self.stage, job.load, marker)  # the same object is set down on the destination's marker
+
+    def _activate_call(self, number, held, jobs):
+        revision = self.wms.activate_route(number, held, jobs)
+        self.remote_at = 0.0  # read the new active revision at once
+        return f"Revision {revision['number']} is now active"
+
+    def _activate_draft(self):
+        """Activate the newest validated draft. The FMS supplies the clearance evidence: what traffic holds and how many jobs run."""
+        if not self.route_drafts:
+            raise ValueError("No validated draft revision to activate. Validate and save one in the Simulator first.")
+        if self.slot_future is not None:
+            raise ValueError("Another request is in progress")
+        held = sorted({name for _, names in self.ops.traffic.grants.values() for name in names})
+        number = self.route_drafts[0]["number"]
+        self.slot_future = self.executor.submit(self._activate_call, number, held, len(self.ops.active))
+        self.status.text = f"Activating revision {number}…"
+
+    def _release(self, vehicle=None):
+        job = self.ops.jobs[vehicle or self.selected]
+        self.ops.release_source(job.vehicle)
+        self.carrying[job.load] = job.vehicle
+        self._confirm("departure", job)
+
+    def _placed(self, vehicle=None):
+        job = self.ops.jobs.get(vehicle or self.selected)
+        if not job or job.state != "At destination":
+            raise ValueError("The robot has not reached the destination")
+        self._confirm("placement", job)
+
+    def _marker(self, port):
+        """The placement marker prim of a port, where a load is set down."""
+        prim = self.stage.GetPrimAtPath(f"{FLEET}/Ports/{port}") if self.stage else None
+        rel = prim.GetRelationship("warehouse:placementXform") if prim else None
+        targets = rel.GetTargets() if rel else []
+        return str(targets[0]) if len(targets) == 1 else None
+
+    # ---- automatic operation: runs only while the run is running and the timeline plays ----------------------------------------
+    def _auto_on(self):
+        box = getattr(self, "auto_box", None)
+        return box is None or box.model.as_bool
+
+    def _auto_live(self):
+        run = self.run_state or {}
+        return (self._auto_on() and run.get("state") == "running" and self.timeline.is_playing() and self.stage is not None
+                and self.stage == self.usd.get_stage())
+
+    def _hold(self, key, now, seconds=RETRY_SECONDS):
+        self.cooldown[key] = now + seconds
+
+    def _identity_ok(self, job, port):
+        """Vehicle and load identity at a handoff: the ledger has this load in the slot, and its scene object (if any) is at the port."""
+        rows = {s.get("port"): s for s in self.remote_data.get("slots", [])}
+        ledger = {t.get("id") for t in self.remote_data.get("transports", [])}
+        if job.load in ledger:
+            return True  # a replenishment or trolley run has no load row to check
+        if rows.get(port, {}).get("loadId") != job.load:
+            return False
+        marker = self._marker(port)
+        prim = self.stage.GetPrimAtPath(marker) if marker else None
+        if load_carry.load_prim(self.stage, job.load) is None or prim is None:
+            return True
+        from pxr import UsdGeom
+
+        centre = UsdGeom.XformCache().GetLocalToWorldTransform(prim).ExtractTranslation()
+        return load_carry.near(self.stage, job.load, (centre[0], centre[1]), 1.5)
+
+    def _handoffs(self, now):
+        """Pickup and placement without an operator: the vehicle has arrived (checked against the live chassis), and the load is the right one."""
+        if not self._auto_live() or self.slot_future is not None:
+            return
+        for job in self.ops.active:
+            if self._is_yield(job):
+                continue
+            source, destination = fleet_console.endpoints(job.plan)
+            if job.index == 1 and job.state in ("Planning", "Waiting") and not job.released:
+                key, ok = ("departure", job.load), self._identity_ok(job, source)
+                if ok and self.cooldown.get(key, 0) <= now:
+                    self._hold(key, now)
+                    self._release(job.vehicle)
+                    return
+            elif job.state == "At destination":
+                key = ("placement", job.load)
+                if self.cooldown.get(key, 0) <= now:
+                    self._hold(key, now)
+                    self._placed(job.vehicle)
+                    return
+
+    @staticmethod
+    def _is_yield(job):
+        return job.load.startswith(YIELD)
+
+    def _free_space_map(self):
+        """The Nav2 occupancy map as free-space lookups, read once (None when the scene has no map)."""
+        if self.free_space is None and self.stage:
+            fleet = self.stage.GetPrimAtPath(FLEET)
+            asset = fleet.GetAttribute("warehouse:map").Get() if fleet else None
+            path = Path(getattr(asset, "resolvedPath", "") or getattr(asset, "path", "") or "") if asset else None
+            if path and path.is_file():
+                self.free_space = yield_spot.FreeSpace(path)
+        return self.free_space
+
+    def _yield_plan(self, vehicle, spot):
+        x, y, heading = spot
+        goal = {"port": f"{FLEET}/Ports/YIELD", "frame_id": "map", "position": [x, y, 0.0],
+                "orientation": [0.0, 0.0, math.sin(heading / 2), math.cos(heading / 2)]}
+        return {"route": f"{FLEET}/Routes/Yield", "role": VEHICLE_ROLES[vehicle], "goals": [goal],
+                "vehicles": [{"vehicle_id": vehicle, "dispatch_ready": True, "namespace": "/" + vehicle.lower()}]}
+
+    def _yield_idle(self, now, field):
+        """A parked, idle vehicle that blocks a waiting vehicle's path steps aside (one at a time); the waiting path is then granted."""
+        waiting = {}
+        for job in self.ops.active:
+            match = BLOCKED.fullmatch(job.detail) if job.state == "Waiting" else None
+            if match:
+                waiting[(job.vehicle, match.group(1))] = job
+        self.blocked_since = {key: self.blocked_since.get(key, now) for key in waiting}
+        if not waiting or not field or not self._auto_live() or any(self._is_yield(j) for j in self.ops.active):
+            return
+        from forklift_nav2.fleet_control import commissioned_fleet_ids
+
+        controls, held, busy = commissioned_fleet_ids(self.stage), self._stacks_not_ready(now), {j.vehicle for j in self.ops.active}
+        for (_, blocker), job in waiting.items():
+            if (now - self.blocked_since[(job.vehicle, blocker)] < YIELD_AFTER_SECONDS or blocker in busy or blocker not in field
+                    or blocker not in controls or blocker in held or self.cooldown.get(("yield", blocker), 0) > now):
+                continue
+            self._hold(("yield", blocker), now, YIELD_COOLDOWN_SECONDS)
+            space = self._free_space_map()
+            if space is None:
+                self.auto_note = f"{blocker} blocks {job.vehicle} but the scene has no Nav2 map to find a place to step aside"
+                return
+            xy, radius = field[blocker]
+            avoid = [(other.points, other.radius) for other in self.ops.active if other.points]
+            others = [(position, size) for vehicle, (position, size) in field.items() if vehicle != blocker]
+            spot = yield_spot.aside_spot(xy, radius, avoid, others, space)
+            if spot is None:
+                self.auto_note = f"{blocker} blocks {job.vehicle} but no free place was found to step aside to"
+                return
+            self.ops.start(blocker, YIELD + blocker, self._yield_plan(blocker, spot), field)
+            self.auto_note = f"{blocker} steps aside for {job.vehicle}"
+            return
+
+    def _carry_loads(self):
+        """Every frame a picked-up load rides on its vehicle; the ledger and the scene object keep the same load ID."""
+        if not self.carrying or not self.stage or not self.timeline.is_playing():
+            return
+        for load, vehicle in list(self.carrying.items()):
+            record = self.stage.GetPrimAtPath(f"{VEHICLES}/{vehicle}")
+            xy = chassis_position(record) if record else None
+            if xy is not None:
+                load_carry.carry(self.stage, load, xy)
+
+    def _auto_job(self, name, call, action):
+        self.auto_busy = (name, self.executor.submit(call), action)
+
+    def _prep_call(self, action):
+        # Worker thread: claim the order's retail mission so its stages follow the vehicle (bulk orders have none).
+        if action.load.startswith("CARTON_"):
+            mission = self.wms.claim_order(action.order)
+            if mission:
+                self.missions[action.order] = mission
+                run = self.run_state or {}
+                self.wms.update_mission(mission["missionId"], {"status": "carton_ready", "runId": run.get("runId"), "epoch": run.get("epoch")})
+        return True
+
+    def _pack_call(self, action):
+        # Worker thread: the emulated packing step moves the carton from PACKING_IN to PACKING_OUT in the slot ledger.
+        epoch = self._epoch()
+        self.wms.slot_reserve("PACKING_OUT", action.load, auto_dispatch.PACKING_STATION, epoch)
+        self.wms.slot_departure("PACKING_IN", action.load, auto_dispatch.PACKING_STATION, epoch)
+        self.wms.slot_placement("PACKING_OUT", action.load, auto_dispatch.PACKING_STATION, epoch)
+        return True
+
+    def _receipt_call(self, action):
+        run = self.run_state or {}
+        self.wms.load_receipt(action.load, action.port, run.get("runId"), run.get("epoch"))
+        return True
+
+    def _auto_poll(self, now):
+        if self.auto_busy is None or not self.auto_busy[1].done():
+            return
+        name, future, action = self.auto_busy
+        self.auto_busy = None
+        self.remote_at = 0.0  # read the ledger again at once, and plan nothing from the rows that this step just made stale
+        self.remote_data = {}
+        try:
+            future.result()
+        except Exception as error:
+            self.auto_note = f"{name} {action.load} failed: {error}"
+            self._hold((action.kind, action.load), now)
+            if name == "seed":
+                self.demo_run = None  # try again after the hold
+            return
+        self.auto_note = f"{name} {action.load} done"
+        if name == "prepare":
+            simulator = self._simulator()
+            if simulator is None or not simulator.request_spawn(action.port, action.load):
+                self.auto_note = f"Creating {action.load} at {action.port} waits for the Simulator"
+                self._hold(("spawn", action.load), now, 3.0)
+            else:
+                self._hold(("spawn", action.load), now, 20.0)
+        elif name == "pack":
+            self.pack_started.pop(action.load, None)
+            marker = self._marker("PACKING_OUT")
+            if marker and self.stage:
+                load_carry.snap_to(self.stage, action.load, marker)
+
+    @staticmethod
+    def _simulator():
+        from warehouse_ui import hub
+
+        return hub.get("Simulator")
+
+    @staticmethod
+    def _demo_count(name, default):
+        try:
+            value = carb.settings.get_settings().get(f"/exts/warehouse.fms/{name}")
+        except AttributeError:  # no settings service (unit tests)
+            value = None
+        return default if value is None else int(value)
+
+    def _seed_call(self):
+        # Worker thread: place the demo orders and replenishment requests (counts can be set with /exts/warehouse.fms/demoRetail, demoBulk, demoReplenish).
+        result = self.wms.seed_demo(*[self._demo_count(name, default) for name, default in
+                                      (("demoRetail", 2), ("demoBulk", 1), ("demoReplenish", 2))])
+        if result and result.get("skipped"):
+            self.auto_note = "demo: " + "; ".join(result["skipped"])
+        return result
+
+    def _work_exists(self):
+        data = self.remote_data
+        live = {"planned", "placed", "in_transit"}
+        return (any(row.get("state") in live for row in data.get("loads", []))
+                or any(row.get("state") == "requested" for row in data.get("transports", [])))
+
+    def _auto(self, now):
+        self._auto_poll(now)
+        if not self._auto_live() or self.auto_busy is not None or now < self.auto_at or not self.remote_data:
+            return
+        self.auto_at = now + AUTO_SECONDS
+        run_code = (self.run_state or {}).get("runId")
+        if run_code != self.demo_run and self.cooldown.get(("seed", "demo"), 0) <= now:
+            self.demo_run = run_code  # once per run, and only when the storefront has no work of its own to show
+            if not self._work_exists():
+                self._auto_job("seed", self._seed_call, auto_dispatch.Action("seed", "demo"))
+                return
+        busy = {r.load for r in self.queue} | {j.load for j in self.ops.jobs.values() if j.worker}
+        data = self.remote_data
+        for action in auto_dispatch.plan_actions(data.get("loads"), data.get("slots"), busy, now, self.pack_started, data.get("transports")):
+            if self.cooldown.get((action.kind, action.load), 0) > now:
+                continue
+            try:
+                if action.kind == "spawn":
+                    self._auto_job("prepare", lambda a=action: self._prep_call(a), action)
+                    return
+                if action.kind in ("dispatch", "dispatch_transport"):
+                    if action.kind == "dispatch_transport":
+                        simulator = self._simulator()  # a replenishment has no load row: its pallet is a scene object made here
+                        if simulator is None or not simulator.spawn_scene_object(action.port, action.load):
+                            self.auto_note = f"{action.load} waits for {action.port} to be free"
+                            self._hold((action.kind, action.load), now, 3.0)
+                            continue
+                    self._enqueue(action.route, action.load, 6.0 if action.route == "RetailToShipping" else 5.0)
+                elif action.kind == "pack_start":
+                    self.pack_started[action.load] = now
+                    continue
+                elif action.kind == "pack_done":
+                    self._auto_job("pack", lambda a=action: self._pack_call(a), action)
+                    return
+                elif action.kind == "receipt":
+                    self._auto_job("receipt", lambda a=action: self._receipt_call(a), action)
+                    return
+            except (ValueError, KeyError, TypeError, RuntimeError, OSError) as error:
+                self.auto_note = f"{action.kind} {action.load}: {error}"
+                self._hold((action.kind, action.load), now)
+
+    def _mission_progress(self, now):
+        """Retail missions follow leg one: arrived at AutoStore, then picked up (the pickup commits the order). One update at a time."""
+        future = self.mission_future
+        if future is not None:
+            if not future.done():
+                return
+            self.mission_future = None
+            try:
+                future.result()
+            except Exception as error:
+                self.auto_note = f"mission update failed: {error}"
+        if not self._auto_live():
+            return
+        by_load = {row.get("id"): row for row in self.remote_data.get("loads", [])}
+        run = self.run_state or {}
+        for job in self.ops.active:
+            order = str(by_load.get(job.load, {}).get("orderId", ""))
+            mission = self.missions.get(order)
+            if not mission or not job.plan["route"].endswith("/RetailToPacking"):
+                continue
+            for step, reached, status in (("arrived", job.index >= 1, "nav2_arrived"), ("pickup", job.released, "pickup_complete")):
+                key = (job.load, status)
+                if reached and key not in self.mission_sent:
+                    self.mission_sent.add(key)
+                    payload = {"status": status, "runId": run.get("runId"), "epoch": run.get("epoch")}
+                    self.mission_future = self.executor.submit(self.wms.update_mission, mission["missionId"], payload)
+                    return
+
+    def _clear(self):
+        if not self.timeline.is_stopped() or not self.verified.model.as_bool:
+            raise ValueError("Stop the timeline and explicitly verify Nav2 idle and physical standstill first")
+        self.ops.clear(self.selected)
+        self.verified.model.set_value(False)
+        self.status.text = "Selected interlock cleared. No restart or re-dispatch."
+
+    def _tick(self, _event):
+        if not self.built:
+            return
+        self._carry_loads()
+        now = time.monotonic()
+        if now < self.next_update:
+            return
+        self.next_update = now + .3
+        field, unavailable = {}, "Stage changed or simulation clock stopped"
+        try:
+            self._poll_remote(now)
+            self._poll_slot()
+            stage = self.usd.get_stage()
+            if stage != self.stage:
+                self._discover()
+            if self.ops.active and self.stage == self.mission_stage and self.timeline.is_playing():
+                from forklift_nav2.fleet_control import commissioned_fleet_ids
+
+                zones = self._zones(stage)
+                if zones != self.zones:
+                    raise ValueError("Traffic zones changed during dispatch")
+                controls = commissioned_fleet_ids(stage)
+                field = live_field(stage)
+                for j in self.ops.active:
+                    if j.state in ("Interlocked", "Finishing", "Stopped"):
+                        continue
+                    if j.vehicle not in controls:
+                        raise ValueError(f"{j.vehicle}: scoped controls are no longer installed")
+                    if field[j.vehicle][1] != j.radius:
+                        raise ValueError(f"{j.vehicle}: loaded radius changed from {j.radius} to {field[j.vehicle][1]} during the job")
+                    plan = self._plan(j.plan["route"].rsplit("/", 1)[-1]) if not self._is_yield(j) else j.plan
+                    if plan != j.plan:
+                        raise ValueError("Live route or commissioning data changed")
+        except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
+            field, unavailable = {}, str(error)
+            self.status.text = unavailable
+        self.ops.poll(field, self.zones, unavailable)
+        try:
+            self._manage_workers(now)
+        except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
+            self.worker_at = now + 30.0
+            self.auto_note = f"worker start: {error}"
+        self._advance_battery(field)
+        try:
+            self._assign(now)
+        except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
+            self.status.text = f"Queue: {error}"
+        try:
+            self._yield_idle(now, field)
+            self._auto(now)
+            self._handoffs(now)
+            self._mission_progress(now)
+        except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
+            self.auto_note = str(error)
+        try:
+            self._display(field)
+        except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
+            self.status.text = f"Fleet display unavailable: {error}"
+
+    def _display(self, field):
+        from pxr import UsdGeom
+
+        poses = {v: item[0] for v, item in field.items()}
+        stage = self.stage
+        ready_roles = set()
+        stops = []
+        for vehicle, role in VEHICLE_ROLES.items():
+            record = stage.GetPrimAtPath(f"{VEHICLES}/{vehicle}") if stage else None
+            approved = record and record.GetAttribute("warehouse:dispatchReady").Get() is True
+            job = self.ops.jobs.get(vehicle)
+            if approved and self.selected in (None, vehicle) and not (job and job.worker):
+                ready_roles.add(role)
+            self.rows[vehicle].text = f"{role}  |  " + (f"{job.load}: {job.state}" if job else
+                "Not in scene" if not record else "Dispatch approved" if approved else "Not commissioned")
+            if record and vehicle not in poses and self.timeline.is_stopped():
+                targets = record.GetRelationship("warehouse:robot").GetTargets()
+                rig = stage.GetPrimAtPath(targets[0]) if len(targets) == 1 else None
+                if rig:
+                    poses[vehicle] = tuple(UsdGeom.XformCache().GetLocalToWorldTransform(rig).ExtractTranslation())[:2]
+            elif record and vehicle not in poses and self.timeline.is_playing() and self.visible:
+                xy = chassis_position(record)
+                if xy is not None:
+                    poses[vehicle] = xy
+        mission = stage.GetPrimAtPath(f"{MISSIONS}/{self._route_id()}") if stage else None
+        ports_ready = False
+        if mission:
+            ports = [mission.GetRelationship("warehouse:" + side).GetTargets() for side in ("source", "destination")]
+            self.journey.text = "  ->  ".join(p[0].name if len(p) == 1 else "Unbound" for p in ports)
+            ports_ready = all(len(p) == 1 and stage.GetPrimAtPath(p[0]) and
+                              stage.GetPrimAtPath(p[0]).GetAttribute("warehouse:dockingValidated").Get() is True for p in ports)
+            cache = UsdGeom.XformCache()
+            for label, paths in zip(("Source", "Destination"), ports):
+                if len(paths) == 1 and (prim := stage.GetPrimAtPath(paths[0])):
+                    stops.append((label, cache.GetLocalToWorldTransform(prim).ExtractTranslation()[:2]))
+            if not ports_ready:
+                self.journey.text += "  |  Docking not approved"
+        else:
+            self.journey.text = "No matching route in this scene"
+        job = self.ops.jobs.get(self.selected)
+        self.check_button.enabled = bool(mission)
+        self.rig_button.enabled = bool(self.selected and stage and stage.GetPrimAtPath(f"{VEHICLES}/{self.selected}"))
+        self.dispatch_button.enabled = bool(ports_ready and mission.GetAttribute("warehouse:role").Get() in ready_roles
+                                            and self.timeline.is_playing() and self.load.model.as_string.strip()
+                                            and not any(j.state == "Interlocked" for j in self.ops.jobs.values()))
+        self.release_button.enabled = bool(job and job.index == 1 and job.state in ("Planning", "Waiting") and not job.released)
+        self.placed_button.enabled = bool(job and job.state == "At destination")
+        self.replan_button.enabled = bool(job and job.state == "Waiting")
+        self.cancel_button.enabled = bool(job and job.worker and job.state in ("Planning", "Waiting", "Moving"))
+        self.clear_button.enabled = bool(job and not job.worker and job.state == "Interlocked"
+                                         and self.timeline.is_stopped() and self.verified.model.as_bool)
+        if job:
+            self.selection.text = f"{job.vehicle}  |  {job.state}  |  {job.detail}"
+        self._show_fleet_state()
+        if self.map and self.visible:
+            signature = (tuple(sorted((v, round(p[0], 1), round(p[1], 1)) for v, p in poses.items())),
+                         tuple(sorted((j.vehicle, j.state) for j in self.ops.jobs.values())), tuple(stops), self.revision and self.revision.get("number"))
+            if signature != getattr(self, "map_signature", None):
+                self.map_signature = signature
+                image = self.map.render(poses, self.zones, self.ops.jobs.values(), stops, self.network)
+                self.provider.set_bytes_data(list(image.tobytes()), list(image.size))
+
+    def _show_fleet_state(self):
+        now = time.monotonic()
+        self.activate_button.enabled = bool(self.route_drafts) and self.slot_future is None
+        if self.route_drafts:
+            self.activate_button.text = f"Activate validated draft (revision {self.route_drafts[0]['number']})"
+        if self.revision:
+            check = (self.revision.get("validation") or {})
+            self.revision_label.text = (f"Route revision {self.revision['number']} active  |  {self.revision['nodes']} nodes, "
+                                        f"{self.revision['edges']} lanes, {len(self.zones)} controlled areas  |  "
+                                        f"validated: {'yes' if check.get('passed') else 'no'}")
+            self.revision_pill.set(f"Revision {self.revision['number']} active", True)
+        else:
+            reason = self.remote_error or ("WMS extension or API URL not available" if self.wms is None or not self._api_url()
+                                           else "no revision has been activated")
+            self.revision_label.text = f"Route revision: none ({reason}). Nav2 plans freely and the authored traffic zones apply."
+            self.revision_pill.set("No active revision", False)
+        rows = fleet_console.queue_rows(self.queue, now, self.policy, self.queue_notes)
+        self.queue_label.text = "Queue:\n" + "\n".join(rows) if rows else "Queue: empty"
+        if self.auto_note:
+            self.queue_label.text += f"\nAuto: {self.auto_note}"
+        held = fleet_console.held_rows(self.ops.traffic.grants, self.ops.jobs.values())
+        self.held_label.text = "Held resources:\n" + "\n".join(held) if held else "Held resources: none"
+
+    def on_shutdown(self):
+        from warehouse_ui import hub
+
+        hub.unregister("FMS", self)
+        self.update = None
+        self.executor.shutdown(wait=False, cancel_futures=True)
+        for job in self.ops.active:
+            self.ops.interlock(job, "FMS shutting down")
+        deadline = time.monotonic() + 4
+        while self.ops.active and time.monotonic() < deadline:
+            self.ops.poll({}, self.zones)
+            time.sleep(.025)
+        if self.ops.active or self.ops.traffic.grants:
+            if self.usd.get_stage() == self.mission_stage:
+                self.timeline.pause()
+            carb.log_error("[warehouse.fms] Verify all ROS goals terminal and robots stopped before restarting FMS.")
+        for job in self.ops.active:
+            job.worker.close()
+        self.ops.close_all()
+        self.built = False

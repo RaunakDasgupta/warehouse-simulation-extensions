@@ -1,0 +1,30 @@
+[package]
+version = "0.1.0"
+category = "Simulation"
+title = "Warehouse Simulator"
+description = "Loads the warehouse scene and coordinates WMS, FMS, vehicle, and station extensions"
+authors = ["Warehouse Simulation"]
+keywords = ["warehouse", "simulation", "phase one"]
+feature = true
+
+[dependencies]
+"omni.kit.uiapp" = {}
+"omni.usd" = {}
+"omni.timeline" = {}
+"omni.kit.viewport.utility" = {}
+"warehouse.ui" = {}
+"warehouse.fms" = {}
+"warehouse.stations" = {}
+"warehouse.vehicles" = {}
+"warehouse.wms" = {}
+
+[[python.module]]
+name = "warehouse_simulator"
+
+[settings]
+exts."warehouse.simulator".autoRun = true
+exts."warehouse.simulator".attachToCurrentStage = true
+exts."warehouse.simulator".enableLidar = false
+exts."warehouse.simulator".speed = 1.0
+exts."warehouse.simulator".scenePath = ""
+exts."warehouse.simulator".configPath = ""

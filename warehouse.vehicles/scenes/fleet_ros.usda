@@ -1,0 +1,186 @@
+#usda 1.0
+(
+    doc = "Reference individual graphs, never this entire layer. No command subscribers."
+)
+
+def OmniGraph "Telemetry"
+{
+    token evaluationMode = "Automatic"
+    token evaluator:type = "execution"
+    token fabricCacheBacking = "Shared"
+    int2 fileFormatVersion = (1, 9)
+    token pipelineStage = "pipelineStageSimulation"
+
+    def OmniGraphNode "Tick" (prepend apiSchemas = ["NodeGraphNodeAPI"])
+    {
+        token node:type = "omni.graph.action.OnPlaybackTick"
+        int node:typeVersion = 2
+        custom uint outputs:tick (
+            customData = { bool isExecution = true }
+        )
+    }
+
+    def OmniGraphNode "Time" (prepend apiSchemas = ["NodeGraphNodeAPI"])
+    {
+        token node:type = "isaacsim.core.nodes.IsaacReadSimulationTime"
+        int node:typeVersion = 1
+        custom double outputs:simulationTime
+    }
+
+    def OmniGraphNode "Context" (prepend apiSchemas = ["NodeGraphNodeAPI"])
+    {
+        token node:type = "isaacsim.ros2.bridge.ROS2Context"
+        int node:typeVersion = 2
+        custom uint64 outputs:context
+    }
+
+    def OmniGraphNode "Measure" (prepend apiSchemas = ["NodeGraphNodeAPI"])
+    {
+        token node:type = "isaacsim.core.nodes.IsaacComputeOdometry"
+        int node:typeVersion = 1
+        custom rel inputs:chassisPrim (
+            customData = { dictionary omni = { dictionary graph = { string relType = "target" } } }
+        )
+        custom uint inputs:execIn.connect = </Telemetry/Tick.outputs:tick>
+        custom uint outputs:execOut (
+            customData = { bool isExecution = true }
+        )
+        custom vector3d outputs:linearVelocity
+        custom vector3d outputs:angularVelocity
+    }
+
+    def OmniGraphNode "WorldPose" (prepend apiSchemas = ["NodeGraphNodeAPI"])
+    {
+        token node:type = "isaacsim.core.nodes.IsaacReadWorldPose"
+        int node:typeVersion = 2
+        custom rel inputs:prim (
+            customData = { dictionary omni = { dictionary graph = { string relType = "target" } } }
+        )
+        custom vector3d outputs:translation
+        custom quatd outputs:orientation
+    }
+
+    def OmniGraphNode "Odom" (prepend apiSchemas = ["NodeGraphNodeAPI"])
+    {
+        token node:type = "isaacsim.ros2.bridge.ROS2PublishOdometry"
+        int node:typeVersion = 1
+        custom uint inputs:execIn.connect = </Telemetry/Measure.outputs:execOut>
+        custom uint64 inputs:context.connect = </Telemetry/Context.outputs:context>
+        custom double inputs:timeStamp.connect = </Telemetry/Time.outputs:simulationTime>
+        custom vector3d inputs:position.connect = </Telemetry/WorldPose.outputs:translation>
+        custom quatd inputs:orientation.connect = </Telemetry/WorldPose.outputs:orientation>
+        custom vector3d inputs:linearVelocity.connect = </Telemetry/Measure.outputs:linearVelocity>
+        custom vector3d inputs:angularVelocity.connect = </Telemetry/Measure.outputs:angularVelocity>
+        custom bool inputs:publishRawVelocities = true
+        custom string inputs:topicName = "odom"
+    }
+
+    def OmniGraphNode "TF" (prepend apiSchemas = ["NodeGraphNodeAPI"])
+    {
+        token node:type = "isaacsim.ros2.bridge.ROS2PublishRawTransformTree"
+        int node:typeVersion = 1
+        custom uint inputs:execIn.connect = </Telemetry/Measure.outputs:execOut>
+        custom uint64 inputs:context.connect = </Telemetry/Context.outputs:context>
+        custom double inputs:timeStamp.connect = </Telemetry/Time.outputs:simulationTime>
+        custom vector3d inputs:translation.connect = </Telemetry/WorldPose.outputs:translation>
+        custom quatd inputs:rotation.connect = </Telemetry/WorldPose.outputs:orientation>
+        custom string inputs:topicName = "tf"
+    }
+
+    def OmniGraphNode "MapTF" (prepend apiSchemas = ["NodeGraphNodeAPI"])
+    {
+        token node:type = "isaacsim.ros2.bridge.ROS2PublishRawTransformTree"
+        int node:typeVersion = 1
+        custom uint inputs:execIn.connect = </Telemetry/Measure.outputs:execOut>
+        custom uint64 inputs:context.connect = </Telemetry/Context.outputs:context>
+        custom double inputs:timeStamp.connect = </Telemetry/Time.outputs:simulationTime>
+        custom string inputs:topicName = "tf"
+        custom string inputs:parentFrameId = "map"
+        custom vector3d inputs:translation = (0, 0, 0)
+        custom quatd inputs:rotation = (1, 0, 0, 0)
+    }
+
+    def OmniGraphNode "RayRead" (prepend apiSchemas = ["NodeGraphNodeAPI"])
+    {
+        token node:type = "isaacsim.sensors.physics.IsaacReadRaycastSensor"
+        int node:typeVersion = 1
+        custom rel inputs:raycastSensorPrim (
+            customData = { dictionary omni = { dictionary graph = { string relType = "target" } } }
+        )
+        custom uint inputs:execIn.connect = </Telemetry/Tick.outputs:tick>
+        custom uint outputs:execOut (
+            customData = { bool isExecution = true }
+        )
+        custom float[] outputs:depths
+    }
+
+    def OmniGraphNode "Scan" (prepend apiSchemas = ["NodeGraphNodeAPI"])
+    {
+        token node:type = "isaacsim.ros2.bridge.ROS2PublishLaserScan"
+        int node:typeVersion = 3
+        custom uint inputs:execIn.connect = </Telemetry/RayRead.outputs:execOut>
+        custom float[] inputs:linearDepthData.connect = </Telemetry/RayRead.outputs:depths>
+        custom uint64 inputs:context.connect = </Telemetry/Context.outputs:context>
+        custom double inputs:timeStamp.connect = </Telemetry/Time.outputs:simulationTime>
+        custom string inputs:topicName = "scan"
+        custom int inputs:numRows = 1
+        custom int inputs:numCols = 360
+        custom float inputs:horizontalFov = 360
+        custom float inputs:horizontalResolution = 1
+        custom float2 inputs:azimuthRange = (-180, 179)
+        custom float2 inputs:depthRange = (0.08, 12)
+        custom float inputs:rotationRate = 0
+    }
+
+    def OmniGraphNode "MountPose" (prepend apiSchemas = ["NodeGraphNodeAPI"])
+    {
+        token node:type = "isaacsim.core.nodes.IsaacComputeTransformTree"
+        int node:typeVersion = 1
+        custom uint inputs:execIn.connect = </Telemetry/Tick.outputs:tick>
+        custom rel inputs:parentPrim (
+            customData = { dictionary omni = { dictionary graph = { string relType = "target" } } }
+        )
+        custom rel inputs:targetPrims (
+            customData = { dictionary omni = { dictionary graph = { string relType = "target" } } }
+        )
+        custom uint outputs:execOut (
+            customData = { bool isExecution = true }
+        )
+        custom double3[] outputs:translations
+        custom double4[] outputs:orientations
+    }
+
+    def OmniGraphNode "MountTF" (prepend apiSchemas = ["NodeGraphNodeAPI"])
+    {
+        token node:type = "isaacsim.ros2.bridge.ROS2PublishTransformTree"
+        int node:typeVersion = 1
+        custom uint inputs:execIn.connect = </Telemetry/MountPose.outputs:execOut>
+        custom double3[] inputs:translations.connect = </Telemetry/MountPose.outputs:translations>
+        custom double4[] inputs:orientations.connect = </Telemetry/MountPose.outputs:orientations>
+        custom uint64 inputs:context.connect = </Telemetry/Context.outputs:context>
+        custom double inputs:timeStamp.connect = </Telemetry/Time.outputs:simulationTime>
+        custom string inputs:topicName = "tf"
+    }
+}
+
+def OmniGraph "Clock"
+{
+    token evaluationMode = "Automatic"
+    token evaluator:type = "execution"
+    token fabricCacheBacking = "Shared"
+    int2 fileFormatVersion = (1, 9)
+    token pipelineStage = "pipelineStageSimulation"
+
+    def OmniGraphNode "Tick" (prepend references = </Telemetry/Tick>) {}
+    def OmniGraphNode "Time" (prepend references = </Telemetry/Time>) {}
+    def OmniGraphNode "Context" (prepend references = </Telemetry/Context>) {}
+    def OmniGraphNode "Publish" (prepend apiSchemas = ["NodeGraphNodeAPI"])
+    {
+        token node:type = "isaacsim.ros2.bridge.ROS2PublishClock"
+        int node:typeVersion = 1
+        custom uint inputs:execIn.connect = </Clock/Tick.outputs:tick>
+        custom uint64 inputs:context.connect = </Clock/Context.outputs:context>
+        custom double inputs:timeStamp.connect = </Clock/Time.outputs:simulationTime>
+        custom string inputs:topicName = "/clock"
+    }
+}

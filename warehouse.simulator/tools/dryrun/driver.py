@@ -1,0 +1,294 @@
+"""Dry run, Kit side. Runs inside the real Isaac Sim app with the warehouse extensions enabled: initializes a run, presses Start, then watches the
+fleet carry the demo orders from spawn to dispatch and writes a log (one JSON line every 2 s) and a summary. Nothing here drives a robot: the
+Simulator, FMS and Vehicles extensions do, exactly as they do for an operator. Started by tools/dryrun/run.py.
+
+Environment: DRYRUN_OUT (log path), DRYRUN_SECONDS (wall-clock limit), SHOT_HEARTBEAT (touched every frame so the launcher knows we are alive)."""
+import asyncio
+import json
+import math
+import os
+import time
+import traceback
+from pathlib import Path
+
+import omni.kit.app
+import omni.usd
+
+OUT = Path(os.environ["DRYRUN_OUT"])
+LIMIT = float(os.environ.get("DRYRUN_SECONDS", "1800"))
+LIVE = {"planned", "placed", "in_transit"}
+events = []
+
+
+def beat():
+    path = os.environ.get("SHOT_HEARTBEAT")
+    if path:
+        Path(path).touch()
+
+
+def log(kind, **values):
+    row = {"t": round(time.monotonic() - START, 1), "kind": kind, **values}
+    events.append(row)
+    with OUT.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(row, default=str) + "\n")
+
+
+async def frames(count):
+    app = omni.kit.app.get_app()
+    for _ in range(count):
+        await app.next_update_async()
+        beat()
+
+
+async def until(test, seconds, what):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        value = test()
+        if value:
+            return value
+        await frames(30)
+    raise TimeoutError(f"timed out after {seconds:.0f} s waiting for {what}")
+
+
+class Occupancy:
+    """The Nav2 map the fleet plans on: is a point inside an obstacle, and how far to the nearest one."""
+
+    def __init__(self, yaml_path):
+        import yaml
+        from PIL import Image
+
+        meta = yaml.safe_load(Path(yaml_path).read_text(encoding="utf-8"))
+        self.resolution, self.origin = float(meta["resolution"]), meta["origin"]
+        image = Image.open(Path(yaml_path).parent / meta["image"]).convert("L")
+        self.width, self.height, self.pixels = image.width, image.height, image.load()
+
+    def cell(self, x, y):
+        return int((x - self.origin[0]) / self.resolution), self.height - 1 - int((y - self.origin[1]) / self.resolution)
+
+    def blocked(self, x, y, radius=0.0):
+        cx, cy = self.cell(x, y)
+        reach = int(radius / self.resolution)
+        for dx in range(-reach, reach + 1, 2):
+            for dy in range(-reach, reach + 1, 2):
+                px, py = cx + dx, cy + dy
+                if 0 <= px < self.width and 0 <= py < self.height and self.pixels[px, py] < 100 and dx * dx + dy * dy <= reach * reach:
+                    return True
+        return False
+
+
+def yaws(stage, sim):
+    """Heading in degrees of each chassis (its +X axis in the world), read from the USD pose."""
+    from pxr import Gf, UsdGeom
+    from forklift_nav2.fleet_roster import roster
+
+    cache, result = UsdGeom.XformCache(), {}
+    for row in roster(stage):
+        prim = stage.GetPrimAtPath(row.target + ("/Chassis" if row.role == "pallet" else "/chassis_link"))
+        if prim:
+            axis = cache.GetLocalToWorldTransform(prim).TransformDir(Gf.Vec3d(1, 0, 0))
+            result[row.name] = round(math.degrees(math.atan2(axis[1], axis[0])), 1)
+    return result
+
+
+def gates():
+    """What the forklifts' command gates last received from Nav2: [armed, (linear x, yaw rate, sim time)]."""
+    from forklift_nav2 import fleet_control
+
+    session = fleet_control._session
+    if session is None:
+        return {}
+    return {path.split("/")[-2]: [gate.armed, [round(v, 3) for v in gate.latest] if gate.latest else None, list(gate.events)[-14:]]
+            for path, gate in session.gates.items()}
+
+
+def snapshot(sim, fms, vehicles, occupancy):
+    from warehouse_fms import load_carry
+    from warehouse_fms.fleet_scene import live_field
+
+    stage = sim._stage
+    field = live_field(stage) if stage else {}
+    poses = {v: [round(item[0][0], 2), round(item[0][1], 2)] for v, item in field.items()}
+    names = sorted(poses)
+    near = [(a, b, round(math.dist(poses[a], poses[b]), 2)) for i, a in enumerate(names) for b in names[i + 1:] if math.dist(poses[a], poses[b]) < 2.5]
+    obstacle = [v for v, (xy, _) in field.items() if occupancy and occupancy.blocked(xy[0], xy[1])]
+    data = fms.remote_data
+    return {
+        "run": (sim._run or {}).get("state"),
+        "sim_time": round(omni.timeline.get_timeline_interface().get_current_time(), 2),
+        "wall": round(time.monotonic() - START, 1),
+        "jobs": {v: [j.state, j.load, j.index, j.released, j.detail[:90]] for v, j in fms.ops.jobs.items()},
+        "paths": {v: [[round(p[0], 1), round(p[1], 1)] for p in j.points[::20]] + [[round(j.points[-1][0], 1), round(j.points[-1][1], 1)]]
+                  for v, j in fms.ops.jobs.items() if j.points},
+        "notes": {k: str(n)[:100] for k, n in getattr(fms, "queue_notes", {}).items()},
+        "queue": [(r.load, r.route) for r in fms.queue],
+        "poses": poses,
+        "yaw": yaws(stage, sim),
+        "gates": gates(),
+        "radii": {v: item[1] for v, item in field.items()},
+        "loads": {row["id"]: [row.get("state"), row.get("location")] for row in data.get("loads", [])},
+        "transports": {row["id"]: row.get("state") for row in data.get("transports", [])},
+        "objects": {row["id"]: [round(c, 1) for c in (load_carry.position(stage, row["id"]) or ())[:2]] for row in data.get("loads", [])
+                    if load_carry.position(stage, row["id"])},
+        "stacks": vehicles.stack_status() if hasattr(vehicles, "stack_status") else {},
+        "close_vehicles": near,
+        "inside_obstacle": obstacle,
+        "auto": fms.auto_note,
+        "panel": getattr(getattr(vehicles, "_fleet_panel", None), "message", "")[:160],
+        "status": fms.status.text[:120],
+    }
+
+
+def finished(shot):
+    loads, transports = shot["loads"], shot["transports"]
+    if not loads and not transports:
+        return False
+    done = all(state[0] == "at_shipping" for state in loads.values()) and all(s != "requested" for s in transports.values())
+    return done and not shot["jobs"] or (done and all(j[0] in ("Delivered to approach", "Cleared", "Stopped") for j in shot["jobs"].values()))
+
+
+async def probe(label):
+    """Start a fresh ROS 2 process and record how fast it discovers the Nav2 stacks while Isaac is running (nothing is changed)."""
+    prefix = os.environ.get("CONDA_PREFIX")
+    script = Path(__file__).with_name("graph_probe.py")
+    if not prefix or not (Path(prefix) / "python.exe").is_file():
+        return
+    try:
+        environment = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME", "PYTHONEXE")}  # as RosProcess runs ROS tools
+        process = await asyncio.create_subprocess_exec(
+            str(Path(prefix) / "python.exe"), "-u", str(script), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=environment)
+        out, _ = await asyncio.wait_for(process.communicate(), 120)
+        text = "\n".join(line for line in out.decode("utf-8", "replace").splitlines() if line.startswith("{"))
+    except Exception as error:
+        text = f"probe failed: {error!r}"
+    log("probe", label=label, output=text[-1800:])
+
+
+async def main():
+    from warehouse_ui import hub
+
+    global START
+    START = time.monotonic()
+    await frames(10)
+    log("start")
+    sim = await until(lambda: hub.get("Simulator") if getattr(hub.get("Simulator"), "_fleet_scene", False) and hub.get("Simulator")._stage else None, 420, "the Simulator and the fleet scene")
+    fms, vehicles = await until(lambda: (hub.get("FMS"), hub.get("Vehicles")) if hub.get("FMS") and hub.get("Vehicles") else None, 60, "the FMS and Vehicles pages")
+    occupancy = None
+    try:
+        from pxr import Usd
+
+        occupancy = Occupancy(str(sim._stage.GetPrimAtPath("/World/Fleet").GetAttribute("warehouse:map").Get().resolvedPath))
+    except Exception as error:
+        log("note", message=f"no occupancy check: {error}")
+    log("scene_ready", vehicles=sorted(fms.vehicle_ids))
+
+    def loaded():
+        _, done, total = omni.usd.get_context().get_stage_loading_status()
+        return total == 0
+    await until(loaded, 420, "the stage to finish loading")
+    await frames(600)  # let the robot assets and physics settle
+    log("stage_loaded")
+    from forklift_nav2.fleet_roster import roster
+
+    def all_loaded():
+        rows = roster(sim._stage)
+        waiting = [f"{r.name}: {r.physical}" for r in rows if not r.valid_binding]
+        if waiting != getattr(all_loaded, "last", None):
+            all_loaded.last = waiting
+            log("waiting_for_assets", vehicles=waiting)
+        return len(rows) == 5 and not waiting
+
+    await until(all_loaded, 420, "all five robot assets to load")
+    await until(lambda: sim._run_future is None, 60, "the run poller")
+    sim._discover()
+    await frames(60)
+    for attempt in range(3):
+        sim._run_action("initialize")
+        try:
+            await until(lambda: (sim._run or {}).get("state") == "ready", 75, "a ready run")
+            break
+        except TimeoutError:
+            log("initialize_retry", attempt=attempt, state=(sim._run or {}).get("state"), error=str(getattr(sim, "_run_error", "")),
+                notice=getattr(sim._run_notice, "label", ""))
+            await until(lambda: sim._run_future is None, 60, "the run poller")
+    else:
+        raise TimeoutError("Initialize Run never reached ready")
+    log("initialized", run=sim._run.get("runId"), notice=getattr(sim._run_notice, "label", ""),
+        roster=[[r.name, r.ready, r.valid_binding, r.control, r.physical] for r in roster(sim._stage)])
+    sim._run_action("start")
+    wait_start = time.monotonic()
+
+    def running():
+        if int(time.monotonic() - wait_start) % 30 == 0:
+            log("starting", state=(sim._run or {}).get("state"), notice=getattr(sim._run_notice, "label", ""),
+                message=getattr(sim, "_run_message", ""))
+        return (sim._run or {}).get("state") == "running"
+    await until(running, 600, "a running run")
+    started_at = time.monotonic() - START
+    log("started", notice=getattr(sim._run_notice, "label", ""), message=getattr(sim, "_run_message", ""),
+        roster=[[r.name, r.ready, r.valid_binding, r.control, r.physical] for r in roster(sim._stage)])
+    last_jobs, problems = {}, []
+    probes = [70, 200]  # seconds after Start at which a fresh ROS process samples the graph
+    ticks = 0
+    while time.monotonic() - START < LIMIT:
+        await frames(60)
+        if probes and sim._run and (sim._run.get("state") == "running") and time.monotonic() - START > started_at + probes[0]:
+            asyncio.ensure_future(probe(f"{probes.pop(0)}s after start"))
+        shot = snapshot(sim, fms, vehicles, occupancy)
+        ticks += 1
+        if ticks % 20 == 0:  # why a Nav2 stack is slow to become active: the last lines it printed
+            stacks = getattr(vehicles, "_fleet_stacks", None)
+            slow = {v: [line[-170:] for line in stacks.recent_logs(v)[-6:]] for v, state in shot["stacks"].items() if state != "running"} if stacks else {}
+            if slow:
+                log("starting_tail", stacks=slow)
+        if ticks % 8 == 0:  # the Nav2 stack's own output for every vehicle that is moving
+            stacks = getattr(vehicles, "_fleet_stacks", None)
+            shot["stack_tail"] = {v: [line[-160:] for line in stacks.recent_logs(v)[-4:]] for v, j in shot["jobs"].items() if j[0] == "Moving"} if stacks else {}
+        log("tick", **shot)
+        for vehicle, job in shot["jobs"].items():
+            if last_jobs.get(vehicle) != job[:4]:
+                log("job", vehicle=vehicle, state=job[0], load=job[1], index=job[2], released=job[3], detail=job[4])
+            if job[0] in ("Interlocked", "Stopped") and (vehicle, job[0]) not in problems:
+                problems.append((vehicle, job[0]))
+                log("failure", vehicle=vehicle, state=job[0], detail=job[4],
+                    stack_log=getattr(getattr(vehicles, "_fleet_stacks", None), "recent_logs", lambda v: [])(vehicle))
+        last_jobs = {v: j[:4] for v, j in shot["jobs"].items()}
+        for pair in shot["close_vehicles"]:
+            if pair[2] < 1.5:
+                log("collision_risk", vehicles=pair)
+        for vehicle in shot["inside_obstacle"]:
+            log("collision_risk", vehicle=vehicle, reason="centre inside a map obstacle")
+        if any(state[0] in ("Interlocked",) for state in shot["jobs"].values()):
+            break
+        if finished(shot):
+            log("finished")
+            break
+    summary = {"seconds": round(time.monotonic() - START, 1), "problems": problems, "events": sum(1 for e in events if e["kind"] == "job"),
+               "collision_risks": sum(1 for e in events if e["kind"] == "collision_risk"), "finished": any(e["kind"] == "finished" for e in events)}
+    log("summary", **summary)
+    (OUT.parent / (OUT.stem + "-summary.json")).write_text(json.dumps(summary), encoding="utf-8")
+    sim._run_action("stop")
+    await frames(120)
+    await quit_now()
+
+
+async def quit_now():
+    omni.kit.app.get_app().post_quit()
+    await asyncio.sleep(25)
+    os._exit(0)  # Kit sometimes hangs in shutdown with the ROS bridge up; the run is over either way
+
+
+async def guarded():
+    try:
+        await main()
+    except BaseException:
+        text = traceback.format_exc()
+        try:
+            log("error", trace=text)
+        except Exception:
+            pass
+        print(text, flush=True)
+        await quit_now()
+
+
+START = time.monotonic()
+asyncio.ensure_future(guarded())

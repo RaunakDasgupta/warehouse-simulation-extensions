@@ -1,0 +1,35 @@
+Gate 0: isolated forklift wheel/bridge check (Windows)
+
+From the extensions root, run directly; no PowerShell script or policy change:
+
+python -B ".\warehouse.simulator\tools\gate0\wheel_guard.py" "C:\Users\radasgupta\.copilot\session-state\c3aca983-2665-4826-80f9-6fde9ae61762\files\gate0-wheel.json"
+
+From a Python runner:
+  completed = subprocess.run([sys.executable, "-B", str(guard), str(evidence)], timeout=215)
+Use the system Python with psutil, not Kit or the Jazzy interpreter. Supply
+the absolute wheel_guard.py path and an existing writable session files
+directory; the JSON basename must be gate0-wheel.json. Do not run two probes
+against the same output file. No need to source ROS. The two child runtimes
+are the already installed C:\isaacsim and C:\IsaacSim-ros_workspaces\jazzy_ws.
+
+The private Kit stage references only /World/Fleet/Vehicles/AGV_01 from
+Final_Assembly.usd. Its floor and explicit bench approval are session-only.
+There is no shared stage attachment, original USD save, or fleet extension
+startup. The real commissioning and telemetry graphs use a nonce-prefixed
+cmd_vel topic instead of the deployment topic; no Nav2 or drivers.
+
+Exit 0 only for verified actual RearDrive PhysX angle/velocity, stopped
+wheel, chassis displacement, and matching externally received odom/base TF.
+Exit nonzero means blocked, failed or inconclusive. Require both exit 0
+and verified=true in fresh evidence; argument, environment or I/O errors
+may preclude writing JSON. A 180 s supervisor budget bounds both workers.
+An OS kill-on-close Job owns them, not the existing Kit. Keep the supervisor
+alive through cleanup so its evidence can be written.
+
+Evidence: utc, command, domain, fixture description, verified, blocker on
+failure, scratch_removed, pulse_authorized (not proof of receipt), log paths,
+and initial/minimum measured free resources plus start/stop limits in MiB
+(physical RAM, VRAM, Windows commit). Phase fields appear only if reached:
+empty (discovery), fixture (actual composition), baseline (PhysX), pulse
+(authorization), kit (physical measurements), ros (odom/TF). No phase field
+is evidence for a later phase. Do not lower guards to obtain a pass.

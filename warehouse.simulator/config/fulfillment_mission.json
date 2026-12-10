@@ -1,0 +1,19 @@
+{
+  "vehicle_id": "NOVA_CARTER",
+  "station_id": "AUTOSTORE",
+  "simulation_root": "/World/WarehouseMission",
+  "carton_prim": "/World/WarehouseMission/Carton",
+  "robot_prim": "/World/Nova_Carter",
+  "ros_robot_prim": "/World/WarehouseMission/Carter",
+  "ros_robot_asset": "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.0/Isaac/Samples/ROS2/Robots/Nova_Carter_ROS.usd",
+  "bin_pickup_pose": [15.637, -174.607, 19.43],
+  "grid_top_pose": [15.637, -174.607, 19.78],
+  "autostore_bot_home_pose": [16.378, -172.863, 19.229],
+  "port_top_pose": [13.33, -170.7, 19.229],
+  "box_drop_pose": [13.33, -170.7, 1.14],
+  "robot_start_pose": [-2.8, -194.748, -0.741],
+  "ros_robot_start_pose": [-2.8, -194.748, -0.741],
+  "robot_start_yaw": 0.0,
+  "nav2_goal_pose": [13.33, -169.8, -0.741],
+  "nav2_goal_yaw": -1.5707963267948966
+}
