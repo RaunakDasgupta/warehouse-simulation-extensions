@@ -19,3 +19,8 @@ warehouse.*/Phase1_Warehouse_Simulator_Scope.xlsx
 # graphify intermediates (the graph outputs themselves are committed)
 graphify-out/cache/
 graphify-out/.graphify_*
+
+# Local Claude settings and session copies of the original archive
+.claude/settings.local.json
+/download/
+/exts/
