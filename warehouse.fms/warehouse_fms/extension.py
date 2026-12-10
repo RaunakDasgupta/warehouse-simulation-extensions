@@ -87,7 +87,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.auto_busy, self.auto_at, self.auto_note = None, 0.0, ""
         self.demo_run = None
         self.pack_started, self.cooldown, self.carrying = {}, {}, {}
-        self.missions, self.mission_sent, self.mission_future = {}, set(), None
+        self.missions, self.mission_sent, self.mission_future, self.mission_key = {}, set(), None, None
         self.slot_context = None
         self.stack_seen, self.pinned = {}, None
         self.blocked_since, self.free_space = {}, None
@@ -398,6 +398,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
         if self.wms is None or not self._api_url():
             self.status.text = "Slot ledger not configured; handoff not recorded."
             return
+        if self.slot_future is not None:
+            raise ValueError("Another ledger request is in progress; try again when it finishes")
         source, destination = fleet_console.endpoints(job.plan)
         port = source if kind == "departure" else destination
         transport = job.load in {t.get("id") for t in self.remote_data.get("transports", [])}
@@ -417,7 +419,13 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 if job is not None:
                     self.cooldown[(kind, job.load)] = time.monotonic() + RETRY_SECONDS
                 return
+            if kind == "departure" and job is not None:
+                # released only now: until the ledger accepts the departure, the vehicle waits at the source
+                if not job.released:
+                    self.ops.release_source(job.vehicle)
+                self.carrying[job.load] = job.vehicle
             if kind == "placement" and job is not None:
+                job.placed = True
                 self.carrying.pop(job.load, None)
                 marker = self._marker(port)
                 if marker and self.stage:
@@ -437,19 +445,26 @@ class WarehouseFmsExtension(omni.ext.IExt):
         held = sorted({name for _, names in self.ops.traffic.grants.values() for name in names})
         number = self.route_drafts[0]["number"]
         self.slot_future = self.executor.submit(self._activate_call, number, held, len(self.ops.active))
+        self.slot_context = None  # _poll_slot must not replay the last handoff when this finishes
         self.status.text = f"Activating revision {number}…"
 
     def _release(self, vehicle=None):
         job = self.ops.jobs[vehicle or self.selected]
-        self.ops.release_source(job.vehicle)
-        self.carrying[job.load] = job.vehicle
-        self._confirm("departure", job)
+        if job.index != 1 or job.state not in ("Planning", "Waiting") or job.released:
+            raise ValueError("No source handoff is waiting on this robot")
+        self._confirm("departure", job)  # _poll_slot releases the vehicle once the ledger accepts
 
     def _placed(self, vehicle=None):
         job = self.ops.jobs.get(vehicle or self.selected)
-        if not job or job.state != "At destination":
+        if not job or not self._awaits_placement(job):
             raise ValueError("The robot has not reached the destination")
         self._confirm("placement", job)
+
+    @staticmethod
+    def _awaits_placement(job):
+        """Reached the destination and not yet placed. The worker sends arrived, done and idle together, so by the next tick the job
+        may already be Finishing or Delivered to approach (no longer active): those still need their placement."""
+        return job.state in ("At destination", "Finishing", "Delivered to approach") and not job.placed
 
     def _marker(self, port):
         """The placement marker prim of a port, where a load is set down."""
@@ -492,17 +507,17 @@ class WarehouseFmsExtension(omni.ext.IExt):
         """Pickup and placement without an operator: the vehicle has arrived (checked against the live chassis), and the load is the right one."""
         if not self._auto_live() or self.slot_future is not None:
             return
-        for job in self.ops.active:
+        for job in list(self.ops.jobs.values()):
             if self._is_yield(job):
                 continue
-            source, destination = fleet_console.endpoints(job.plan)
+            source, _ = fleet_console.endpoints(job.plan)
             if job.index == 1 and job.state in ("Planning", "Waiting") and not job.released:
                 key, ok = ("departure", job.load), self._identity_ok(job, source)
                 if ok and self.cooldown.get(key, 0) <= now:
                     self._hold(key, now)
                     self._release(job.vehicle)
                     return
-            elif job.state == "At destination":
+            elif self._awaits_placement(job):
                 key = ("placement", job.load)
                 if self.cooldown.get(key, 0) <= now:
                     self._hold(key, now)
@@ -703,11 +718,13 @@ class WarehouseFmsExtension(omni.ext.IExt):
         if future is not None:
             if not future.done():
                 return
-            self.mission_future = None
+            self.mission_future, key = None, self.mission_key
             try:
                 future.result()
             except Exception as error:
                 self.auto_note = f"mission update failed: {error}"
+                self.mission_sent.discard(key)  # sent again after the cooldown
+                self._hold(("mission",) + key, now)
         if not self._auto_live():
             return
         by_load = {row.get("id"): row for row in self.remote_data.get("loads", [])}
@@ -719,8 +736,9 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 continue
             for step, reached, status in (("arrived", job.index >= 1, "nav2_arrived"), ("pickup", job.released, "pickup_complete")):
                 key = (job.load, status)
-                if reached and key not in self.mission_sent:
+                if reached and key not in self.mission_sent and self.cooldown.get(("mission",) + key, 0) <= now:
                     self.mission_sent.add(key)
+                    self.mission_key = key
                     payload = {"status": status, "runId": run.get("runId"), "epoch": run.get("epoch")}
                     self.mission_future = self.executor.submit(self.wms.update_mission, mission["missionId"], payload)
                     return
@@ -837,7 +855,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
                                             and self.timeline.is_playing() and self.load.model.as_string.strip()
                                             and not any(j.state == "Interlocked" for j in self.ops.jobs.values()))
         self.release_button.enabled = bool(job and job.index == 1 and job.state in ("Planning", "Waiting") and not job.released)
-        self.placed_button.enabled = bool(job and job.state == "At destination")
+        self.placed_button.enabled = bool(job and self._awaits_placement(job))
         self.replan_button.enabled = bool(job and job.state == "Waiting")
         self.cancel_button.enabled = bool(job and job.worker and job.state in ("Planning", "Waiting", "Moving"))
         self.clear_button.enabled = bool(job and not job.worker and job.state == "Interlocked"

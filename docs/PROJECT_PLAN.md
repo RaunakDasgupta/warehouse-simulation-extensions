@@ -31,7 +31,7 @@ has no warehouse pages. HANDOVER reports 31/31 API race cases passed, so a newer
 
 | # | Task | Exit check |
 |---|---|---|
-| 0b.1 | Locate the workstation copy and push it to the two repos | `/simulation/status` answers on port 8001 |
+| 0b.1 | ~~Locate the workstation copy~~ not used: built anew (0b.2) | — |
 | 0b.2 | If it does not exist: build the endpoints `warehouse_wms/client.py` calls, contract from `client.py` + `tools/acceptance` | `tools/acceptance` race pack 31/31 |
 | 0b.3 | Frontend: order status view showing the warehouse step (the WMS tab's `fulfillment_steps`) | Customer sees "Packing", "Ready for dispatch" |
 

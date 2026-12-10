@@ -21,6 +21,7 @@ class Movement:
     points: list | None = None
     proposal: tuple | None = None
     released: bool = False
+    placed: bool = False  # the ledger accepted the placement at the destination
     retry_at: float = 0
     attempts: int = 0
 

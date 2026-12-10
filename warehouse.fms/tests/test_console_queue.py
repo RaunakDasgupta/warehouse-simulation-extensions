@@ -39,7 +39,12 @@ Conflict.__name__ = "ConflictError"
 
 class Wms:
     def __init__(self, reserve_error=None):
-        self.calls, self.reserve_error = [], reserve_error
+        self.calls, self.reserve_error, self.departure_error, self.mission_error = [], reserve_error, None, None
+
+    def update_mission(self, mission_id, payload):
+        self.calls.append(("mission", mission_id, payload["status"]))
+        if self.mission_error:
+            raise self.mission_error
 
     def slot_reserve(self, port, load, vehicle, epoch):
         self.calls.append(("reserve", port, load, vehicle, epoch))
@@ -48,6 +53,8 @@ class Wms:
 
     def slot_departure(self, port, load, vehicle, epoch):
         self.calls.append(("departure", port, load, vehicle, epoch))
+        if self.departure_error:
+            raise self.departure_error
 
     def slot_placement(self, port, load, vehicle, epoch):
         self.calls.append(("placement", port, load, vehicle, epoch))
@@ -85,7 +92,7 @@ def console_ext(monkeypatch):
     view.executor, view.wms = Inline(), Wms()
     view.stage = Usd.Stage.CreateInMemory()
     view.carrying, view.slot_context, view.remote_data, view.cooldown = {}, None, {}, {}
-    view.pack_started, view.missions, view.mission_sent, view.mission_future = {}, {}, set(), None
+    view.pack_started, view.missions, view.mission_sent, view.mission_future, view.mission_key = {}, {}, set(), None, None
     view.auto_busy, view.auto_at, view.auto_note = None, 0.0, ""
     view.demo_run = None
     view.mission_stage = None
@@ -381,3 +388,71 @@ def test_a_refused_activation_says_why(console_ext):
     view._activate_draft()
     view._poll_slot()
     assert "traffic still holds J1" in view.status.text and view.route_drafts
+
+
+def at_source(view):
+    view.usd = SimpleNamespace(get_stage=lambda: view.stage)
+    view._dispatch()
+    run_assign(view)
+    job = view.ops.jobs["AMR_01"]
+    job.index, job.state = 1, "Waiting"
+    view.remote_data = {"slots": [{"port": "AUTOSTORE_OUT", "state": "occupied", "loadId": "LOAD_1"}], "loads": [], "transports": []}
+    return job
+
+
+def test_placement_is_posted_once_after_the_worker_sends_arrived_done_and_idle_in_one_poll(console_ext):
+    view = console_ext
+    job = at_source(view)
+    view._handoffs(10.0)
+    view._poll_slot()
+    job.state = "Moving"
+    for event in ({"event": "arrived", "index": 1}, {"event": "done"}, {"event": "idle", "code": 0}):  # the real order, one poll
+        view.worker.events.put(event)
+    view.ops.poll({"AMR_01": ((30.0, 0.0), 0.8)}, ())
+    assert job.state == "Delivered to approach" and job not in view.ops.active
+    view._handoffs(30.0)
+    view._poll_slot()
+    view._handoffs(40.0)
+    view._poll_slot()
+    assert [c[:2] for c in view.wms.calls].count(("placement", "PACKING_IN")) == 1 and job.placed and view.carrying == {}
+
+
+def test_a_refused_departure_keeps_the_vehicle_at_the_source_and_is_retried_after_the_cooldown(console_ext, monkeypatch):
+    view = console_ext
+    monkeypatch.setattr(console.time, "monotonic", lambda: 10.0)  # _tick passes time.monotonic() as now
+    job = at_source(view)
+    view.wms.departure_error = Conflict("slot busy")
+    view._handoffs(10.0)
+    view._poll_slot()
+    assert not job.released and view.carrying == {} and "Refused" in view.status.text
+    view._handoffs(10.5)
+    assert view.slot_future is None  # still cooling down
+    view.wms.departure_error = None
+    view._handoffs(10.0 + console.RETRY_SECONDS + 1)
+    view._poll_slot()
+    assert job.released and view.carrying == {"LOAD_1": "AMR_01"}
+    assert [c[0] for c in view.wms.calls].count("departure") == 2
+
+
+def test_a_failed_mission_update_is_sent_again_after_the_cooldown(console_ext):
+    view = console_ext
+    job = at_source(view)
+    view.remote_data["loads"] = [{"id": "LOAD_1", "orderId": "ORD_1001"}]
+    view.missions = {"ORD_1001": {"missionId": 7}}
+    view.wms.mission_error = RuntimeError("HTTP 503")
+    view._mission_progress(10.0)  # sends nav2_arrived (index 1 reached), fails
+    view._mission_progress(10.5)  # collects the failure
+    assert "mission update failed" in view.auto_note and (job.load, "nav2_arrived") not in view.mission_sent
+    view.wms.mission_error = None
+    view._mission_progress(10.0 + console.RETRY_SECONDS + 1)
+    assert [c for c in view.wms.calls if c[0] == "mission"] == [("mission", 7, "nav2_arrived")] * 2
+
+
+def test_a_second_handoff_is_refused_while_a_ledger_call_is_in_flight(console_ext):
+    view = console_ext
+    job = at_source(view)
+    view.slot_future = Future()  # not done
+    view.selected = "AMR_01"
+    with pytest.raises(ValueError, match="in progress"):
+        view._release()
+    assert not job.released and view.slot_context is None
