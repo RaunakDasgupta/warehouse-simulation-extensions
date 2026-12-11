@@ -20,7 +20,7 @@ from pxr import Usd
 ROOT = Path(__file__).resolve().parents[2]
 PKG = ROOT / "warehouse_simulator"
 EXTS = ROOT.parent
-TABS = ("Setup", "Overview", "Fleet", "Loads", "Stations", "Diagnostics", "Logs", "WMS", "FMS", "Vehicles")
+TABS = ("Overview", "WMS", "FMS", "Fleet", "Logs", "Setup", "Loads and stations", "Vehicles")
 for folder in (EXTS / "warehouse.wms", EXTS / "warehouse.wms" / "tools" / "ui", EXTS / "warehouse.fms", EXTS / "warehouse.fms" / "tools" / "ui"):
     sys.path.insert(0, str(folder))
 
@@ -79,7 +79,7 @@ async def main():
     hub.register("Vehicles", vehicles_owner(stage))
 
     sim = SimpleNamespace(
-        _stage=stage, _fleet_scene=True, _tab_name="Setup", _selected_prim="/World/Fleet/Ports/AUTOSTORE_OUT", _records=[],
+        _stage=stage, _fleet_scene=True, _tab_name="Overview", _selected_prim="/World/Fleet/Ports/AUTOSTORE_OUT", _records=[],
         _slots=[{"port": "AUTOSTORE_OUT", "role": "source_release", "state": "empty"},
                 {"port": "PACKING_IN", "role": "delivery", "state": "reserved", "loadId": "CARTON_1001", "vehicle": "AMR_01"},
                 {"port": "SHIPPING_IN", "role": "delivery", "state": "occupied", "loadId": "CARTON_1002"}],
@@ -147,7 +147,7 @@ async def main():
         if os.environ.get("SIM_SCROLL"):
             sim._setup_frame.scroll_y = float(os.environ["SIM_SCROLL"])
             await frames(10)
-        capture.capture_next_frame_swapchain(str(base.with_name(f"{base.stem}-{tab.lower()}{base.suffix}")))
+        capture.capture_next_frame_swapchain(str(base.with_name(f"{base.stem}-{tab.lower().replace(' ', '-')}{base.suffix}")))
         await frames(25)
     shots = [p for p in (base.with_name(f"{base.stem}-{t.lower()}{base.suffix}") for t in TABS) if p.exists()]
     if shots:

@@ -5,7 +5,7 @@ Last update: 2026-12-11. Phase 0 and 0b done on macOS. Next: **run `docs/WINDOWS
 ## Works today (evidence: HANDOVER, tests on macOS 2026-12-10)
 | Extension | Functional |
 |---|---|
-| simulator | Window with 10 tabs (incl. Logs), scene load, Discover & Validate, commissioning, route author/validate/save, load spawn, run control |
+| simulator | Window with 8 tabs (Overview, WMS, FMS, Fleet, Logs, Setup, Loads and stations, Vehicles), scene load, Discover & Validate, commissioning, route author/validate/save, load spawn, run control |
 | wms | Storefront HTTP client for all `/simulation/*` calls, WMS tab, order/fulfillment view |
 | fms | Queue, priority/aging scheduler, destination reservation, capacity-one traffic grants, corridor interlocks, step-aside, persistent ROS workers, battery model |
 | vehicles | Scoped controls, command gate, one Nav2 stack per vehicle (Smac Hybrid + RPP), map export, docking config |
@@ -40,3 +40,4 @@ Live: Gate 0 passed on the Windows workstation (API, ROS bridge, AGV_01 wheel mo
 | 2026-12-11 | Verify | All local suites green: backend 53 (SQLite) / 54 (Postgres), acceptance pack 31/31 ×3, Gate 0 storefront probe PASS, simulator 164, wms 8, stations 4, ui 32, fms 114, vehicles 268 (+6 Windows-only), frontend 66 + typecheck. Every Nav2 rewrite targets an existing key |
 | 2026-12-11 | 1.4 (part) | Fleet stacks no longer start `behavior_server` and `bt_navigator` (the FMS only calls compute_path_to_pose and follow_path). Measured on macOS with real Nav2 Jazzy + rmw_zenoh, no Isaac: 5 stacks ACTIVE ~6 s after each launch, same as before the change; a trimmed stack plans a 140 m path. "Waiting for service map_server/get_state" reproduced only when ROS discovery is broken, not by load. Next: `WINDOWS_TEST.md` level 3b on the workstation |
 | 2026-12-11 | Logs tab | Simulator **Logs** tab: warnings/errors from Kit's log (warehouse sources + every error), every Nav2 stack line that is a ROS WARN/ERROR or a known problem, stack failures, FMS interlocks/stops/queue blocks. Repeats fold with a count; 9 hint rules (discovery stall, stale TF, gate timeout, progress, planner, costmap, storefront down/token). Tests: ui 38, fms 115, vehicles 270. Not rendered yet (screenshot harness is Windows-only); Kit log hook signature unverified on Isaac 6.0.1 — if it differs the tab shows one warning saying so |
+| 2026-12-11 | Tab order | Overview, WMS, FMS, Fleet, Logs, Setup, Loads and stations, Vehicles; window opens on Overview. Diagnostics removed: its URL and last load action head the Logs tab, run and station read errors now arrive as log rows. Loads and Stations merged (same ledger). Vehicles kept separate: it is the per-robot approve/commission panel, closer to Fleet than to loads |

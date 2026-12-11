@@ -47,7 +47,7 @@ def show_tab(sim):
     from warehouse_ui import hub
 
     fleet = getattr(sim, "_fleet_scene", False)
-    selected = getattr(sim, "_tab_name", "Setup")
+    selected = getattr(sim, "_tab_name", "Overview")
     sim._setup_frame.visible = fleet and selected not in EMBEDDED
     for name, frame in sim._pages.items():
         frame.visible = fleet and name == selected
@@ -73,7 +73,7 @@ def build(sim, title, tabs):
     legacy_buttons = (sim._run_button, sim._pause_button, sim._reset_button)
     for button in (*fleet_buttons, *legacy_buttons):
         button.visible = False  # the mode is known once the stage is read (see set_mode)
-    sim._records, sim._selected_prim, sim._tab_name = [], None, "Setup"
+    sim._records, sim._selected_prim, sim._tab_name = [], None, "Overview"
     with sim._window.frame:
         with ui.ZStack():
             ui.Rectangle(name="window")
@@ -128,12 +128,18 @@ def run_colors(ok):
 # ---- tabs ------------------------------------------------------------------------------------------------------------------
 
 def tab(sim, stage):
-    name = getattr(sim, "_tab_name", "Setup")
+    name = getattr(sim, "_tab_name", "Overview")
     if name in EMBEDDED:
         return
-    builders = {"Setup": setup_tab, "Overview": overview_tab, "Fleet": fleet_tab, "Loads": loads_tab, "Stations": stations_tab,
+    builders = {"Setup": setup_tab, "Overview": overview_tab, "Fleet": fleet_tab, "Loads and stations": loads_and_stations_tab,
                 "Logs": logs_tab}
-    builders.get(name, diagnostics_tab)(sim, stage)
+    builders.get(name, overview_tab)(sim, stage)
+
+
+def loads_and_stations_tab(sim, stage):
+    """Both halves of the ledger: where each load is, and which station slot holds it."""
+    stations_tab(sim, stage)
+    loads_tab(sim, stage)
 
 
 def setup_tab(sim, stage):
@@ -312,13 +318,6 @@ def stations_tab(sim, stage):
         w.table([("Port", 190), ("Role", 230), ("State", 160), ("Owner", 230), ("Blocked", 0)], rows or [["No slots reported yet.", "", "", "", ""]], row_height=32)
 
 
-def diagnostics_tab(sim, stage):
-    rows = [["Storefront API", sim._api_url() or "not set"], ["Run", sim._run_error or "read successful"],
-            ["Stations and loads", sim._station_error or "read successful"], ["Last load action", sim._spawn_message or "none"]]
-    with w.panel("Diagnostics", height=w.table_height(len(rows), 32)):
-        w.table([("Check", 220), ("Result", 0)], rows, row_height=32)
-
-
 def logs_tab(sim, stage):
     """Warnings and errors from every warehouse extension, the Nav2 stacks and the FMS, newest first (warehouse_ui.logs)."""
     sim._logs_frame = ui.Frame()
@@ -352,6 +351,8 @@ def _logs_body(sim):
             w.label("Repeats are folded into one row. Hints explain known problems.", "small")
             w.IconButton("Show all" if errors_only else "Errors only", None, lambda: _toggle_errors_only(sim)).build()
             w.IconButton("Clear", "reset", lambda: _clear_logs(sim)).build()
+        # what the Diagnostics tab used to show; read errors also arrive below as log rows
+        w.label(f"Storefront API: {sim._api_url() or 'not set'}    Last load action: {getattr(sim, '_spawn_message', '') or 'none'}", "small")
         if not found:
             w.label("No warnings or errors so far.", "muted")
         for row in found[:100]:

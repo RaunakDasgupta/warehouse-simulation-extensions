@@ -53,7 +53,7 @@ route_editor = _load_sibling("route_editor.py", "warehouse_simulator_route_edito
 lidar_guard = _load_sibling("lidar_guard.py", "warehouse_simulator_lidar_guard")
 sim_commissioning = _load_sibling("sim_commissioning.py", "warehouse_simulator_sim_commissioning")
 
-TABS = ("Setup", "Overview", "Fleet", "Loads", "Stations", "Diagnostics", "Logs", "WMS", "FMS", "Vehicles")
+TABS = ("Overview", "WMS", "FMS", "Fleet", "Logs", "Setup", "Loads and stations", "Vehicles")
 
 EXTENSION_TITLE = "Warehouse Simulator"
 
@@ -489,6 +489,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
             except Exception as error:
                 if pending == "refresh":
                     self._run_error = str(error)
+                    self._log("error", f"Could not read the run from the storefront: {error}")
                 else:
                     self._run_notice = run_control.action_notice(pending, error=str(error))
                     carb.log_warn(f"[warehouse.simulator] {pending} failed: {error}")
@@ -624,6 +625,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
                 self._slots_synced, self._station_error = True, None
             except Exception as error:
                 self._station_error = str(error)
+                self._log("error", f"Could not read stations and loads from the storefront: {error}")
             self._setup_frame.rebuild()
         elif self._station_elapsed >= 3.0 and self._api_url() and self._stage is not None:
             self._station_elapsed = 0.0
@@ -875,6 +877,16 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
                     {"status": "mission_failed", "error": str(error)},
                 )
                 failure.add_done_callback(self._log_failure_report)
+
+    @staticmethod
+    def _log(level: str, text: str) -> None:
+        """Straight to the Logs tab (repeats fold), without spamming Kit's log on every 3 s poll."""
+        try:
+            from warehouse_ui import logs as warehouse_logs
+
+            warehouse_logs.report("warehouse.simulator", text, level)
+        except ImportError:
+            pass
 
     def _refresh_logs(self, dt: float) -> None:
         """Redraw the Logs tab at most once a second, and only while it is showing and something new was logged."""
