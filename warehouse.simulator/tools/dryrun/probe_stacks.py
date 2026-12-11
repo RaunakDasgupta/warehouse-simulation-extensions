@@ -63,7 +63,8 @@ def main():
         for vehicle, (radius, turning) in VEHICLES.items():
             logs[vehicle] = open(Path(tempfile.gettempdir()) / f"probe_{vehicle}.log", "w", encoding="utf-8")
             processes[vehicle] = subprocess.Popen(
-                [sys.executable, "-u", str(LAUNCH), "--vehicle", vehicle, "--map", map_path, "--radius", radius, "--turning-radius", turning],
+                [sys.executable, "-u", str(LAUNCH), "--vehicle", vehicle, "--map", map_path, "--radius", radius, "--turning-radius", turning,
+                 "--drive", "ackermann" if vehicle.startswith("agv") else "diff"],
                 stdout=logs[vehicle], stderr=subprocess.STDOUT, text=True, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
             time.sleep(args.stagger)
         import rclpy

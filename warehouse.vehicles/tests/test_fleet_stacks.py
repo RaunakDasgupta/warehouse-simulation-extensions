@@ -78,9 +78,10 @@ def spec(vehicle):
 def test_spec_reads_map_namespace_and_radius_with_role_fallback():
     stage = fleet(radii={"AMR_01": 0.9})
     assert module.spec_for(stage, "AMR_01") == {
-        "vehicle": "AMR_01", "namespace": "amr_01", "map": str(MAP), "radius": 0.9, "role": "carton", "turning_radius": 0.5, "reverse": True}
+        "vehicle": "AMR_01", "namespace": "amr_01", "map": str(MAP), "radius": 0.9, "role": "carton", "turning_radius": 0.5, "reverse": True,
+        "drive": "diff"}
     assert module.spec_for(stage, "AGV_01")["turning_radius"] == 2.0
-    assert module.spec_for(stage, "AGV_01")["reverse"] is False
+    assert module.spec_for(stage, "AGV_01")["reverse"] is True and module.spec_for(stage, "AGV_01")["drive"] == "ackermann"
     assert module.spec_for(stage, "AGV_01")["radius"] == 1.94
     assert module.spec_for(stage, "AMR_03")["radius"] == 1.4
     assert module.spec_for(fleet(radii={"AMR_01": 0.0}), "AMR_01")["radius"] == 0.8
@@ -106,6 +107,12 @@ def test_stacks_plan_on_the_coarse_map_when_given_one():
     assert spawn.calls[1][1][-3:] == ["--turning-radius", "2.0", "--no-reverse"]
 
 
+def test_drive_type_reaches_the_stack():
+    spawn = Spawner()
+    module.FleetStacks(spawn, stagger=0).start([{**spec("AMR_01"), "drive": "diff"}, {**spec("AGV_01"), "drive": "ackermann"}])
+    assert spawn.calls[0][1][-2:] == ["--drive", "diff"] and spawn.calls[1][1][-2:] == ["--drive", "ackermann"]
+
+
 def test_cruise_speed_reaches_the_stack_and_its_controller():
     spawn = Spawner()
     module.FleetStacks(spawn, stagger=0).start([{**spec("AMR_01"), "turning_radius": 0.5, "speed": 2.0}])
@@ -116,6 +123,26 @@ def test_cruise_speed_reaches_the_stack_and_its_controller():
     assert rewrites[follow + "desired_linear_vel"] == "2.0"
     assert rewrites[follow + "regulated_linear_scaling_min_radius"] == "1.25"
     assert launch.parameter_rewrites("agv_01", MAP, 1.94, "bt.xml", 2.0)[follow + "desired_linear_vel"] == "1.5"
+
+
+def test_global_costmap_takes_the_planning_map_resolution(tmp_path):
+    """Smac sizes its turning radius in cells at configure time, before the map arrives; it must already know the map's resolution."""
+    coarse = tmp_path / "map.yaml"
+    coarse.write_text("image: map.pgm\nresolution: 0.15\norigin: [0, 0, 0]\n")
+    rewrites = load_launch().parameter_rewrites("agv_01", coarse, 1.94, "bt.xml", 2.0)
+    assert rewrites["global_costmap.global_costmap.ros__parameters.resolution"] == "0.15"
+
+
+def test_differential_drive_stacks_use_mppi_with_reverse_and_a_2d_planner():
+    launch = load_launch()
+    rewrites = launch.parameter_rewrites("amr_01", MAP, 0.8, "bt.xml", 0.5, speed=2.0, drive="diff")
+    follow = "controller_server.ros__parameters.FollowPath."
+    assert rewrites[follow + "vx_max"] == "2.0" and float(rewrites[follow + "vx_min"]) < 0
+    assert follow + "desired_linear_vel" not in rewrites and "planner_server.ros__parameters.GridBased.minimum_turning_radius" not in rewrites
+    import yaml
+    data = yaml.safe_load(Path(launch.fleet_source(ROOT / "config" / "nav2.yaml", "diff")).read_text())
+    assert data["controller_server"]["ros__parameters"]["FollowPath"]["motion_model"] == "DiffDrive"
+    assert data["planner_server"]["ros__parameters"]["GridBased"]["plugin"] == "nav2_smac_planner::SmacPlanner2D"
 
 
 def test_stacks_are_launched_one_stagger_apart():

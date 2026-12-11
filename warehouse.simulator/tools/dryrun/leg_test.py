@@ -98,6 +98,7 @@ class World:
             self.node.create_subscription(Twist, f"/{v.lower()}/cmd_vel",
                                           lambda msg, v=v: self.command.__setitem__(v, (msg.linear.x, msg.angular.z, time.monotonic())), 10)
         self.lock, self.start, self.running = threading.Lock(), time.monotonic(), True
+        self.trace = {v: [] for v in starts}  # once a second: seconds, x, y, heading deg, commanded v, w
         threading.Thread(target=lambda: rclpy.spin(self.node), daemon=True).start()
         threading.Thread(target=self._loop, daemon=True).start()
 
@@ -132,6 +133,8 @@ class World:
                     state[0] += lin * math.cos(state[2]) * step
                     state[1] += lin * math.sin(state[2]) * step
                     x, y, h = state
+                if not self.trace[v] or now - self.start - self.trace[v][-1][0] >= 1.0:
+                    self.trace[v].append((round(now - self.start, 1), round(x, 2), round(y, 2), round(math.degrees(h)), round(lin, 2), round(ang, 2)))
                 ns = v.lower()
                 t = TransformStamped()
                 t.header.stamp = stamp.clock
@@ -178,7 +181,7 @@ def kill(process):
                 pass
 
 
-def run_mission(name, vehicle, goals, worker, events, world, timeout):
+def run_mission(name, vehicle, goals, worker, events, world, timeout, args_no_reverse=False):
     """Drive one mission through the worker protocol exactly as FleetOperations does; returns the result record."""
     record = {"mission": name, "vehicle": vehicle, "events": [], "legs": [], "ok": False}
     started = time.monotonic()
@@ -215,9 +218,8 @@ def run_mission(name, vehicle, goals, worker, events, world, timeout):
             record["error"] = event.get("message")
             x, y, h = world.pose(vehicle)
             record["stopped_at"] = [round(x, 2), round(y, 2), round(math.degrees(h))]
-            if ROLE_OF[vehicle] == "pallet" and record["legs"] and re.search(r"error=20[58]\b", record["error"] or ""):
-                record["hint"] = ("the forklift stacks plan forward-only (Dubins) until reversing lands (plan step 2.6), so a forklift that "
-                                  "drove into a pallet port nose-first has no way out")
+            if ROLE_OF[vehicle] == "pallet" and record["legs"] and re.search(r"error=20[58]\b", record["error"] or "") and args_no_reverse:
+                record["hint"] = "forward-only forklifts cannot leave a pallet port they entered nose-first"
         elif kind == "idle":
             record["ok"] = event.get("code") == 0 and record["events"] == ["path", "arrived", "path", "arrived", "done", "idle"]
             break
@@ -239,7 +241,11 @@ def main():
     parser.add_argument("--speed", type=float, default=2.0, help="cruise speed, m/s (the Vehicles extension's cruiseSpeed)")
     parser.add_argument("--back-off", type=float, default=4.0, help="start this far behind the source port, metres")
     parser.add_argument("--timeout", type=float, default=600.0, help="per mission, seconds")
-    parser.add_argument("--reverse-agvs", action="store_true", help="let the forklifts plan and drive in reverse (plan 2.6)")
+    parser.add_argument("--sim", choices=("stand-in", "gazebo"), default="stand-in",
+                        help="stand-in: kinematic vehicles in this process; gazebo: Gazebo Harmonic physics (needs ros_gz)")
+    parser.add_argument("--agv-drive", choices=("ackermann", "mppi-ackermann"), default="ackermann",
+                        help="forklift controller: Regulated Pure Pursuit (default) or MPPI with the Ackermann model (being tuned, plan 2.6)")
+    parser.add_argument("--no-reverse-agvs", action="store_true", help="forklifts plan and drive forward only (the old setting)")
     args = parser.parse_args()
 
     ports, missions = read_missions()
@@ -262,7 +268,13 @@ def main():
     map_path = coarse_map()
     logs_dir = Path(tempfile.gettempdir()) / "warehouse_leg_test"
     logs_dir.mkdir(exist_ok=True)
-    world = World(starts, {v: TURNING_RADIUS[ROLE_OF[v]] for v in jobs}, args.speed)
+    turning = {v: TURNING_RADIUS[ROLE_OF[v]] for v in jobs}
+    if args.sim == "gazebo":
+        from gazebo_world import GazeboWorld
+
+        world = GazeboWorld(map_path, starts, {v: "ackermann" if ROLE_OF[v] == "pallet" else "diff" for v in jobs}, turning, kill, logs_dir)
+    else:
+        world = World(starts, turning, args.speed)
     processes, results = [], []
     try:
         for vehicle in jobs:
@@ -270,7 +282,8 @@ def main():
             log = open(logs_dir / f"stack_{vehicle.lower()}.log", "w", encoding="utf-8")
             processes.append(spawn([LAUNCH, "--vehicle", vehicle.lower(), "--map", map_path, "--radius", RADIUS[role],
                                     "--turning-radius", TURNING_RADIUS[role], "--speed", args.speed,
-                                    *(["--no-reverse"] if role == "pallet" and not args.reverse_agvs else [])], log))
+                                    "--drive", args.agv_drive if role == "pallet" else "diff",
+                                    *(["--no-reverse"] if role == "pallet" and args.no_reverse_agvs else [])], log))
         threads = []
         for vehicle, (name, goals) in jobs.items():
             log = open(logs_dir / f"worker_{vehicle.lower()}.log", "w", encoding="utf-8")
@@ -287,7 +300,7 @@ def main():
 
             threading.Thread(target=pump, daemon=True).start()
             thread = threading.Thread(target=lambda *a: results.append(run_mission(*a)),
-                                      args=(name, vehicle, goals, worker, events, world, args.timeout))
+                                      args=(name, vehicle, goals, worker, events, world, args.timeout, args.no_reverse_agvs))
             thread.start()
             threads.append(thread)
         for thread in threads:
@@ -296,6 +309,8 @@ def main():
         for process in reversed(processes):
             kill(process)
         world.close()
+        for vehicle, rows in world.trace.items():
+            (logs_dir / f"trace_{vehicle.lower()}.csv").write_text("s,x,y,heading,v,w\n" + "\n".join(",".join(map(str, r)) for r in rows))
     for record in sorted(results, key=lambda r: r["mission"]):
         print(json.dumps(record), flush=True)
     passed = sum(r["ok"] for r in results)

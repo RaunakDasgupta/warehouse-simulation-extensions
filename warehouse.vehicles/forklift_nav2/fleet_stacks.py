@@ -44,7 +44,8 @@ def spec_for(stage, vehicle_id):
         "radius": float(measured) if usable else ESTIMATED_RADIUS[role],
         "role": role,
         "turning_radius": TURNING_RADIUS[role],
-        "reverse": role != "pallet",
+        "reverse": True,  # owner decision 2026-12-11; a forklift that entered a pallet port nose-first can only leave in reverse
+        "drive": "ackermann" if role == "pallet" else "diff",
     }
 
 
@@ -80,6 +81,8 @@ class FleetStacks:
             arguments.append("--no-reverse")
         if "speed" in spec:
             arguments += ["--speed", str(spec["speed"])]
+        if "drive" in spec:
+            arguments += ["--drive", spec["drive"]]
         return self._spawn(str(SCRIPT), arguments)
 
     def start(self, specs):

@@ -151,13 +151,12 @@ pixi run --as-is --manifest-path C:\IsaacSim-ros_workspaces\jazzy_ws\pixi.toml p
 pixi run --as-is --manifest-path C:\IsaacSim-ros_workspaces\jazzy_ws\pixi.toml python -u leg_test.py --missions RetailToShipping
 ```
 
-One JSON line per mission (events, planned metres, arrival error), then a summary. Logs: `%TEMP%\warehouse_leg_test`. Expected today
-(macOS, 2026-12-12): RetailToPacking and TrolleyToStaging pass; BulkToOutbound fails (forklifts plan forward-only until reversing lands,
-plan 2.6, so a forklift cannot leave a pallet port it entered nose-first); RetailToShipping fails (the AMR reverses into SHIPPING_IN
-facing the wrong way and Regulated Pure Pursuit cannot turn on the spot while reversing is allowed). Not covered: physics, Isaac's
-real-time factor, traffic grants between vehicles. `--reverse-agvs` lets the forklifts reverse (the launch file's existing option):
-BulkToOutbound then passes; InboundToStingray and AsrsToStingray still fail (the planner gives up on STINGRAY_IN, "exceeded maximum
-iterations").
+One JSON line per mission (events, planned metres, arrival error), then a summary. Logs and a 1 s position trace per vehicle:
+`%TEMP%\warehouse_leg_test`. Expected (macOS, 2026-12-12): all three AMR missions and BulkToOutbound pass; InboundToStingray and
+AsrsToStingray reach STINGRAY_IN but the forklift does not finish the reverse-in turn (plan 2.6 tuning). `--agv-drive mppi-ackermann`
+tries MPPI on the forklifts. The AMR stacks need the MPPI controller: if a stack log says `nav2_mppi_controller` is missing, run
+`pixi add ros-jazzy-nav2-mppi-controller` in `C:\IsaacSim-ros_workspaces\jazzy_ws`. Not covered: physics, Isaac's real-time factor,
+traffic grants between vehicles.
 
 ## Level 4: dry run, checkout to dispatch with vehicles (about 20–25 min)
 

@@ -49,7 +49,13 @@ def check_existing_nav2(namespace):
         rclpy.shutdown()
 
 
-def parameter_rewrites(vehicle, map_yaml, radius, bt_xml, turning_radius=2.0, reverse=True, speed=1.5):
+def map_resolution(map_yaml):
+    import yaml
+
+    return float(yaml.safe_load(Path(map_yaml).read_text(encoding="utf-8"))["resolution"])
+
+
+def parameter_rewrites(vehicle, map_yaml, radius, bt_xml, turning_radius=2.0, reverse=True, speed=1.5, drive="ackermann"):
     """RewrittenYaml rewrites; dotted paths are relative to the root key so the same key can differ per node."""
     odom, base = f"{vehicle}/odom", f"{vehicle}/base_link"
     return {
@@ -62,31 +68,79 @@ def parameter_rewrites(vehicle, map_yaml, radius, bt_xml, turning_radius=2.0, re
         "local_costmap.local_costmap" + ROS + "robot_base_frame": base,
         "global_costmap.global_costmap" + ROS + "global_frame": "map",
         "global_costmap.global_costmap" + ROS + "robot_base_frame": base,
+        # Smac converts the turning radius to cells when it configures, before the map arrives, using this resolution; the stacks plan on a
+        # coarser copy of the map, so a mismatch made the forklift plan with a 3x larger turning circle (STINGRAY_IN unreachable)
+        "global_costmap.global_costmap" + ROS + "resolution": str(map_resolution(map_yaml)),
         # the 0.05 m map is 3087x4579 cells (the stacks plan on a 3x coarser copy); Hybrid-A* still needs more time to plan across the warehouse
         **{f"planner_server{ROS}GridBased.max_planning_time": "30.0"},
-        **{f"planner_server{ROS}GridBased.minimum_turning_radius": str(turning_radius)},
+        **({} if drive == "diff" else {f"planner_server{ROS}GridBased.minimum_turning_radius": str(turning_radius)}),
         # the forklift cannot steer past 60 degrees (curvature 1.24 /m); pure pursuit asks for 2*offset/lookahead^2, so a short lookahead
         # turns a 0.25 m offset from the path into a command the gate rejects
         **{f"controller_server{ROS}controller_frequency": "10.0"},
         # the controller aborts (error 107) when the local costmap is not current within this many sim seconds; the stacks are slow to start
         **{f"controller_server{ROS}costmap_update_timeout": "10.0"},
-        **{f"controller_server{ROS}FollowPath.{key}": value for key, value in (
+        **({f"controller_server{ROS}FollowPath.{key}": value for key, value in (
+            ("vx_max", str(speed)), ("vx_min", str(-min(speed, REVERSE_SPEED) if reverse else 0.0)),
+            ("AckermannConstraints.min_turning_r", str(turning_radius)))} if drive in ("diff", "mppi-ackermann") else
+           {f"controller_server{ROS}FollowPath.{key}": value for key, value in (
             ("lookahead_dist", "1.5"), ("min_lookahead_dist", "1.2"), ("max_lookahead_dist", "3.0"),
             ("desired_linear_vel", str(speed)),
             # slow down only on curves near the vehicle's own tightest turn (forklift 5 m as before; a Carter at 0.5 m no longer crawls at 0.15 m/s)
             ("regulated_linear_scaling_min_radius", str(2.5 * turning_radius)),
             # the costmaps hold the static map only and the planner already keeps its path a full footprint clear of it; with 2.0-2.3 m aisles
             # against a 1.94 m envelope the controller's own footprint check stops the vehicle on centimetres of tracking error
-            ("use_collision_detection", "false"))},
+            ("use_collision_detection", "false"))}),
         # a forklift that reverses off a Reeds-Shepp path tracks badly and drives backwards into aisles it has not looked at; plan forward-only
-        **({} if reverse else {
-            f"planner_server{ROS}GridBased.motion_model_for_search": "DUBIN",
-            f"controller_server{ROS}FollowPath.allow_reversing": "false",
-        }),
+        **({} if reverse or drive == "diff" else {f"planner_server{ROS}GridBased.motion_model_for_search": "DUBIN"}),
+        **({} if reverse or drive != "ackermann" else {f"controller_server{ROS}FollowPath.allow_reversing": "false"}),
     }
 
 
-def fleet_source(source_file):
+REVERSE_SPEED = 0.5  # m/s; nobody looks behind a reversing vehicle, so it backs up slowly
+
+# Differential-drive vehicles (the Carter AMRs) use MPPI: it can reverse *and* turn on the spot. Regulated Pure Pursuit cannot do both
+# (allow_reversing excludes use_rotate_to_heading), so an AMR that ended up facing away from its path drove a whole leg backwards and then
+# could not turn to the port heading. model_dt matches the 10 Hz controller rate set in parameter_rewrites.
+MPPI_DIFF = {
+    "plugin": "nav2_mppi_controller::MPPIController",
+    "motion_model": "DiffDrive", "time_steps": 40, "model_dt": 0.1, "batch_size": 1000, "iteration_count": 1,
+    "temperature": 0.3, "gamma": 0.015, "vx_std": 0.2, "vy_std": 0.2, "wz_std": 0.4,
+    "vx_max": 1.5, "vx_min": -0.5, "vy_max": 0.0, "wz_max": 1.9, "ax_max": 3.0, "ax_min": -3.0, "ay_max": 3.0, "az_max": 3.5,
+    "prune_distance": 9.0,  # longer than the 4 s horizon at 2 m/s, or MPPI sees the path end early and slows
+    "transform_tolerance": 0.2, "enforce_path_inversion": True,
+    "inversion_xy_tolerance": 0.2, "inversion_yaw_tolerance": 0.4,
+    "critics": ["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic", "PathAlignCritic", "PathFollowCritic",
+                "PathAngleCritic", "PreferForwardCritic"],
+    "ConstraintCritic": {"enabled": True, "cost_power": 1, "cost_weight": 4.0},
+    "GoalCritic": {"enabled": True, "cost_power": 1, "cost_weight": 5.0, "threshold_to_consider": 1.4},
+    "GoalAngleCritic": {"enabled": True, "cost_power": 1, "cost_weight": 3.0, "threshold_to_consider": 0.5},
+    "PreferForwardCritic": {"enabled": True, "cost_power": 1, "cost_weight": 5.0, "threshold_to_consider": 0.5},
+    "CostCritic": {"enabled": True, "cost_power": 1, "cost_weight": 3.81, "critical_cost": 300.0, "consider_footprint": False,
+                   "collision_cost": 1000000.0, "near_goal_distance": 1.0, "trajectory_point_step": 2},
+    "PathAlignCritic": {"enabled": True, "cost_power": 1, "cost_weight": 14.0, "max_path_occupancy_ratio": 0.05,
+                        "trajectory_point_step": 4, "threshold_to_consider": 0.5, "offset_from_furthest": 20, "use_path_orientations": False},
+    "PathFollowCritic": {"enabled": True, "cost_power": 1, "cost_weight": 5.0, "offset_from_furthest": 5, "threshold_to_consider": 1.4},
+    "PathAngleCritic": {"enabled": True, "cost_power": 1, "cost_weight": 2.0, "offset_from_furthest": 4, "threshold_to_consider": 0.5,
+                        "max_angle_to_furthest": 1.0, "mode": 0},
+}
+# A differential-drive robot with a round footprint can turn on the spot without sweeping more space, so it plans without a turning radius.
+# Hybrid-A* with a 0.5 m radius gave it strings of 0.3 m forward/back shuffles that no controller follows. MPPI decides when to turn in
+# place or back up (vx_min < 0).
+SMAC_2D = {"plugin": "nav2_smac_planner::SmacPlanner2D", "tolerance": 0.2, "allow_unknown": False, "max_planning_time": 10.0,
+           "cost_travel_multiplier": 2.0, "use_final_approach_orientation": False}
+
+
+def mppi_ackermann():
+    """MPPI for the steered forklift: the Hybrid-A* path carries real headings and reverse sections, so the critics follow its orientation
+    and direction (PathAngleCritic mode 2, path inversions enforced) instead of cutting the final turn into a port as pure pursuit did."""
+    config = {key: (dict(value) if isinstance(value, dict) else value) for key, value in MPPI_DIFF.items()}
+    config.update(motion_model="Ackermann", prune_distance=7.0, enforce_path_inversion=False, wz_max=1.0, ax_max=1.0, ax_min=-1.0, AckermannConstraints={"min_turning_r": 2.0})
+    config["PathAlignCritic"]["use_path_orientations"] = True
+    config["PathAngleCritic"]["mode"] = 2
+    return config
+
+
+def fleet_source(source_file, drive="ackermann"):
     """nav2.yaml with the local costmap reduced to its inflation layer, written to the temp folder. No obstacle sensor feeds that costmap and the
     controller does no collision checking, so it needs no map layer; the static layer waits for the map over a transient-local topic, which is
     not reliably delivered while the machine is busy, and the controller aborts until the costmap is current."""
@@ -102,6 +156,14 @@ def fleet_source(source_file):
     planner["planner_plugins"] = ["GridBased"]
     planner.pop("ForwardOnly", None)
     planner["GridBased"]["lookup_table_size"] = 10.0
+    if drive == "mppi-ackermann":
+        data["controller_server"]["ros__parameters"]["FollowPath"] = mppi_ackermann()
+    if drive == "diff":
+        data["controller_server"]["ros__parameters"]["FollowPath"] = dict(MPPI_DIFF)
+        planner["GridBased"] = dict(SMAC_2D)
+        # MPPI docks precisely; a tight heading check leaves room inside the FMS worker's own 0.25 m / 0.35 rad arrival check for the drift
+        # of turning on the spot after the position is reached
+        data["controller_server"]["ros__parameters"]["goal_checker"].update(xy_goal_tolerance=0.15, yaw_goal_tolerance=0.15)
     target = Path(tempfile.mkdtemp(prefix="warehouse_nav2_")) / "nav2_fleet.yaml"
     target.write_text(yaml.safe_dump(data), encoding="utf-8")
     return str(target)
@@ -142,6 +204,8 @@ def main():
     parser.add_argument("--turning-radius", type=float, default=2.0)
     parser.add_argument("--no-reverse", action="store_true")
     parser.add_argument("--speed", type=float, default=1.5)
+    parser.add_argument("--drive", choices=("ackermann", "mppi-ackermann", "diff"), default="ackermann",
+                        help="diff: differential drive (Carter AMRs), followed by MPPI; ackermann: steered forklift, Regulated Pure Pursuit")
     args = parser.parse_args()
     folder = Path(__file__).parent
     if not VEHICLE.fullmatch(args.vehicle):
@@ -164,10 +228,10 @@ def main():
     from nav2_common.launch import RewrittenYaml
 
     params = RewrittenYaml(
-        source_file=fleet_source(folder / "nav2.yaml"),
+        source_file=fleet_source(folder / "nav2.yaml", args.drive),
         root_key=args.vehicle,
         param_rewrites=parameter_rewrites(args.vehicle, args.map, args.radius, folder / "nav2_no_spin.xml", args.turning_radius,
-                                          reverse=not args.no_reverse, speed=args.speed),
+                                          reverse=not args.no_reverse, speed=args.speed, drive=args.drive),
         convert_types=True,
     )
     remappings = [("/tf", "tf"), ("/tf_static", "tf_static")]
