@@ -84,7 +84,7 @@ class OrderLineOut(CamelModel):
 class LoadOut(CamelModel):
     id: str = Field(description="CARTON_<order> or PALLET_<order>: what the warehouse moves for this order.")
     kind: str
-    state: str = Field(description="planned, placed, in_transit, received or discarded.")
+    state: str = Field(description="planned, placed, in_transit, at_shipping or cancelled.")
 
 
 class OrderOut(CamelModel):

@@ -35,7 +35,7 @@ class Load(Base):
     id: Mapped[str] = mapped_column(String(40), primary_key=True)  # CARTON_1001, PALLET_1002
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)
     kind: Mapped[str] = mapped_column(String(10))  # carton or pallet
-    state: Mapped[str] = mapped_column(String(12), default="planned")  # planned, placed, in_transit, received, discarded
+    state: Mapped[str] = mapped_column(String(12), default="planned")  # planned, placed, in_transit, at_shipping, cancelled
     location: Mapped[str | None] = mapped_column(String(40))
     vehicle: Mapped[str | None] = mapped_column(String(40))
     received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -49,7 +49,7 @@ class Mission(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)
     load_id: Mapped[str] = mapped_column(ForeignKey("loads.id"))
-    status: Mapped[str] = mapped_column(String(40), default="queued", index=True)
+    status: Mapped[str] = mapped_column(String(40), default="pending", index=True)
     run_code: Mapped[str | None] = mapped_column(String(20))
     epoch: Mapped[int | None] = mapped_column(Integer)
     error: Mapped[str | None] = mapped_column(String(500))

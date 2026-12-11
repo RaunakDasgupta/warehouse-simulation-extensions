@@ -153,8 +153,8 @@ def status(db: Session = Depends(get_db)):
     return _maybe(wh.latest_mission(db))
 
 
-@router.get("/missions/next", summary="Claim the next queued mission",
-            description="Optionally `?order=ORD_1001` for that order's mission. 204 when none is queued or an open run is not running.")
+@router.get("/missions/next", summary="Claim the next pending mission",
+            description="Optionally `?order=ORD_1001` for that order's mission. 204 when none is pending or an open run is not running.")
 def next_mission(order: str | None = None, db: Session = Depends(get_db)):
     return _maybe(wh.claim(db, order))
 

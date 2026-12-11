@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.errors import ApiError
@@ -93,7 +93,7 @@ def check_epoch(db: Session, epoch: int | None) -> None:
 
 
 def run_out(db: Session, run: SimRun) -> dict:
-    in_flight = db.scalars(select(Mission.id).where(Mission.run_code == run.code, Mission.status.not_in(TERMINAL | {"queued"}))).all()
+    in_flight = db.scalars(select(Mission.id).where(Mission.run_code == run.code, Mission.status.not_in(TERMINAL | {"pending"}))).all()
     return {"runId": run.code, "state": run.state, "epoch": run.epoch, "manifestSha256": run.manifest_sha256,
             "sceneSha256": run.scene_sha256, "createdAt": _iso(run.created_at), "inFlightMissions": list(in_flight)}
 
@@ -159,8 +159,9 @@ def _effect_out(e: SideEffect) -> dict:
 # ---- missions ---------------------------------------------------------------------------------------------------------------
 
 def mission_out(m: Mission) -> dict:
-    return {"missionId": m.id, "orderId": f"ORD_{m.order_id:04d}", "loadId": m.load_id, "status": m.status, "runId": m.run_code,
-            "epoch": m.epoch, "error": m.error, "updatedAt": _iso(m.updated_at)}
+    """The simulator's last report (vehicle, origin, destination, progress, poses...) with the ledger's own fields on top."""
+    return {**(m.report or {}), "missionId": m.id, "orderId": f"ORD_{m.order_id:04d}", "cartonId": m.load_id, "status": m.status,
+            "runId": m.run_code, "epoch": m.epoch, "error": m.error}
 
 
 def _mission_id(value: str) -> int:
@@ -183,21 +184,28 @@ def latest_mission(db: Session) -> dict | None:
 
 
 def claim(db: Session, order_code: str | None = None) -> dict | None:
-    """Claim the oldest queued mission (of one order, if given). None when there is none or an open run is not running."""
+    """Claim the oldest pending mission (of one order, if given). None when there is none or an open run is not running."""
     run = open_run(db)
     if run is not None and run.state != "running":
         return None
     stmt = (select(Mission).join(Order, Order.id == Mission.order_id)
-            .where(Mission.status == "queued", Order.commitment.in_(("open", "committed")), Order.deleted_at.is_(None))
+            .where(Mission.status == "pending", Order.commitment.in_(("open", "committed")), Order.deleted_at.is_(None))
             .order_by(Mission.id).limit(1).with_for_update(skip_locked=True, of=Mission))
     if order_code:
         stmt = stmt.where(Mission.order_id == order_service.parse_code(order_code))
-    mission = db.scalar(stmt)
-    if mission is None:
+    for _ in range(5):
+        mission = db.scalar(stmt)
+        if mission is None:
+            return None
+        # compare-and-set: only one claimer moves it off pending, also where row locks are ignored (SQLite)
+        values = {"status": "mission_claimed", "updated_at": _now()} | ({"run_code": run.code, "epoch": run.epoch} if run else {})
+        won = db.execute(update(Mission).where(Mission.id == mission.id, Mission.status == "pending").values(**values)).rowcount == 1
+        if won:
+            break
+        db.rollback()
+    else:
         return None
-    mission.status, mission.updated_at = "mission_claimed", _now()
-    if run is not None:
-        mission.run_code, mission.epoch = run.code, run.epoch
+    db.refresh(mission)
     order = db.get(Order, mission.order_id)
     order.step = max(order.step, 1)  # Preparing
     log(db, mission.load_id, "mission_claimed", mission=mission.id, run=mission.run_code)
@@ -222,8 +230,8 @@ def update_mission(db: Session, mission_id: str, body: dict) -> dict:
         return mission_out(mission)
     if mission.status in TERMINAL:
         raise ApiError(409, f"Mission {mission.id} is already {mission.status}.")
-    if status == "queued":
-        raise ApiError(409, "A claimed mission cannot go back to queued.")
+    if status == "pending":
+        raise ApiError(409, "A claimed mission cannot go back to pending.")
     if status == "pickup_complete":
         if order.commitment in ("cancelling", "cancelled"):
             raise ApiError(409, f"{order.code} is being cancelled: do not pick it up.")
@@ -245,9 +253,13 @@ def slot_out(s: Slot) -> dict:
             "blocked": s.blocked, "note": s.note}
 
 
-def load_out(l: Load) -> dict:
+def load_out(l: Load, mission_status: str | None = None) -> dict:
     return {"id": l.id, "orderId": f"ORD_{l.order_id:04d}", "kind": l.kind, "state": l.state, "location": l.location,
-            "vehicle": l.vehicle, "receivedAt": _iso(l.received_at)}
+            "vehicle": l.vehicle, "receivedAt": _iso(l.received_at), "missionStatus": mission_status}
+
+
+def _mission_status(db: Session, load_id: str) -> str | None:
+    return db.scalar(select(Mission.status).where(Mission.load_id == load_id).order_by(Mission.id.desc()).limit(1))
 
 
 def list_slots(db: Session) -> list[dict]:
@@ -255,7 +267,8 @@ def list_slots(db: Session) -> list[dict]:
 
 
 def list_loads(db: Session) -> list[dict]:
-    return [load_out(l) for l in db.scalars(select(Load).order_by(Load.id))]
+    statuses = dict(db.execute(select(Mission.load_id, Mission.status).order_by(Mission.id)).all())  # the newest mission wins
+    return [load_out(l, statuses.get(l.id)) for l in db.scalars(select(Load).order_by(Load.id))]
 
 
 def sync_slots(db: Session, ports: list[dict]) -> list[dict]:
@@ -319,7 +332,7 @@ def slot_action(db: Session, port: str, action: str, body: dict) -> dict:
         load.state, load.location = "placed", port
     elif action == "departure":
         if not (held and slot.state == "occupied"):
-            if load.state in ("in_transit", "received", "discarded") and not held:
+            if load.state in ("in_transit", "at_shipping", "cancelled") and not held:
                 return slot_out(slot)  # already left
             raise ApiError(409, f"{code} is not at {port} ({_busy(slot)}).")
         slot.state, slot.load_id, slot.vehicle = "empty", None, None
@@ -373,10 +386,10 @@ def receipt(db: Session, code: str, location: str, run_id: str | None = None, ep
     check_epoch(db, epoch)
     order = _lock_order(db, _load(db, code).order_id)
     load = db.get(Load, code, with_for_update=True, populate_existing=True)
-    if load.state == "received":
+    if load.state == "at_shipping":
         if load.location != location:
             raise ApiError(409, f"{code} was already received at {load.location}.")
-        return load_out(load)
+        return load_out(load, _mission_status(db, load.id))
     if location != HANDOFF[load.kind]:
         raise ApiError(409, f"A {load.kind} is received at {HANDOFF[load.kind]}, not {location}.")
     if order.commitment in ("cancelling", "cancelled"):
@@ -384,11 +397,11 @@ def receipt(db: Session, code: str, location: str, run_id: str | None = None, ep
     slot = db.get(Slot, location)
     if slot is not None and not (slot.state == "occupied" and slot.load_id == code):
         raise ApiError(409, f"{code} is not placed at {location} ({_busy(slot)}).")
-    load.state, load.location, load.vehicle, load.received_at = "received", location, None, _now()
+    load.state, load.location, load.vehicle, load.received_at = "at_shipping", location, None, _now()
     order.commitment, order.step = "committed", 3  # Ready for dispatch
     log(db, code, "load_at_shipping" if load.kind == "carton" else "load_at_outbound", port=location, run=run_id)
     db.commit()
-    return load_out(load)
+    return load_out(load, _mission_status(db, load.id))
 
 
 def _drop(db: Session, load: Load) -> None:
@@ -397,8 +410,8 @@ def _drop(db: Session, load: Load) -> None:
     for mission in db.scalars(select(Mission).where(Mission.load_id == load.id).with_for_update()):
         if mission.status not in TERMINAL:
             mission.status, mission.updated_at = "cancelled", _now()
-    load.state, load.location, load.vehicle = "discarded", None, None
-    log(db, load.id, "discarded")
+    load.state, load.location, load.vehicle = "cancelled", None, None
+    log(db, load.id, "cancelled")
 
 
 def _restock(db: Session, order: Order) -> None:
@@ -421,9 +434,9 @@ def cancel(db: Session, code: str, user) -> Order:
         raise ApiError(409, "This order is already with the warehouse and can no longer be cancelled.")
     loads = list(db.scalars(select(Load).where(Load.order_id == order.id).order_by(Load.id).with_for_update()))
     missions = list(db.scalars(select(Mission).where(Mission.order_id == order.id).with_for_update()))
-    if any(l.state == "received" for l in loads):
+    if any(l.state == "at_shipping" for l in loads):
         raise ApiError(409, "This order is already with the warehouse and can no longer be cancelled.")
-    started = any(m.status != "queued" and m.status not in FAILED for m in missions) or any(l.state in ("placed", "in_transit") for l in loads)
+    started = any(m.status != "pending" and m.status not in FAILED for m in missions) or any(l.state in ("placed", "in_transit") for l in loads)
     if started:
         order.commitment = "cancelling"
     else:
@@ -442,8 +455,8 @@ def discard(db: Session, code: str, epoch: int | None = None) -> dict:
     check_epoch(db, epoch)
     order = _lock_order(db, _load(db, code).order_id)
     load = db.get(Load, code, with_for_update=True, populate_existing=True)
-    if load.state == "discarded":
-        return load_out(load)
+    if load.state == "cancelled":
+        return load_out(load, _mission_status(db, load.id))
     if order.commitment != "cancelling":
         raise ApiError(409, f"{order.code} is {order.commitment}, not being cancelled: its load is kept.")
     _drop(db, load)
@@ -453,7 +466,7 @@ def discard(db: Session, code: str, epoch: int | None = None) -> dict:
         _restock(db, order)
         log(db, order.code, "cancelled")
     db.commit()
-    return load_out(load)
+    return load_out(load, _mission_status(db, load.id))
 
 
 def journey(db: Session, code: str) -> list[dict]:
@@ -580,7 +593,7 @@ def list_returns(db: Session) -> list[dict]:
 def request_return(db: Session, order_code: str, lines: list[dict]) -> dict:
     """Return units of a shipped order: never more of a SKU than was ordered, counting earlier returns that were not rejected."""
     order = _lock_order(db, order_service.parse_code(order_code))
-    if not order.loads or any(l.state != "received" for l in order.loads):
+    if not order.loads or any(l.state != "at_shipping" for l in order.loads):
         raise ApiError(409, f"{order.code} has not shipped yet, so nothing can be returned.")
     skus = dict(db.execute(select(Product.id, Product.sku).where(Product.id.in_([i.product_id for i in order.items]))).all())
     ordered: dict[str, int] = defaultdict(int)
@@ -657,7 +670,7 @@ def reconciliation(db: Session) -> dict:
     slots = {s.port: s for s in db.scalars(select(Slot))}
     for s in slots.values():
         load = loads.get(s.load_id) if s.load_id else None
-        if s.state == "occupied" and (load is None or load.location != s.port or load.state not in ("placed", "received")):
+        if s.state == "occupied" and (load is None or load.location != s.port or load.state not in ("placed", "at_shipping")):
             issues.append(f"{s.port} is occupied by {s.load_id}, but that load is not there")
         if s.state == "reserved" and (load is None or load.state not in LIVE):
             issues.append(f"{s.port} is reserved for {s.load_id}, which is not a live load")

@@ -51,7 +51,7 @@ def test_checkout_plans_a_load_and_a_mission_that_the_worker_claims_and_ships(cl
         assert r.status_code == 200 and r.json()["status"] == status
     assert client.patch(f"{SIM}/missions/{mission['missionId']}", json={"status": "pickup_complete"}).status_code == 200  # retry
     first = to_shipping(client, load)
-    assert first.status_code == 200 and first.json()["state"] == "received"
+    assert first.status_code == 200 and first.json()["state"] == "at_shipping"
     assert post(client, f"/slots/SHIPPING_IN/placement", {"loadId": load}).status_code == 200  # a retried step is accepted again
     assert post(client, f"/loads/{load}/receipt", {"location": "SHIPPING_IN"}).json() == first.json()
     assert [e["event"] for e in client.get(f"{SIM}/journeys/{load}").json()].count("load_at_shipping") == 1
@@ -76,7 +76,7 @@ def test_cancel_after_a_claim_waits_for_the_discard_and_blocks_the_pickup(client
     mission = client.get(f"{SIM}/missions/next").json()
     assert client.post(f"{API}/orders/{made['id']}/cancel", headers=customer).json()["commitment"] == "cancelling"
     assert client.patch(f"{SIM}/missions/{mission['missionId']}", json={"status": "pickup_complete"}).status_code == 409
-    assert post(client, f"/loads/{made['loads'][0]['id']}/discard").json()["state"] == "discarded"
+    assert post(client, f"/loads/{made['loads'][0]['id']}/discard").json()["state"] == "cancelled"
     assert client.get(f"{API}/orders", headers=customer).json()[0]["commitment"] == "cancelled"
     assert client.get(f"{SIM}/stock").json()[0]["available"] == 10
 
