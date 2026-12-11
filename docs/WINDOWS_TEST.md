@@ -158,6 +158,13 @@ tries MPPI on the forklifts. The AMR stacks need the MPPI controller: if a stack
 `pixi add ros-jazzy-nav2-mppi-controller` in `C:\IsaacSim-ros_workspaces\jazzy_ws`. Not covered: physics, Isaac's real-time factor,
 traffic grants between vehicles.
 
+**With physics (Gazebo Harmonic).** Same test, but the vehicles are Gazebo bodies: a 40 kg differential-drive AMR and a 1500 kg
+front-steered forklift, with acceleration limits, wheel friction and collisions against walls built from the same Nav2 map. Gazebo
+publishes the topics Isaac does (`/<ns>/cmd_vel`, `/<ns>/odom`, `/<ns>/tf`, `/clock`), so Nav2 and the FMS worker run unchanged. Once:
+`pixi add ros-jazzy-ros-gz-sim ros-jazzy-ros-gz-bridge` in the Jazzy workspace. Then add `--sim gazebo` to the command above. Expected
+(macOS, 2026-12-12): the three AMR missions pass with the same errors as the stand-in; the forklift rocks back and forth at the first
+cusp of its path and stops (error 105), with RPP and with MPPI. Isaac will most likely do the same: forklift cusp handling is open (plan 2.6).
+
 ## Level 4: dry run, checkout to dispatch with vehicles (about 20–25 min)
 
 Isaac closed, Zenoh still running in terminal A. Terminal B:

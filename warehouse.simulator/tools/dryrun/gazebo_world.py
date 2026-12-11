@@ -90,7 +90,7 @@ def _ackermann(ns, pose, turning_radius):
     <link name="{name}_steer"><pose>{dx} {dy} 0.25 0 0 0</pose>
       <inertial><mass>5</mass><inertia><ixx>0.05</ixx><iyy>0.05</iyy><izz>0.05</izz></inertia></inertial></link>
     <joint name="{name}_steer_joint" type="revolute"><parent>base_link</parent><child>{name}_steer</child>
-      <axis><xyz>0 0 1</xyz><limit><lower>{-limit}</lower><upper>{limit}</upper></limit></axis></joint>""" if steer else ""
+      <axis><xyz>0 0 1</xyz><limit><lower>{-limit}</lower><upper>{limit}</upper><effort>1e6</effort></limit></axis></joint>""" if steer else ""
         return steering + f"""
     <link name="{name}"><pose>{dx} {dy} 0.25 -1.5708 0 0</pose>
       <inertial><mass>20</mass><inertia><ixx>0.4</ixx><iyy>0.4</iyy><izz>0.6</izz></inertia></inertial>
@@ -157,6 +157,14 @@ def write_world(map_yaml, vehicles, folder):
     return folder / "world.sdf", folder / "bridge.yaml"
 
 
+def _bridge_executable():
+    """ros_gz_bridge's parameter_bridge, found through the ament index (`ros2 run` is not in every Jazzy environment)."""
+    from ament_index_python.packages import get_package_prefix
+
+    folder = Path(get_package_prefix("ros_gz_bridge")) / "lib" / "ros_gz_bridge"
+    return str(next(p for p in (folder / "parameter_bridge.exe", folder / "parameter_bridge") if p.exists()))
+
+
 class GazeboWorld:
     """Same interface as leg_test.World: pose(vehicle), trace, close()."""
 
@@ -172,7 +180,7 @@ class GazeboWorld:
         self.processes = [
             subprocess.Popen(["gz", "sim", "-s", "-r", "-v", "2", str(world)], stdout=open(logs / "gazebo.log", "w"),
                              stderr=subprocess.STDOUT, env=env, **group),
-            subprocess.Popen(["ros2", "run", "ros_gz_bridge", "parameter_bridge", "--ros-args", "-p", f"config_file:={bridge}"],
+            subprocess.Popen([_bridge_executable(), "--ros-args", "-p", f"config_file:={bridge}"],
                              stdout=open(logs / "bridge.log", "w"), stderr=subprocess.STDOUT, **group),
         ]
         rclpy.init(args=[])
