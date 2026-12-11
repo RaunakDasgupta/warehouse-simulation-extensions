@@ -239,6 +239,7 @@ def main():
     parser.add_argument("--speed", type=float, default=2.0, help="cruise speed, m/s (the Vehicles extension's cruiseSpeed)")
     parser.add_argument("--back-off", type=float, default=4.0, help="start this far behind the source port, metres")
     parser.add_argument("--timeout", type=float, default=600.0, help="per mission, seconds")
+    parser.add_argument("--reverse-agvs", action="store_true", help="let the forklifts plan and drive in reverse (plan 2.6)")
     args = parser.parse_args()
 
     ports, missions = read_missions()
@@ -269,7 +270,7 @@ def main():
             log = open(logs_dir / f"stack_{vehicle.lower()}.log", "w", encoding="utf-8")
             processes.append(spawn([LAUNCH, "--vehicle", vehicle.lower(), "--map", map_path, "--radius", RADIUS[role],
                                     "--turning-radius", TURNING_RADIUS[role], "--speed", args.speed,
-                                    *([] if role != "pallet" else ["--no-reverse"])], log))
+                                    *(["--no-reverse"] if role == "pallet" and not args.reverse_agvs else [])], log))
         threads = []
         for vehicle, (name, goals) in jobs.items():
             log = open(logs_dir / f"worker_{vehicle.lower()}.log", "w", encoding="utf-8")

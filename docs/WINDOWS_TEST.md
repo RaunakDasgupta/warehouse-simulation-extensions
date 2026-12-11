@@ -155,7 +155,9 @@ One JSON line per mission (events, planned metres, arrival error), then a summar
 (macOS, 2026-12-12): RetailToPacking and TrolleyToStaging pass; BulkToOutbound fails (forklifts plan forward-only until reversing lands,
 plan 2.6, so a forklift cannot leave a pallet port it entered nose-first); RetailToShipping fails (the AMR reverses into SHIPPING_IN
 facing the wrong way and Regulated Pure Pursuit cannot turn on the spot while reversing is allowed). Not covered: physics, Isaac's
-real-time factor, traffic grants between vehicles.
+real-time factor, traffic grants between vehicles. `--reverse-agvs` lets the forklifts reverse (the launch file's existing option):
+BulkToOutbound then passes; InboundToStingray and AsrsToStingray still fail (the planner gives up on STINGRAY_IN, "exceeded maximum
+iterations").
 
 ## Level 4: dry run, checkout to dispatch with vehicles (about 20–25 min)
 
