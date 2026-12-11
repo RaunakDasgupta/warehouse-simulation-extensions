@@ -12,6 +12,7 @@ import traceback
 from pathlib import Path
 
 import omni.kit.app
+import omni.timeline
 import omni.usd
 
 OUT = Path(os.environ["DRYRUN_OUT"])
@@ -180,6 +181,16 @@ async def main():
     except Exception as error:
         log("note", message=f"no occupancy check: {error}")
     log("scene_ready", vehicles=sorted(fms.vehicle_ids))
+    if os.environ.get("DRYRUN_RENDER", "on") != "on":  # nothing reads the viewport image; drawing it is the main per-frame cost
+        try:
+            from omni.kit.viewport.utility import get_active_viewport
+
+            viewport = get_active_viewport()
+            if viewport:
+                viewport.updates_enabled = False
+            log("render", mode=os.environ["DRYRUN_RENDER"], viewport=bool(viewport))
+        except Exception as error:
+            log("note", message=f"viewport left on: {error}")
 
     def loaded():
         _, done, total = omni.usd.get_context().get_stage_loading_status()
@@ -224,6 +235,8 @@ async def main():
         return (sim._run or {}).get("state") == "running"
     await until(running, 600, "a running run")
     started_at = time.monotonic() - START
+    timeline = omni.timeline.get_timeline_interface()
+    sim_started = timeline.get_current_time()
     log("started", notice=getattr(sim._run_notice, "label", ""), message=getattr(sim, "_run_message", ""),
         roster=[[r.name, r.ready, r.valid_binding, r.control, r.physical] for r in roster(sim._stage)])
     last_jobs, problems = {}, []
@@ -263,7 +276,10 @@ async def main():
             log("finished")
             break
     summary = {"seconds": round(time.monotonic() - START, 1), "problems": problems, "events": sum(1 for e in events if e["kind"] == "job"),
-               "collision_risks": sum(1 for e in events if e["kind"] == "collision_risk"), "finished": any(e["kind"] == "finished" for e in events)}
+               "collision_risks": sum(1 for e in events if e["kind"] == "collision_risk"), "finished": any(e["kind"] == "finished" for e in events),
+               "render": os.environ.get("DRYRUN_RENDER", "on"),
+               # real-time factor since Start: simulated seconds per wall second (1.0 = real time)
+               "rtf": round((timeline.get_current_time() - sim_started) / max(1e-6, time.monotonic() - START - started_at), 3)}
     log("summary", **summary)
     (OUT.parent / (OUT.stem + "-summary.json")).write_text(json.dumps(summary), encoding="utf-8")
     sim._run_action("stop")

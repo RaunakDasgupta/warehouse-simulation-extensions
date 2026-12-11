@@ -140,6 +140,18 @@ lets the FMS run them with no operator. Vehicles cruise at 2.0 m/s here (`--spee
 gate limit 2.25). Why it still takes ~20 min: a full retail journey is 272 m and a replenishment 303 m on the route graph, and the
 scene runs at about 0.2× real time, so every simulated second costs ~5 real seconds. `--minutes 30` is only the give-up limit.
 
+The dry run no longer draws the 3D viewport (`--render off`, the default; panels stay). To find what rendering really costs, run
+the same dry run three ways and compare `"rtf"` (simulated seconds per real second) in each `dryrun-summary.json`:
+
+```powershell
+C:\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\evidence\dry-on --render on
+C:\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\evidence\dry-off --render off
+C:\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\evidence\dry-headless --render headless
+```
+
+`headless` starts Isaac with no window at all. If it fails before `scene_ready` in `dryrun.jsonl`, the warehouse panels need a
+window; send the log and use `off`. About 0.5 rtf or better brings the whole flow near 10 minutes.
+
 Pass (`C:\evidence\dry-01\dryrun-summary.json`): `"finished": true` and `"problems": []`. Finished means every load reached
 `at_shipping` and every transport left `requested`, which needs the Phase 0 fixes: placement posted after the vehicle's
 arrived/done/idle burst, departure released only after the ledger accepts it.
