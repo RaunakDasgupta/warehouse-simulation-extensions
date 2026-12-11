@@ -126,6 +126,19 @@ python -B tools\gate0\run.py --baseline C:\evidence\baseline-01.json --output C:
 Pass: `C:\evidence\gate0-01\summary.json` has `"technicalResult": "passed"` and all four checks `passed`.
 If `storefront` fails, open `gate0-storefront.json` (`blocked_stage`, `error_type`). If `bridgeAndWheel` fails, open `gate0-wheel.json`.
 
+### Level 3b: Nav2 stacks without Isaac (2 min, plan 1.4)
+
+Isaac closed, Zenoh running. Starts the five fleet stacks exactly as Start does and times them:
+
+```powershell
+cd C:\warehouse-simulation-extensions\warehouse.simulator\tools\dryrun
+pixi run --as-is --manifest-path C:\IsaacSim-ros_workspaces\jazzy_ws\pixi.toml python -u probe_stacks.py
+```
+
+On macOS (Jazzy + rmw_zenoh, same launch) each stack is ACTIVE about 6 s after launch. If they are fast here but stall during the
+dry run, the stall is load from Isaac; if they stall here too ("Waiting for service map_server/get_state"), it is ROS discovery:
+the stacks cannot see their own nodes. Check that `pixi run zenoh` is up and that the stacks get `RMW_IMPLEMENTATION=rmw_zenoh_cpp`.
+
 ## Level 4: dry run, checkout to dispatch with vehicles (about 20–25 min)
 
 Isaac closed, Zenoh still running in terminal A. Terminal B:

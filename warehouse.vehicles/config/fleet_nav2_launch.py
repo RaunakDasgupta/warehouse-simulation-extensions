@@ -15,12 +15,12 @@ NAV2_SERVERS = frozenset({
     "map_server", "planner_server", "controller_server", "behavior_server",
     "bt_navigator", "lifecycle_manager",
 })
+# The FMS calls only compute_path_to_pose and follow_path, so the behavior server and BT navigator are not started (plan 1.4: fewer
+# processes and ROS nodes per vehicle on a loaded machine). NAV2_SERVERS keeps their names so a leftover full stack still counts as a clash.
 SERVERS = (
     ("nav2_map_server", "map_server"),
     ("nav2_planner", "planner_server"),
     ("nav2_controller", "controller_server"),
-    ("nav2_behaviors", "behavior_server"),
-    ("nav2_bt_navigator", "bt_navigator"),
 )
 VEHICLE = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
 ROS = ".ros__parameters."
@@ -58,11 +58,6 @@ def parameter_rewrites(vehicle, map_yaml, radius, bt_xml, turning_radius=2.0, re
         "robot_radius": str(radius),
         "inflation_radius": str(radius + 0.45),
         "map_server" + ROS + "frame_id": "map",
-        "bt_navigator" + ROS + "global_frame": "map",
-        "bt_navigator" + ROS + "robot_base_frame": base,
-        "behavior_server" + ROS + "local_frame": odom,
-        "behavior_server" + ROS + "global_frame": "map",
-        "behavior_server" + ROS + "robot_base_frame": base,
         "local_costmap.local_costmap" + ROS + "global_frame": odom,
         "local_costmap.local_costmap" + ROS + "robot_base_frame": base,
         "global_costmap.global_costmap" + ROS + "global_frame": "map",
