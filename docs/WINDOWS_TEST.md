@@ -139,6 +139,24 @@ On macOS (Jazzy + rmw_zenoh, same launch) each stack is ACTIVE about 6 s after l
 dry run, the stall is load from Isaac; if they stall here too ("Waiting for service map_server/get_state"), it is ROS discovery:
 the stacks cannot see their own nodes. Check that `pixi run zenoh` is up and that the stacks get `RMW_IMPLEMENTATION=rmw_zenoh_cpp`.
 
+### Level 3c: whole missions without Isaac (3 min)
+
+Isaac closed, Zenoh running. The real Nav2 stacks and the real FMS worker drive stand-in vehicles through whole missions: the worker
+gets the same `plan` command the FMS sends (source port, then destination port), offers each path, is granted, follows it and reports
+arrival. The stand-in world replaces Isaac (clock, odometry, TF; differential drive for AMRs, no turning on the spot for forklifts).
+
+```powershell
+cd C:\warehouse-simulation-extensions\warehouse.simulator\tools\dryrun
+pixi run --as-is --manifest-path C:\IsaacSim-ros_workspaces\jazzy_ws\pixi.toml python -u leg_test.py
+pixi run --as-is --manifest-path C:\IsaacSim-ros_workspaces\jazzy_ws\pixi.toml python -u leg_test.py --missions RetailToShipping
+```
+
+One JSON line per mission (events, planned metres, arrival error), then a summary. Logs: `%TEMP%\warehouse_leg_test`. Expected today
+(macOS, 2026-12-12): RetailToPacking and TrolleyToStaging pass; BulkToOutbound fails (forklifts plan forward-only until reversing lands,
+plan 2.6, so a forklift cannot leave a pallet port it entered nose-first); RetailToShipping fails (the AMR reverses into SHIPPING_IN
+facing the wrong way and Regulated Pure Pursuit cannot turn on the spot while reversing is allowed). Not covered: physics, Isaac's
+real-time factor, traffic grants between vehicles.
+
 ## Level 4: dry run, checkout to dispatch with vehicles (about 20–25 min)
 
 Isaac closed, Zenoh still running in terminal A. Terminal B:

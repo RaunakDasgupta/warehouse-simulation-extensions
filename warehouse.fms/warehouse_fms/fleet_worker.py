@@ -144,6 +144,7 @@ class Navigation:
         self.listener = TransformListener(self.tf, node)
         self.clients = {action: ActionClient(node, action, name) for action, name in (
             (ComputePathToPose, "compute_path_to_pose"), (FollowPath, "follow_path"))}
+        self.active = set()  # Nav2 servers seen ACTIVE; they stay so for the stack's life
 
     def spin(self, seconds):
         import rclpy
@@ -180,6 +181,27 @@ class Navigation:
                     raise ValueError(f"{layer} padded robot radius does not cover measured {radius}m")
             finally:
                 self.node.destroy_client(service)
+
+    def wait_active(self, server):
+        """An action server exists from `configure` on but rejects every goal until its lifecycle is ACTIVE, so a job dispatched while
+        the stack is still starting must wait for that, not fail."""
+        from lifecycle_msgs.msg import State
+        from lifecycle_msgs.srv import GetState
+
+        if server in self.active:
+            return
+        client = self.node.create_client(GetState, f"{server}/get_state")
+        try:
+            self.wait(client.service_is_ready, DISCOVERY_SECONDS, f"{server} lifecycle service")
+
+            def active():
+                future = client.call_async(GetState.Request())
+                self.wait(future.done, CALL_SECONDS, f"{server} lifecycle state")
+                return future.result().current_state.id == State.PRIMARY_STATE_ACTIVE
+            self.wait(active, DISCOVERY_SECONDS, f"{server} to become active")
+            self.active.add(server)
+        finally:
+            self.node.destroy_client(client)
 
     def pose(self, after=0):
         from rclpy.time import Time
@@ -273,6 +295,7 @@ class Navigation:
         from nav2_msgs.action import ComputePathToPose
 
         self.wait(self.clients[ComputePathToPose].server_is_ready, DISCOVERY_SECONDS, "compute_path_to_pose server")
+        self.wait_active("planner_server")
         self.wait(self.pose, DISCOVERY_SECONDS, f"fresh map -> {self.base}")
         request = ComputePathToPose.Goal()
         request.goal = to_pose(goal, stamp=self.node.get_clock().now().to_msg()).pose
@@ -326,6 +349,7 @@ class Navigation:
         from nav2_msgs.action import FollowPath
 
         self.wait(self.clients[FollowPath].server_is_ready, DISCOVERY_SECONDS, "follow_path server")
+        self.wait_active("controller_server")
         clock = self.node.get_clock()
         granted_at = clock.now().nanoseconds
         current = self.wait(lambda: self.pose(granted_at), CALL_SECONDS, "fresh TF at grant")

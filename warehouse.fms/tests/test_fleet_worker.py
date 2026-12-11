@@ -185,7 +185,7 @@ def jazzy(monkeypatch):
     sent, requests = [], []
     xy = [0., 1.]
     state = SimpleNamespace(heading=True, stale=False, endpoint_yaw=0., cancel_on_result=False,
-                            stuck=False, radius=0.8, no_ack=False, action_error=0, moved=False)
+                            stuck=False, radius=0.8, no_ack=False, action_error=0, moved=False, inactive_polls=0)
     commands = worker.Commands()
 
     def action_client(node_arg, kind, name):
@@ -247,6 +247,18 @@ def jazzy(monkeypatch):
     tf.lookup_transform.side_effect = transform
 
     def parameter_client(kind, name):
+        if name in ("planner_server/get_state", "controller_server/get_state"):
+            from lifecycle_msgs.msg import State
+
+            client = Mock()
+
+            def state_reply(_):
+                reply = Mock()
+                polls, state.inactive_polls = state.inactive_polls, max(0, state.inactive_polls - 1)
+                reply.result.return_value.current_state.id = State.PRIMARY_STATE_INACTIVE if polls else State.PRIMARY_STATE_ACTIVE
+                return reply
+            client.call_async.side_effect = state_reply
+            return client
         assert name in ("local_costmap/local_costmap/get_parameters", "global_costmap/global_costmap/get_parameters")
         client = Mock()
         client.call_async.return_value.result.return_value.values = [
@@ -317,6 +329,14 @@ def test_agv_requires_planned_heading_before_offering_path(jazzy):
     assert not jazzy.events and jazzy.sent == ["compute_path_to_pose"]
 
 
+def test_plan_waits_for_a_starting_planner_to_become_active(jazzy):
+    """Nav2 rejects goals while a server is still inactive; the worker must wait for ACTIVE instead of failing the job."""
+    nav = worker.Navigation("AMR_01", jazzy.node, jazzy.commands)
+    jazzy.state.inactive_polls = 3
+    nav.plan(GOALS[0])
+    assert jazzy.state.inactive_polls == 0 and jazzy.sent == ["compute_path_to_pose"]
+
+
 def test_server_unavailable_does_not_send(jazzy):
     nav = worker.Navigation("AMR_01", jazzy.node, jazzy.commands)
     jazzy.actions["compute_path_to_pose"].server_is_ready.return_value = False
@@ -344,6 +364,7 @@ def test_lost_follow_ack_cancels_specific_uuid_and_drains_terminal_result(jazzy)
         return future
     cancel.call_async.side_effect = cancel_request
     result.call_async.return_value.result.return_value.status = GoalStatus.STATUS_CANCELED
+    nav.active.add("controller_server")  # these tests script the cancel services only
     j.node.create_client.side_effect = [cancel, result]
     with pytest.raises(TimeoutError, match="follow_path acknowledgement"):
         nav.follow(path, GOALS[0])
@@ -360,6 +381,7 @@ def test_send_exception_with_no_ack_cannot_release_corridor(jazzy):
     sender = j.actions["follow_path"].send_goal_async
     sender.side_effect = RuntimeError("DDS send error")
     raw_cancel = Mock()
+    nav.active.add("controller_server")
     j.node.create_client.side_effect = [raw_cancel]
     raw_cancel.call_async.return_value.result.return_value = CancelGoal.Response(
         return_code=CancelGoal.Response.ERROR_UNKNOWN_GOAL_ID)
