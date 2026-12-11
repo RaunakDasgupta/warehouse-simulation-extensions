@@ -415,3 +415,100 @@ def test_jazzy_a_robot_off_its_authored_route_or_a_route_missing_the_goal_is_ref
     with pytest.raises(ValueError, match="ends outside arrival tolerance"):
         nav.authored([(0.0, 1.0), (2.0, 1.0)], GOALS[0])
     assert "follow_path" not in j.sent
+
+
+def test_paths_split_at_cusps_into_one_piece_per_direction():
+    straight = [(0, 0), (1, 0), (2, 0)]
+    assert worker.direction_pieces(straight) == [(0, 2)]
+    # forward out of a port, back up past it, forward again: two cusps, pieces share the cusp point
+    shuffle = [(0, 0), (1, 0), (2, 0), (1.5, 0.2), (1, 0.5), (1.5, 1), (2.5, 1)]
+    assert worker.direction_pieces(shuffle) == [(0, 2), (2, 4), (4, 6)]
+    assert worker.direction_pieces([(0, 0), (1, 1)]) == [(0, 1)]
+    assert worker.direction_pieces([(0, 0), (1, 0), (1, 0), (2, 0)]) == [(0, 3)]  # a repeated point where two paths join is no cusp
+
+
+def test_forklift_paths_line_up_straight_into_the_port_and_back_out_of_a_shuffle():
+    def path_of(*points):
+        poses = [SimpleNamespace(pose=SimpleNamespace(position=SimpleNamespace(x=x, y=y))) for x, y in points]
+        return SimpleNamespace(header="map", poses=poses)
+
+    def at(goal):
+        return tuple(round(v, 2) for v in goal["position"][:2]) if goal else None
+
+    def planner(goal, start=None):
+        calls.append((at(goal), at(start)))
+        return {((0.0, -3.0), None): path_of((0, 0), (0, -3.35), (0, -3)),  # straight out, with Smac's one-step overshoot
+                ((0.0, 47.0), (0.0, -3.0)): path_of((0, -3), (0, 47)),
+                ((0.0, 47.0), None): path_of((0, 0), (0, 47)),
+                ((0.0, 50.0), (0.0, 47.0)): path_of((0, 47), (0, 50))}[calls[-1]]  # straight in
+
+    calls = []
+    nav = SimpleNamespace(compute=planner)
+    goal = worker.goal_at(0.0, 50.0, math.pi / 2)  # port entered heading +y
+    here = (0.0, 0.0, 0.0, math.pi / 2)  # nose-in at a port, heading +y
+    points = lambda path: [(p.pose.position.x, p.pose.position.y) for p in path.poses]
+
+    clean = path_of((0, 0), (0, -5), (0, 50))  # 5 m back out, then forward: no need to back out again, but still line up
+    assert points(worker.Navigation.lined_up(nav, clean, goal, here)) == [(0, 0), (0, 47), (0, 50)]
+
+    shuffle = path_of((0, 0), (0.3, -1), (0.5, 0), (0, 49), (0.3, 48.6), (0, 50))  # 1 m out, ..., 1.4 m three-point turn in
+    assert points(worker.Navigation.lined_up(nav, shuffle, goal, here)) == [(0, 0), (0, -3.35), (0, -3), (0, 47), (0, 50)]
+
+    short = path_of((0, 0), (0, 4))
+    assert worker.Navigation.lined_up(nav, short, worker.goal_at(0.0, 4.0, math.pi / 2), here) is short  # a 4 m leg is left alone
+
+    nav.compute = lambda goal, start=None: path_of((0, 0), (4, -2), (0, -3)) if at(goal) == (0.0, -3.0) else planner(goal, start)
+    assert worker.Navigation.lined_up(nav, shuffle, goal, here) is shuffle  # the way out is not straight: keep the original
+
+    def no_room(goal, start=None):
+        raise RuntimeError("compute_path_to_pose status=6 error=205")
+    nav.compute = no_room
+    assert worker.Navigation.lined_up(nav, shuffle, goal, here) is shuffle
+
+
+def test_planned_paths_are_replanned_from_the_real_pose_after_each_cusp_and_authored_ones_are_not():
+    from geometry_msgs.msg import PoseStamped
+    from nav_msgs.msg import Path as RosPath
+
+    def path_of(*points):
+        path = RosPath()
+        path.header.frame_id = "map"
+        for x, y in points:
+            pose = PoseStamped()
+            pose.pose.position.x, pose.pose.position.y = float(x), float(y)
+            path.poses.append(pose)
+        return path
+
+    followed, poses = [], iter([(0.0, 0.0, 0.0, 0.0), (1.8, 0.3, 0.0, 0.0), (0.0, 0.3, 0.0, 0.0)])  # at grant, at the cusp, at the goal
+    replanned = path_of((1.8, 0.3), (0, 0.3))  # from where the vehicle really stopped, not the planned cusp at (2, 0)
+    nav = SimpleNamespace(ns="amr_01", node=SimpleNamespace(get_clock=lambda: SimpleNamespace(now=lambda: SimpleNamespace(nanoseconds=1))),
+                          clients={}, wait=lambda predicate, *a: predicate(), wait_active=lambda server: None,
+                          pose=lambda after=0: next(poses), compute=lambda goal: replanned,
+                          execute=lambda action, name, request, seconds: followed.append(
+                              ([(p.pose.position.x, p.pose.position.y) for p in request.path.poses], request.goal_checker_id)))
+    from nav2_msgs.action import FollowPath
+    nav.clients[FollowPath] = SimpleNamespace(server_is_ready=lambda: True)
+    planned = path_of((0, 0), (2, 0), (0, 0.1))  # forward to a cusp, then back
+    worker.Navigation.follow(nav, planned, {"position": [0.0, 0.3, 0.0], "orientation": [0, 0, 0, 1]}, replan=True)
+    assert followed == [([(0, 0), (2, 0)], "cusp_checker"), ([(1.8, 0.3), (0, 0.3)], "goal_checker")]
+
+    followed.clear()
+    poses = iter([(0.0, 0.0, 0.0, 0.0), (0.0, 0.1, 0.0, 0.0)])
+    worker.Navigation.follow(nav, planned, {"position": [0.0, 0.1, 0.0], "orientation": [0, 0, 0, 1]})  # authored: no replan
+    assert followed == [([(0, 0), (2, 0)], "cusp_checker"), ([(2, 0), (0, 0.1)], "goal_checker")]
+
+    followed.clear()  # a piece that makes no progress is planned again from the real pose, while replans last
+    poses = iter([(0.0, 0.0, 0.0, 0.0), (1.0, 0.5, 0.0, 0.0), (0.0, 0.3, 0.0, 0.0)])
+    replies = iter([RuntimeError("follow_path status=6 error=105"), None])
+
+    def execute(action, name, request, seconds):
+        followed.append([(p.pose.position.x, p.pose.position.y) for p in request.path.poses])
+        reply = next(replies)
+        if reply:
+            raise reply
+    nav.execute = execute
+    worker.Navigation.follow(nav, path_of((0, 0), (0, 0.3)), {"position": [0.0, 0.3, 0.0], "orientation": [0, 0, 0, 1]}, replan=True)
+    assert followed == [[(0, 0), (0, 0.3)], [(1.8, 0.3), (0, 0.3)]]
+    poses, replies = iter([(0.0, 0.0, 0.0, 0.0)]), iter([RuntimeError("follow_path status=6 error=105")])
+    with pytest.raises(RuntimeError, match="error=105"):
+        worker.Navigation.follow(nav, path_of((0, 0), (0, 0.3)), {"position": [0.0, 0.3, 0.0], "orientation": [0, 0, 0, 1]})

@@ -24,6 +24,8 @@ GRANT_TIMEOUT = 15 * 60
 # A new ROS process takes tens of seconds to discover the Nav2 services and the TF stream while the (slow) simulation is running.
 DISCOVERY_SECONDS, CALL_SECONDS = 90, 30
 XY_TOLERANCE, YAW_TOLERANCE = 0.25, 0.35
+LINE_UP_METRES, SHORT_PIECE_METRES = 3.0, 2.0  # forklifts back straight out of a port and line up 3 m before the next one
+CUSP_REPLANS = 5  # per leg: after each change of direction the rest is planned again from where the vehicle really is
 START_TOLERANCE = 0.6  # how far the robot may be from the first point of its authored route
 
 
@@ -122,6 +124,31 @@ def validate(request):
     if "radius" in request and (not finite(request["radius"]) or request["radius"] <= 0):
         raise ValueError("radius must be a positive measured loaded radius in metres")
     return goals, request.get("radius")
+
+
+def direction_pieces(points):
+    """Split a path at its cusps (where travel turns back on itself), the same test Nav2's RPP uses: [(first, last), ...] index
+    ranges that share the cusp point. Pure pursuit cannot cross a cusp on a real vehicle: its lookahead shrinks to the cusp, and a few
+    centimetres of overshoot put the target behind it, so it rocks forward and back. Driving each piece as its own goal makes the
+    vehicle stop at the cusp, then set off the other way, as a forklift changes direction."""
+    pieces, first, previous = [], 0, None  # previous: the last step longer than 1 mm (repeated points are not a change of direction)
+    for i in range(1, len(points)):
+        step = (points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1])
+        if math.hypot(*step) < 1e-3:
+            continue
+        if previous and previous[0] * step[0] + previous[1] * step[1] < 0:
+            pieces.append((first, i - 1))
+            first = i - 1
+        previous = step
+    return pieces + [(first, len(points) - 1)]
+
+
+def piece_lengths(points):
+    return [sum(math.dist(points[k], points[k + 1]) for k in range(first, last)) for first, last in direction_pieces(points)]
+
+
+def goal_at(x, y, heading):
+    return {"frame_id": "map", "position": [x, y, 0.0], "orientation": [0.0, 0.0, math.sin(heading / 2), math.cos(heading / 2)]}
 
 
 def yaw(q):
@@ -296,13 +323,12 @@ class Navigation:
 
         self.wait(self.clients[ComputePathToPose].server_is_ready, DISCOVERY_SECONDS, "compute_path_to_pose server")
         self.wait_active("planner_server")
-        self.wait(self.pose, DISCOVERY_SECONDS, f"fresh map -> {self.base}")
-        request = ComputePathToPose.Goal()
-        request.goal = to_pose(goal, stamp=self.node.get_clock().now().to_msg()).pose
-        request.use_start, request.planner_id = False, "GridBased"
-        path = self.execute(ComputePathToPose, "compute_path_to_pose", request, 60).path
+        current = self.wait(self.pose, DISCOVERY_SECONDS, f"fresh map -> {self.base}")
+        path = self.compute(goal)
         if not path.poses or path.header.frame_id != "map":
             raise ValueError("expected nonempty map path")
+        if self.ns.startswith("agv"):
+            path = self.lined_up(path, goal, current)
         points = []
         for pose in path.poses:
             p = pose.pose.position
@@ -310,7 +336,7 @@ class Navigation:
                 raise ValueError("invalid map path pose")
             yaw(pose.pose.orientation)
             points.append([p.x, p.y])
-        target = request.goal.pose
+        target = to_pose(goal, stamp=path.header.stamp).pose.pose
         if math.dist(points[-1], goal["position"][:2]) > XY_TOLERANCE:
             raise ValueError("planned endpoint outside arrival tolerance")
         last = path.poses[-1].pose
@@ -321,6 +347,49 @@ class Navigation:
         # never add an independent spin, recovery, or unreserved translation.
         last.orientation = target.orientation
         return path, points
+
+    def compute(self, goal, start=None):
+        from nav2_msgs.action import ComputePathToPose
+
+        stamp = self.node.get_clock().now().to_msg()
+        request = ComputePathToPose.Goal()
+        request.goal = to_pose(goal, stamp=stamp).pose
+        request.use_start, request.planner_id = start is not None, "GridBased"
+        if start is not None:
+            request.start = to_pose(start, stamp=stamp).pose
+        return self.execute(ComputePathToPose, "compute_path_to_pose", request, 60).path
+
+    def lined_up(self, path, goal, current):
+        """A Reeds-Shepp plan out of or into a pallet port often starts or ends with a ~1 m three-point shuffle that a forklift cannot
+        track. Back 3 m straight out of the current port if the plan starts with one, and always line up 3 m before the goal and drive
+        straight in. Every part is planned by Nav2, so the costmap checks it; a straight part counts only if the planner keeps it under
+        1.5x the straight distance. If any part fails, keep the original path."""
+        lengths = piece_lengths([(p.pose.position.x, p.pose.position.y) for p in path.poses])
+        if sum(lengths) < 2 * LINE_UP_METRES:
+            return path
+        x, y, _, h = current
+        q = goal["orientation"]
+        gx, gy, gh = goal["position"][0], goal["position"][1], 2 * math.atan2(q[2], q[3])
+        depart = len(lengths) > 1 and lengths[0] < SHORT_PIECE_METRES
+        start = goal_at(x - LINE_UP_METRES * math.cos(h), y - LINE_UP_METRES * math.sin(h), h) if depart else None
+        # always finish with a straight run in: pure pursuit then arrives on the port's heading instead of cutting the last turn
+        stage = goal_at(gx - LINE_UP_METRES * math.cos(gh), gy - LINE_UP_METRES * math.sin(gh), gh)
+
+        def straight(to, origin=None):
+            part = self.compute(to, origin)
+            points = [(p.pose.position.x, p.pose.position.y) for p in part.poses]
+            # Smac often overshoots the end by one 0.35 m step and comes back; the cusp checker takes such a stub as done at once
+            return list(part.poses) if len(points) > 1 and sum(piece_lengths(points)) <= 1.5 * LINE_UP_METRES else None
+
+        try:
+            out = straight(start) if start else []
+            middle = list(self.compute(stage, start).poses)
+            into = straight(goal, stage)
+        except RuntimeError:
+            return path
+        if out is None or into is None or not middle:
+            return path
+        return type(path)(header=path.header, poses=out + middle[1 if out else 0:] + into[1:])
 
     def authored(self, route, goal):
         """Follow the FMS's authored route instead of asking Nav2 to plan one. Same checks as a planned path."""
@@ -345,7 +414,7 @@ class Navigation:
             path.poses.append(pose)
         return path, [list(p) for p in points]
 
-    def follow(self, path, goal):
+    def follow(self, path, goal, replan=False):
         from nav2_msgs.action import FollowPath
 
         self.wait(self.clients[FollowPath].server_is_ready, DISCOVERY_SECONDS, "follow_path server")
@@ -356,10 +425,37 @@ class Navigation:
         start = path.poses[0].pose.position
         if math.dist(current[:2], (start.x, start.y)) > XY_TOLERANCE:
             raise ValueError("robot moved away from granted start")
-        request = FollowPath.Goal()
-        request.path = path
-        request.controller_id, request.goal_checker_id = "FollowPath", "goal_checker"
-        self.execute(FollowPath, "follow_path", request, 900)
+        # One direction at a time (see direction_pieces). A vehicle reaches a cusp only roughly, so a planned path is planned again
+        # from its real pose after each cusp; the replan stays local to the cusp, inside the area granted for this leg. Authored
+        # routes (fixed path tables) are never replanned.
+        replans = CUSP_REPLANS if replan else 0
+        while True:
+            pieces = direction_pieces([(p.pose.position.x, p.pose.position.y) for p in path.poses])
+            first, last = pieces[0]
+            request = FollowPath.Goal()
+            request.path = path if len(pieces) == 1 else type(path)(header=path.header, poses=path.poses[first:last + 1])
+            request.controller_id = "FollowPath"
+            request.goal_checker_id = "goal_checker" if len(pieces) == 1 else "cusp_checker"
+            try:
+                self.execute(FollowPath, "follow_path", request, 900)
+                stalled = False
+            except RuntimeError as error:  # a piece the vehicle could not track (no progress): plan again from where it is
+                if not replans or "status=6 error=105" not in str(error):
+                    raise
+                stalled = True
+            if len(pieces) == 1 and not stalled:
+                break
+            rest = type(path)(header=path.header, poses=path.poses[last:])
+            if replans:
+                replans -= 1
+                current = self.wait(lambda: self.pose(clock.now().nanoseconds - 1), CALL_SECONDS, "fresh TF at cusp")
+                try:
+                    rest = self.lined_up(self.compute(goal), goal, current) if self.ns.startswith("agv") else self.compute(goal)
+                except RuntimeError:
+                    if stalled:
+                        raise
+                    # keep the rest of the current plan
+            path = rest
         after = clock.now().nanoseconds
         measured = self.wait(lambda: self.pose(after), CALL_SECONDS, "fresh post-result TF")
         q = goal["orientation"]
@@ -379,7 +475,7 @@ def mission(nav, goals, commands, emit, routes=None):
                                        offered_at=offered_at, spin=nav.spin)
             if command["command"] == "grant":
                 break
-        nav.follow(path, goal)
+        nav.follow(path, goal, replan=not routes)
         commands.check()
         emit(event="arrived", index=index)
 

@@ -83,7 +83,8 @@ def parameter_rewrites(vehicle, map_yaml, radius, bt_xml, turning_radius=2.0, re
             ("vx_max", str(speed)), ("vx_min", str(-min(speed, REVERSE_SPEED) if reverse else 0.0)),
             ("AckermannConstraints.min_turning_r", str(turning_radius)))} if drive in ("diff", "mppi-ackermann") else
            {f"controller_server{ROS}FollowPath.{key}": value for key, value in (
-            ("lookahead_dist", "1.5"), ("min_lookahead_dist", "1.2"), ("max_lookahead_dist", "3.0"),
+            # pure pursuit weaves when its lookahead is shorter than the wheelbase (forklift 1.4 m): it did at 1.2 m under Gazebo physics
+            ("lookahead_dist", "2.0"), ("min_lookahead_dist", "2.0"), ("max_lookahead_dist", "3.0"),
             ("desired_linear_vel", str(speed)),
             # slow down only on curves near the vehicle's own tightest turn (forklift 5 m as before; a Carter at 0.5 m no longer crawls at 0.15 m/s)
             ("regulated_linear_scaling_min_radius", str(2.5 * turning_radius)),

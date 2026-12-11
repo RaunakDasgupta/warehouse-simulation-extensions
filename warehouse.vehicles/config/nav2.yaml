@@ -53,17 +53,22 @@ controller_server:
     enable_stamped_cmd_vel: false
     controller_frequency: 20.0
     controller_plugins: [FollowPath]
-    goal_checker_plugins: [goal_checker]
+    goal_checker_plugins: [goal_checker, cusp_checker]
     progress_checker_plugins: [progress_checker]
     goal_checker:
       plugin: nav2_controller::SimpleGoalChecker
       xy_goal_tolerance: 0.2
       yaw_goal_tolerance: 0.35
       stateful: true
+    cusp_checker:  # the FMS worker drives a path one direction at a time; a forklift only needs to get roughly to each change of direction
+      plugin: nav2_controller::SimpleGoalChecker
+      xy_goal_tolerance: 0.5
+      yaw_goal_tolerance: 0.5
+      stateful: true
     progress_checker:
       plugin: nav2_controller::SimpleProgressChecker
-      required_movement_radius: 0.1
-      movement_time_allowance: 20.0
+      required_movement_radius: 0.5  # 0.5 m in 10 s, as in the reference DWB setup: a vehicle rocking in place is caught in 10 s, not 20
+      movement_time_allowance: 10.0
     FollowPath:
       plugin: nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController
       desired_linear_vel: 1.5

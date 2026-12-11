@@ -162,8 +162,9 @@ traffic grants between vehicles.
 front-steered forklift, with acceleration limits, wheel friction and collisions against walls built from the same Nav2 map. Gazebo
 publishes the topics Isaac does (`/<ns>/cmd_vel`, `/<ns>/odom`, `/<ns>/tf`, `/clock`), so Nav2 and the FMS worker run unchanged. Once:
 `pixi add ros-jazzy-ros-gz-sim ros-jazzy-ros-gz-bridge` in the Jazzy workspace. Then add `--sim gazebo` to the command above. Expected
-(macOS, 2026-12-12): the three AMR missions pass with the same errors as the stand-in; the forklift rocks back and forth at the first
-cusp of its path and stops (error 105), with RPP and with MPPI. Isaac will most likely do the same: forklift cusp handling is open (plan 2.6).
+(macOS, 2026-12-12): the three AMR missions pass with the same errors as the stand-in; forklifts: BulkToOutbound and AsrsToStingray
+pass, InboundToStingray may still stall short of STINGRAY_IN (being fixed). The Gazebo forklift steers 20 % tighter than the planner's
+turning radius; the Isaac forklift needs the same margin (planner radius at least 1.25x its measured minimum).
 
 ## Level 4: dry run, checkout to dispatch with vehicles (about 20–25 min)
 

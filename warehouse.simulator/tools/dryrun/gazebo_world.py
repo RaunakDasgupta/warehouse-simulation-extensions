@@ -82,7 +82,7 @@ def _ackermann(ns, pose, turning_radius):
     """A pallet forklift: 2.2 x 1.2 m, 1500 kg, front wheels steered to the planner's minimum turning radius."""
     x, y, h = pose
     base = 1.4
-    limit = math.atan(base / turning_radius)
+    limit = math.atan(base / (0.8 * turning_radius))  # the vehicle turns 20 % tighter than the planner assumes, so it can hold planned arcs
 
     def wheel(name, dx, dy, steer):
         hub = f"{name}_steer" if steer else "base_link"
@@ -107,9 +107,10 @@ def _ackermann(ns, pose, turning_radius):
     <plugin filename="gz-sim-ackermann-steering-system" name="gz::sim::systems::AckermannSteering">
       <left_joint>rear_left_joint</left_joint><right_joint>rear_right_joint</right_joint>
       <left_steering_joint>front_left_steer_joint</left_steering_joint><right_steering_joint>front_right_steer_joint</right_steering_joint>
+      <steer_p_gain>10.0</steer_p_gain>  <!-- default 1.0 lags the commanded angle and the forklift weaves -->
       <kingpin_width>1.1</kingpin_width><steering_limit>{limit}</steering_limit><wheel_base>{base}</wheel_base>
       <wheel_separation>1.1</wheel_separation><wheel_radius>0.25</wheel_radius>
-      <max_linear_acceleration>1.0</max_linear_acceleration><min_linear_acceleration>-1.0</min_linear_acceleration>
+      <max_acceleration>1.0</max_acceleration><min_acceleration>-1.0</min_acceleration>
       <topic>/model/{ns}/cmd_vel</topic><tf_topic>/model/{ns}/wheel_tf</tf_topic><odom_topic>/model/{ns}/wheel_odom</odom_topic>
     </plugin>{_true_pose(ns)}
   </model>"""
