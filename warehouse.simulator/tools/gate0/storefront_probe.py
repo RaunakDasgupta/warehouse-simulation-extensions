@@ -124,7 +124,8 @@ def serve(backend, url, worker, report):
     require(engine.url == make_url(url))
     report.update(app_version=app.version, uvicorn_version=uvicorn.__version__)
     with socket.socket() as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):  # Windows only; elsewhere a bound port is exclusive already
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
         server = uvicorn.Server(uvicorn.Config(app, access_log=False, log_level="critical", lifespan="on"))

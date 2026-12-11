@@ -389,21 +389,6 @@ class ros_session:
         rclpy.try_shutdown()
 
 
-def run(vehicle, commands, emit):
-    """One job, then exit. Kept for scripted use; the FMS runs `serve`."""
-    if vehicle not in VEHICLE_ROLES:
-        raise ValueError("unknown fleet vehicle ID")
-    request = commands.receive(("plan",), 60)
-    goals, radius = validate(request)
-    routes = validate_routes(request)
-    with ros_session(vehicle, commands) as nav:
-        if radius is not None:
-            nav.verify_radius(radius)
-        mission(nav, goals, commands, emit, routes)
-    commands.check()
-    emit(event="done")
-
-
 def serve(vehicle, commands, emit):
     """Stay alive for the whole run, one job after another (the original forklift extension's long-lived sidecar pattern). Starting a ROS
     process per job meant every job paid ROS discovery again, which timed out while the simulation was busy. The node, its TF buffer and

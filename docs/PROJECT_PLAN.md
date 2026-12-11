@@ -21,7 +21,7 @@ qualification. Each phase ends with an observable exit check; nothing starts on 
 | 0.2 | Mark the source released only after the departure call succeeds; retry on failure | `extension.py` `_release`, `_poll_slot` | Test: refused departure → retried after cooldown, vehicle not released |
 | 0.3 | Retry failed mission-status updates | `extension.py` `_mission_progress` | Test: failed PATCH → sent again next tick |
 | 0.4 | Guard manual handoff buttons while a ledger call is in flight | `extension.py` `_confirm` | Test: second call refused with a message |
-| 0.5 | Delete unused `fleet_worker.run` and its test; decide on `charge_orders` (wire up or delete) | `fleet_worker.py`, `fleet_scheduler.py` | All suites green |
+| 0.5 | ~~Delete unused `fleet_worker.run`; decide on `charge_orders`~~ Done: run deleted, charge_orders kept for 4.6 | `fleet_worker.py`, `fleet_scheduler.py` | All suites green |
 
 ## Phase 0b: storefront simulation API (blocker, size unknown) — E0, E5–E13
 
@@ -76,6 +76,7 @@ has no warehouse pages. HANDOVER reports 31/31 API race cases passed, so a newer
 | 4.3 | Replenishment from INBOUND and from ASRS | Accepted at `STINGRAY_IN`; abort/accept exclusive |
 | 4.4 | Trolley run | Placed at `TROLLEY_STAGING`, AMR departs |
 | 4.5 | Docking to the S11 targets (XY ≤ 0.03 m, yaw ≤ 2°) with a final-approach controller (Nav2 docking server non-charging dock or graceful controller) | Dock measurements recorded per vehicle/port |
+| 4.6 | Charging: call `fleet_scheduler.charge_orders` from the FMS tick, send low idle vehicles to a free dock, charger handshake in stations | Low-battery idle AMR docks, charges to `charge_to`, leaves |
 
 ## Phase 5: robustness and qualification (2 days + run time) — E14, E15
 

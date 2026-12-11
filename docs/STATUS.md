@@ -1,6 +1,6 @@
 # Status (update at the end of every step)
 
-Last update: 2026-12-11. Next step: **run the acceptance pack on the Windows workstation's Postgres** (0b exit check), then Phase 0.5 and Phase 1.
+Last update: 2026-12-11. Phase 0 and 0b done on macOS. Next: **run `docs/WINDOWS_TEST.md` levels 1–4 on the workstation**, then Phase 1.
 
 ## Works today (evidence: HANDOVER, tests on macOS 2026-12-10)
 | Extension | Functional |
@@ -16,8 +16,8 @@ Live: Gate 0 passed on the Windows workstation (API, ROS bridge, AGV_01 wheel mo
 ## Broken or missing
 | # | Item | Phase |
 |---|---|---|
-| 1–4 | ~~Handoff bugs~~ fixed 2026-12-11 (tests in `test_console_queue.py`); 0.5 (dead `fleet_worker.run`, `charge_orders`) still open | 0 |
-| 5 | `/simulation/*` API built in storefront-backend (`bd003e0`), customer cancel in storefront-frontend (`b2f108f`); concurrent race pack not yet run on Postgres | 0b |
+| 1–4 | ~~Handoff bugs~~ fixed 2026-12-11 (tests in `test_console_queue.py`); 0.5 done | 0 |
+| 5 | ~~Storefront API~~ built; acceptance pack 31/31 ×9 runs and Gate 0 storefront probe PASS on PostgreSQL 16 (macOS). Not yet run on the Windows Postgres | 0b |
 | 6 | AMR Nav2 stacks stall on startup | 1 |
 | 7 | AGV fixed path table (reverse + MPPI Ackermann) | 2 |
 | 8 | AMR dynamic routing (congestion, reroute, deadlock, MPPI DiffDrive) | 3 |
@@ -33,3 +33,5 @@ Live: Gate 0 passed on the Windows workstation (API, ROS bridge, AGV_01 wheel mo
 | 2026-12-11 | 0b: storefront simulation API | All endpoints `client.py` calls, in storefront-backend; same DB as the shop (the Windows workstation's Postgres, `DATABASE_URL`); `/simulation` needs `WAREHOUSE_MISSION_TOKEN` (503 without). Backend tests pass on SQLite and embedded Postgres. Frontend: order commitment + Cancel order. `run_pack.py` finds the backend via `STOREFRONT_BACKEND` |
 | 2026-12-11 | 0.1–0.4 handoff fixes | Placement found after the arrived/done/idle burst (`Movement.placed`); departure releases the vehicle only after the ledger accepts; failed mission PATCH retried after cooldown; second handoff refused while one is in flight; activation no longer replays the last handoff. FMS 89 pass / 25 skip |
 | 2026-12-11 | ROS test env | `tools/ros-test` (pixi + RoboStack Jazzy): the 25 rclpy/nav2_msgs tests run and pass on macOS; fms 114 pass, vehicles 267 pass + 6 Windows-only fails |
+| 2026-12-11 | 0.5 | `fleet_worker.run` deleted (its steps live in the test helper `one_job`); `charge_orders` kept: charging is in scope (workbook), wiring it is plan row 4.6 |
+| 2026-12-11 | 0b exit check | API contract aligned with the extensions found by running the tools: missions start `pending` and carry `cartonId` plus the simulator's last report; loads end `at_shipping` / `cancelled` and carry `missionStatus`; claim is compare-and-set. Acceptance pack 31/31 cases + 100 legs, 9 runs; Gate 0 storefront probe PASS; all extension suites green. Windows steps: `docs/WINDOWS_TEST.md` |

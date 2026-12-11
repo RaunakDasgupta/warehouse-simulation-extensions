@@ -152,6 +152,19 @@ def test_stopping_the_process_ends_an_idle_worker_without_a_failure(monkeypatch)
     assert [e["event"] for e in events] == ["ready"]
 
 
+def one_job(vehicle, commands, emit):
+    """The steps serve() runs for one job, with failures raised so the tests can check each one."""
+    request = commands.receive(("plan",), 60)
+    goals, radius = worker.validate(request)
+    routes = worker.validate_routes(request)
+    with worker.ros_session(vehicle, commands) as nav:
+        if radius is not None:
+            nav.verify_radius(radius)
+        worker.mission(nav, goals, commands, emit, routes)
+    commands.check()
+    emit(event="done")
+
+
 @pytest.fixture
 def jazzy(monkeypatch):
     """Use installed Jazzy message definitions only; no DDS context or drivers."""
@@ -258,9 +271,9 @@ def jazzy(monkeypatch):
         if event["event"] == "path":
             commands.pending.put_nowait((worker.time.monotonic(), {"command": "grant"}))
 
-    def run(vehicle="AMR_01"):
-        commands.pending.put_nowait((0, {"command": "plan", "goals": GOALS, "radius": 0.9}))
-        worker.run(vehicle, commands, emit)
+    def run(vehicle="AMR_01", plan=None):
+        commands.pending.put_nowait((0, plan or {"command": "plan", "goals": GOALS, "radius": 0.9}))
+        one_job(vehicle, commands, emit)
     return SimpleNamespace(**locals())
 
 
@@ -365,9 +378,7 @@ def test_jazzy_authored_routes_are_followed_without_asking_nav2_to_plan(jazzy, m
         return path, points
 
     monkeypatch.setattr(worker.Navigation, "authored", authored)
-    j.commands.pending.put_nowait((0, {"command": "plan", "goals": GOALS, "radius": 0.9,
-                                       "routes": [[[0, 1], [3, 1]], [[3, 1], [5, 1]]]}))
-    worker.run("AMR_01", j.commands, j.emit)
+    j.run(plan={"command": "plan", "goals": GOALS, "radius": 0.9, "routes": [[[0, 1], [3, 1]], [[3, 1], [5, 1]]]})
     assert "compute_path_to_pose" not in j.sent and j.sent.count("follow_path") == 2
     paths = [e for e in j.events if e["event"] == "path"]
     assert paths[0]["points"][0] == [0.0, 1.0] and paths[0]["points"][-1] == [3.0, 1.0]
