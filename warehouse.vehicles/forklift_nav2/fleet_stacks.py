@@ -77,6 +77,8 @@ class FleetStacks:
             arguments += ["--turning-radius", str(spec["turning_radius"])]
         if spec.get("reverse") is False:
             arguments.append("--no-reverse")
+        if "speed" in spec:
+            arguments += ["--speed", str(spec["speed"])]
         return self._spawn(str(SCRIPT), arguments)
 
     def start(self, specs):

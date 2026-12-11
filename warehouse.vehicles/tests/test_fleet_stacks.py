@@ -1,6 +1,7 @@
 """Per-vehicle Nav2 stack bookkeeping and its Vehicles-window entry points, without ROS or a running Kit."""
 
 import importlib
+import importlib.util
 import queue
 import sys
 import types
@@ -26,6 +27,14 @@ def stacks_module():
 
 
 module = stacks_module()
+
+
+def load_launch():
+    path = Path(module.SCRIPT)
+    loaded = importlib.util.spec_from_file_location("fleet_nav2_launch_under_test", path)
+    launch = importlib.util.module_from_spec(loaded)
+    loaded.loader.exec_module(launch)
+    return launch
 
 
 def fleet(map_path=MAP, radii=None):
@@ -95,6 +104,18 @@ def test_stacks_plan_on_the_coarse_map_when_given_one():
     assert arguments[arguments.index("--map") + 1] == str(MAP) + ".coarse"
     assert arguments[-2:] == ["--turning-radius", "0.5"]
     assert spawn.calls[1][1][-3:] == ["--turning-radius", "2.0", "--no-reverse"]
+
+
+def test_cruise_speed_reaches_the_stack_and_its_controller():
+    spawn = Spawner()
+    module.FleetStacks(spawn, stagger=0).start([{**spec("AMR_01"), "turning_radius": 0.5, "speed": 2.0}])
+    assert spawn.calls[0][1][-2:] == ["--speed", "2.0"]
+    launch = load_launch()
+    rewrites = launch.parameter_rewrites("amr_01", MAP, 0.8, "bt.xml", 0.5, speed=2.0)
+    follow = "controller_server.ros__parameters.FollowPath."
+    assert rewrites[follow + "desired_linear_vel"] == "2.0"
+    assert rewrites[follow + "regulated_linear_scaling_min_radius"] == "1.25"
+    assert launch.parameter_rewrites("agv_01", MAP, 1.94, "bt.xml", 2.0)[follow + "desired_linear_vel"] == "1.5"
 
 
 def test_stacks_are_launched_one_stagger_apart():

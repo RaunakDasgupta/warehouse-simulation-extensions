@@ -177,6 +177,11 @@ def _carter(robot, ns):
     velocity = actuator.GetAttribute("inputs:velocityCommand").GetConnections()
     if len(velocity) != 1 or velocity[0].GetPrimPath() != drive_graph.GetChild("differential_controller_01").GetPath():
         raise ValueError("Carter wheel command is not connected to its differential controller")
+    limit = drive_graph.GetChild("differential_controller_01").GetAttribute("inputs:maxLinearSpeed")
+    if limit and limit.Get():
+        speed = carb.settings.get_settings().get_as_float("/exts/warehouse.vehicles/cruiseSpeed") or 1.5
+        if limit.Get() < speed:
+            limit.Set(speed)  # session layer, like the rest of commissioning
 
 
 class _Commissioning:

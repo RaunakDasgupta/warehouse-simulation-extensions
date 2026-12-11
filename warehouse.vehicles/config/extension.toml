@@ -22,3 +22,7 @@ readme = "README.md"
 
 [[python.module]]
 name = "forklift_nav2"
+
+[settings]
+# Fleet Nav2 cruise speed in m/s (sim time), every vehicle. The forklift command gate rejects more than 2.25.
+exts."warehouse.vehicles".cruiseSpeed = 1.5

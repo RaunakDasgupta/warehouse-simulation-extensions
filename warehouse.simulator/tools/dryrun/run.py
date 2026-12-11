@@ -1,6 +1,6 @@
 """Dry run launcher: a full order-to-dispatch run in the real Isaac Sim app, with Nav2 and ROS 2, against a disposable database and API.
 
-    C:\\storefront\\backend\\venv\\Scripts\\python.exe -B tools\\dryrun\\run.py --out DIR [--retail 1 --bulk 1 --replenish 1] [--minutes 30]
+    C:\\storefront\\backend\\venv\\Scripts\\python.exe -B tools\\dryrun\\run.py --out DIR [--retail 1 --bulk 1 --replenish 1] [--minutes 30] [--speed 2.0]
 
 Needs: PostgreSQL running, the Zenoh router running (pixi run zenoh), Isaac Sim closed. Starts a scratch UTF-8 database and the storefront API on
 a private port with its own mission token, then Isaac Sim through the pixi workspace (the same ROS environment `pixi run sim` uses) with the
@@ -44,6 +44,7 @@ def main():
     parser.add_argument("--bulk", type=int, default=1)
     parser.add_argument("--replenish", type=int, default=1)
     parser.add_argument("--minutes", type=float, default=30)
+    parser.add_argument("--speed", type=float, default=2.0, help="fleet cruise speed, m/s (scene default 1.5, gate limit 2.25)")
     parser.add_argument("--startup", type=int, default=480, help="seconds Isaac may take before the driver reports in")
     parser.add_argument("--idle", type=int, default=120, help="seconds without a heartbeat before Isaac is stopped")
     args = parser.parse_args()
@@ -77,6 +78,7 @@ def main():
                            f"--/exts/warehouse.wms/apiUrl=http://127.0.0.1:{port}/api/v1",
                            f"--/exts/warehouse.fms/demoRetail={args.retail}", f"--/exts/warehouse.fms/demoBulk={args.bulk}",
                            f"--/exts/warehouse.fms/demoReplenish={args.replenish}",
+                           f"--/exts/warehouse.vehicles/cruiseSpeed={args.speed}",
                            "--exec", str(HERE / "driver.py")]
                 env = dict(os.environ, DRYRUN_OUT=str(log), DRYRUN_SECONDS=str(args.minutes * 60), SHOT_HEARTBEAT=str(heartbeat),
                            WAREHOUSE_MISSION_TOKEN=token, DRYRUN_PIXI=str(PIXI))

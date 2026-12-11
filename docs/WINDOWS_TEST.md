@@ -8,7 +8,7 @@ Levels 1–2 need no Isaac Sim and take about 3 minutes; they are what proves Ph
 | 1 | Storefront API: unit tests + 31 concurrent race cases + 100 ledger legs on your Postgres | Postgres | 1 min |
 | 2 | Extension logic incl. the four handoff fixes, with real ROS 2 Jazzy message types | pixi | 2 min (first time ~10) |
 | 3 | Gate 0: API on Postgres, ROS bridge, wheel motion | Isaac closed, Zenoh | 2 min |
-| 4 | Dry run: an order goes from checkout to dispatch with Nav2 vehicles, no operator | Isaac, Zenoh, Postgres | 30 min |
+| 4 | Dry run: an order goes from checkout to dispatch with Nav2 vehicles, no operator | Isaac, Zenoh, Postgres | 20–25 min |
 | 5 | Manual: you place an order in the shop and watch it in Isaac | everything | as long as you like |
 
 All commands are PowerShell. Paths below are the defaults every tool uses; if yours differ, see "Other paths" at the end.
@@ -126,7 +126,7 @@ python -B tools\gate0\run.py --baseline C:\evidence\baseline-01.json --output C:
 Pass: `C:\evidence\gate0-01\summary.json` has `"technicalResult": "passed"` and all four checks `passed`.
 If `storefront` fails, open `gate0-storefront.json` (`blocked_stage`, `error_type`). If `bridgeAndWheel` fails, open `gate0-wheel.json`.
 
-## Level 4: dry run, checkout to dispatch with vehicles (about 30 min)
+## Level 4: dry run, checkout to dispatch with vehicles (about 20–25 min)
 
 Isaac closed, Zenoh still running in terminal A. Terminal B:
 
@@ -136,7 +136,9 @@ C:\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\ev
 ```
 
 It makes a scratch database and API, starts Isaac through your pixi workspace, places 1 retail + 1 bulk order and 1 replenishment, and
-lets the FMS run them with no operator.
+lets the FMS run them with no operator. Vehicles cruise at 2.0 m/s here (`--speed`, the scene default is 1.5, the forklift
+gate limit 2.25). Why it still takes ~20 min: a full retail journey is 272 m and a replenishment 303 m on the route graph, and the
+scene runs at about 0.2× real time, so every simulated second costs ~5 real seconds. `--minutes 30` is only the give-up limit.
 
 Pass (`C:\evidence\dry-01\dryrun-summary.json`): `"finished": true` and `"problems": []`. Finished means every load reached
 `at_shipping` and every transport left `requested`, which needs the Phase 0 fixes: placement posted after the vehicle's

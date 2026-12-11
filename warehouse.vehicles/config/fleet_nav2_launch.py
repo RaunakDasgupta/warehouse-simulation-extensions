@@ -49,7 +49,7 @@ def check_existing_nav2(namespace):
         rclpy.shutdown()
 
 
-def parameter_rewrites(vehicle, map_yaml, radius, bt_xml, turning_radius=2.0, reverse=True):
+def parameter_rewrites(vehicle, map_yaml, radius, bt_xml, turning_radius=2.0, reverse=True, speed=1.5):
     """RewrittenYaml rewrites; dotted paths are relative to the root key so the same key can differ per node."""
     odom, base = f"{vehicle}/odom", f"{vehicle}/base_link"
     return {
@@ -77,6 +77,9 @@ def parameter_rewrites(vehicle, map_yaml, radius, bt_xml, turning_radius=2.0, re
         **{f"controller_server{ROS}costmap_update_timeout": "10.0"},
         **{f"controller_server{ROS}FollowPath.{key}": value for key, value in (
             ("lookahead_dist", "1.5"), ("min_lookahead_dist", "1.2"), ("max_lookahead_dist", "3.0"),
+            ("desired_linear_vel", str(speed)),
+            # slow down only on curves near the vehicle's own tightest turn (forklift 5 m as before; a Carter at 0.5 m no longer crawls at 0.15 m/s)
+            ("regulated_linear_scaling_min_radius", str(2.5 * turning_radius)),
             # the costmaps hold the static map only and the planner already keeps its path a full footprint clear of it; with 2.0-2.3 m aisles
             # against a 1.94 m envelope the controller's own footprint check stops the vehicle on centimetres of tracking error
             ("use_collision_detection", "false"))},
@@ -143,10 +146,13 @@ def main():
     parser.add_argument("--radius", type=float, required=True)
     parser.add_argument("--turning-radius", type=float, default=2.0)
     parser.add_argument("--no-reverse", action="store_true")
+    parser.add_argument("--speed", type=float, default=1.5)
     args = parser.parse_args()
     folder = Path(__file__).parent
     if not VEHICLE.fullmatch(args.vehicle):
         parser.error("--vehicle must be a lowercase ROS namespace such as agv_01")
+    if not 0.2 <= args.speed <= 2.25:
+        parser.error("--speed must be 0.2-2.25 m/s (the forklift command gate rejects more)")
     if not Path(args.map).is_file() or not 0 < args.radius < 10:
         parser.error("Provide an existing map.yaml and a positive vehicle radius below 10 m")
     namespace = "/" + args.vehicle
@@ -166,7 +172,7 @@ def main():
         source_file=fleet_source(folder / "nav2.yaml"),
         root_key=args.vehicle,
         param_rewrites=parameter_rewrites(args.vehicle, args.map, args.radius, folder / "nav2_no_spin.xml", args.turning_radius,
-                                          reverse=not args.no_reverse),
+                                          reverse=not args.no_reverse, speed=args.speed),
         convert_types=True,
     )
     remappings = [("/tf", "tf"), ("/tf_static", "tf_static")]

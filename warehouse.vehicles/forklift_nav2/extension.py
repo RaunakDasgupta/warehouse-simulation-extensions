@@ -715,6 +715,9 @@ class ForkliftNav2Extension(base.ForkliftExtension):
             except ValueError as error:
                 self._fleet_stacks.fail(row.name, str(error))
                 problems.append(row.name)
+        speed = carb.settings.get_settings().get_as_float("/exts/warehouse.vehicles/cruiseSpeed")
+        for spec in specs:
+            spec["speed"] = speed or 1.5
         self._stacks_stage = stage
         self._fleet_stacks.start(specs)
         started = ", ".join(spec["vehicle"] for spec in specs) or "none"
