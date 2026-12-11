@@ -55,8 +55,9 @@ def _spawn(script, arguments):
 
 
 class FleetStacks:
-    def __init__(self, spawn=None, coarsen=None, clock=time.monotonic, stagger=STAGGER_SECONDS):
+    def __init__(self, spawn=None, coarsen=None, clock=time.monotonic, stagger=STAGGER_SECONDS, report=None):
         self._spawn = spawn or _spawn
+        self._report = report  # report(source, text, level=None): every stack line and failure goes to the Simulator's Logs tab
         self._coarsen = coarsen  # maps a map.yaml path to the (coarser) one the stacks plan on
         self._clock = clock
         self._stagger = stagger
@@ -99,7 +100,7 @@ class FleetStacks:
             try:
                 self._processes[vehicle] = self._launch(spec)
             except Exception as error:
-                self._state[vehicle] = f"failed: {error}"
+                self._fail(vehicle, str(error))
                 continue
             self._launched[vehicle] = [spec, now, 0]
             self._last_launch = now
@@ -107,7 +108,7 @@ class FleetStacks:
     def fail(self, vehicle, message):
         """Record a vehicle that could not be configured (no process was started)."""
         if vehicle not in self._processes:
-            self._state[vehicle] = f"failed: {message}"
+            self._fail(vehicle, message)
 
     def _close(self, vehicle):
         process = self._processes.pop(vehicle)
@@ -132,12 +133,12 @@ class FleetStacks:
             return
         self._close(vehicle)
         if restarts >= MAX_RESTARTS:
-            self._state[vehicle] = f"failed: Nav2 was not active within {START_TIMEOUT_SECONDS:g} s after {restarts} restart(s)"
+            self._fail(vehicle, f"Nav2 was not active within {START_TIMEOUT_SECONDS:g} s after {restarts} restart(s)")
             return
         try:
             self._processes[vehicle] = self._launch(spec)
         except Exception as error:
-            self._state[vehicle] = f"failed: {error}"
+            self._fail(vehicle, str(error))
             return
         self._launched[vehicle] = [spec, self._clock(), restarts + 1]
 
@@ -151,7 +152,9 @@ class FleetStacks:
                     break
                 kind = event.get("event")
                 if kind == "log":
-                    self._logs.setdefault(vehicle, collections.deque(maxlen=LOG_LINES)).append(str(event.get("message", ""))[:200])
+                    line = str(event.get("message", ""))
+                    self._logs.setdefault(vehicle, collections.deque(maxlen=LOG_LINES)).append(line[:200])
+                    self._tell(vehicle, line)
                 elif kind == "active":
                     self._state[vehicle] = "running"
                 elif kind in ("startup_failed", "exit"):
@@ -160,9 +163,20 @@ class FleetStacks:
                     else:
                         message = f"Nav2 exited unexpectedly (code {event.get('code')})"
                     self._close(vehicle)
-                    self._state[vehicle] = f"failed: {message}"
+                    self._fail(vehicle, message)
             if vehicle in self._processes:
                 self._restart_if_stalled(vehicle)
+
+    def _tell(self, vehicle, text, level=None):
+        if self._report is not None:
+            try:
+                self._report(f"{vehicle} Nav2", text, level)
+            except Exception:
+                pass  # the log view must never break the stacks
+
+    def _fail(self, vehicle, message):
+        self._state[vehicle] = f"failed: {message}"
+        self._tell(vehicle, f"Nav2 stack failed: {message}", "error")
 
     def snapshot(self, vehicles=()):
         """Per-vehicle state; `vehicles` lists IDs that should appear as 'stopped' when no stack was started for them."""

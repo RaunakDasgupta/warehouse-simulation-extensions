@@ -174,3 +174,16 @@ def test_blocked_plan_replans_then_requires_a_new_grant_and_monitors_parked_peer
     field["AGV_02"] = ((2, 0), .4)
     ops.poll(field, ())
     assert job.state == "Interlocked" and worker.sent[-1][0] == "cancel"
+
+
+def test_faults_and_ros_warnings_reach_the_logs_tab():
+    reported = []
+    ops = FleetOperations(lambda _: None, report=lambda source, text, level=None: reported.append((source, text, level)))
+    job = SimpleNamespace(vehicle="AMR_01", worker=None, state="Moving", detail="")
+    ops.interlock(job, "Nav2 arrival disagrees with the live PhysX chassis position")
+    assert reported == [("FMS AMR_01", "Nav2 arrival disagrees with the live PhysX chassis position", "error")]
+    job.state = "Planning"
+    ops._event(job, {"event": "log", "message": "[WARN] costmap timed out"}, {}, ())
+    ops._event(job, {"event": "failed", "message": "planner failed"}, {}, ())
+    assert reported[1:] == [("FMS AMR_01", "[WARN] costmap timed out", None), ("FMS AMR_01", "planner failed", "error")]
+    assert job.state == "Stopped"

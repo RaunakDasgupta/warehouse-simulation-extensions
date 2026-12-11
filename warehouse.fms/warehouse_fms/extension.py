@@ -59,7 +59,12 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.ui = ui
         self.usd = omni.usd.get_context()
         self.timeline = omni.timeline.get_timeline_interface()
-        self.ops = FleetOperations(_spawn)
+        try:
+            from warehouse_ui import logs as warehouse_logs  # the Simulator's Logs tab
+            self._report = warehouse_logs.report
+        except ImportError:
+            self._report = None
+        self.ops = FleetOperations(_spawn, report=self._report)
         self.stage = self.map = self.mission_stage = None
         self.zones = ()
         self.selected = None
@@ -313,6 +318,9 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 self._launch(request, vehicle, message)
             else:
                 self.queue_notes[request.id], self.blocked_until[request.id] = message, now + 5.0
+                report = getattr(self, "_report", None)  # tests build the console without its startup
+                if report:
+                    report("FMS queue", f"{request.id}: {message}", "warning")
             return
         if not self.queue or now < self.assign_at or not self.stage or not self.timeline.is_playing():
             return

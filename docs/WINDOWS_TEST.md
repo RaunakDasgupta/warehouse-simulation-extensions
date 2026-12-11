@@ -205,6 +205,8 @@ Pass:
 - WMS tab: the order appears; its load goes planned → placed → in_transit → at_shipping.
 - My orders in the browser: Confirmed → Preparing (mission claimed) → Packed → Ready for dispatch, without a page reload (refocus the tab).
 - Place a second order and press **Cancel order** before the run picks it up: it shows Cancelled and the stock goes back.
+- Simulator → **Logs** tab: no errors. Anything there carries the source (e.g. `AMR_02 Nav2`, `FMS AGV_01`) and, for known problems, a hint;
+  send a screenshot of it with any failure report.
 - http://localhost:8001/docs → `GET /simulation/reconciliation` (Authorize with the token) returns `"ok": true`.
 
 ## Other paths

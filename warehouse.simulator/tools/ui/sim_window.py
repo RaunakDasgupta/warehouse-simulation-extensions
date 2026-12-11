@@ -20,7 +20,7 @@ from pxr import Usd
 ROOT = Path(__file__).resolve().parents[2]
 PKG = ROOT / "warehouse_simulator"
 EXTS = ROOT.parent
-TABS = ("Setup", "Overview", "Fleet", "Loads", "Stations", "Diagnostics", "WMS", "FMS", "Vehicles")
+TABS = ("Setup", "Overview", "Fleet", "Loads", "Stations", "Diagnostics", "Logs", "WMS", "FMS", "Vehicles")
 for folder in (EXTS / "warehouse.wms", EXTS / "warehouse.wms" / "tools" / "ui", EXTS / "warehouse.fms", EXTS / "warehouse.fms" / "tools" / "ui"):
     sys.path.insert(0, str(folder))
 
@@ -114,6 +114,13 @@ async def main():
             window.tab(sim, stage)
 
     sim._set_tab, sim._build_setup = set_tab, build_setup
+    from warehouse_ui import logs  # sample rows for the Logs tab, the way the stacks and FMS report them
+    for second in range(12):
+        logs.report("AMR_02 Nav2", f"[lifecycle_manager-4] [INFO] [17970001{second:02d}.47] [amr_02.lifecycle_manager]: "
+                    "Waiting for service map_server/get_state...")
+    logs.report("FMS AMR_01", "Nav2 arrival disagrees with the live PhysX chassis position", "error")
+    logs.report("AGV_01 Nav2", "[controller_server-3] [WARN] [1797000201.1] [agv_01.controller_server]: Failed to make progress")
+    logs.report("warehouse.simulator", "[warehouse.simulator] Storefront unreachable: Connection refused", "error")
     sim._view = window
     window.build(sim, "Warehouse Simulator", TABS)
     sim._window.setPosition(0, 0)

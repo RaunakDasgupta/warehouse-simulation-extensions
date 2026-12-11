@@ -53,7 +53,7 @@ route_editor = _load_sibling("route_editor.py", "warehouse_simulator_route_edito
 lidar_guard = _load_sibling("lidar_guard.py", "warehouse_simulator_lidar_guard")
 sim_commissioning = _load_sibling("sim_commissioning.py", "warehouse_simulator_sim_commissioning")
 
-TABS = ("Setup", "Overview", "Fleet", "Loads", "Stations", "Diagnostics", "WMS", "FMS", "Vehicles")
+TABS = ("Setup", "Overview", "Fleet", "Loads", "Stations", "Diagnostics", "Logs", "WMS", "FMS", "Vehicles")
 
 EXTENSION_TITLE = "Warehouse Simulator"
 
@@ -121,6 +121,13 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         self._update_sub = omni.kit.app.get_app().get_update_event_stream().create_subscription_to_pop(
             self._on_update, name="warehouse.simulator.update"
         )
+        self._log_hook, self._logs_elapsed = None, 0.0
+        try:  # every Kit warning/error from the warehouse extensions, and every error from anything, goes to the Logs tab
+            from warehouse_ui import logs as warehouse_logs
+
+            self._log_hook = carb.logging.acquire_logging().add_logger(warehouse_logs.carb_listener)
+        except Exception as error:
+            carb.log_warn(f"[warehouse.simulator] Logs tab gets only Nav2 and FMS reports; Kit log hook unavailable: {error}")
         self._stage_event_sub = self._usd.get_stage_event_stream().create_subscription_to_pop(
             self._on_stage_event, name="warehouse.simulator.stage"
         )
@@ -181,6 +188,12 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         from warehouse_ui import hub
 
         hub.unregister("Simulator", self)
+        if getattr(self, "_log_hook", None) is not None:
+            try:
+                carb.logging.acquire_logging().remove_logger(self._log_hook)
+            except Exception:
+                pass
+            self._log_hook = None
         self._stop_fleet()
         if self._worker:
             self._cancel_worker()
@@ -835,6 +848,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
 
     def _on_update(self, event: Any) -> None:
         if self._fleet_scene:
+            self._refresh_logs(float((event.payload or {}).get("dt", 1.0 / 60.0)))
             self._poll_run(float((event.payload or {}).get("dt", 1.0 / 60.0)))
             self._poll_station(float((event.payload or {}).get("dt", 1.0 / 60.0)))
             return
@@ -861,6 +875,18 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
                     {"status": "mission_failed", "error": str(error)},
                 )
                 failure.add_done_callback(self._log_failure_report)
+
+    def _refresh_logs(self, dt: float) -> None:
+        """Redraw the Logs tab at most once a second, and only while it is showing and something new was logged."""
+        self._logs_elapsed = getattr(self, "_logs_elapsed", 0.0) + dt
+        frame = getattr(self, "_logs_frame", None)
+        if self._logs_elapsed < 1.0 or frame is None or getattr(self, "_tab_name", "") != "Logs":
+            return
+        self._logs_elapsed = 0.0
+        from warehouse_ui import logs as warehouse_logs
+
+        if warehouse_logs.version() != getattr(self, "_logs_seen", None):
+            frame.rebuild()
 
     @staticmethod
     def _log_failure_report(future: Future[Any]) -> None:

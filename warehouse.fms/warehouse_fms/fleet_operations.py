@@ -27,9 +27,10 @@ class Movement:
 
 
 class FleetOperations:
-    def __init__(self, spawn, clock=time.monotonic):
+    def __init__(self, spawn, clock=time.monotonic, report=None):
         self.spawn = spawn
         self.clock = clock
+        self.report = report  # report(source, text, level=None): faults go to the Simulator's Logs tab
         self.traffic = FleetTraffic()
         self.jobs = {}
         self.workers = {}  # vehicle -> its long-lived worker (idle between jobs)
@@ -126,6 +127,14 @@ class FleetOperations:
             except (OSError, RuntimeError) as exc:
                 message += f"; cancel not confirmed: {exc}"
         j.state, j.detail = "Interlocked", message
+        self._tell(j, message, "error")
+
+    def _tell(self, j, text, level=None):
+        if self.report is not None:
+            try:
+                self.report(f"FMS {j.vehicle}", text, level)
+            except Exception:
+                pass  # the log view must never break dispatch
 
     def clear(self, vehicle):
         j = self.jobs.get(vehicle)
@@ -156,7 +165,11 @@ class FleetOperations:
                 self.interlock(j, message)
             else:
                 j.state, j.detail = "Stopped", message
-        elif kind in ("log", "ready"):
+                self._tell(j, message, "error")
+        elif kind == "log":
+            self._tell(j, str(e.get("message", "")))  # kept only if it is a ROS warning/error or a known problem
+            return
+        elif kind == "ready":
             return
         elif j.state == "Canceling":
             return

@@ -304,7 +304,12 @@ class ForkliftNav2Extension(base.ForkliftExtension):
         self._docking_enabled = False
         self._goal_guards = []
         self._visual_time = None
-        self._fleet_stacks = FleetStacks(coarsen=coarse_map)
+        try:
+            from warehouse_ui import logs as warehouse_logs  # the Simulator's Logs tab
+            report = warehouse_logs.report
+        except ImportError:
+            report = None
+        self._fleet_stacks = FleetStacks(coarsen=coarse_map, report=report)
         self._stacks_stage = None
         super().on_startup(ext_id)
         settings = carb.settings.get_settings()

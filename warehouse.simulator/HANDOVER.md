@@ -27,7 +27,7 @@ The full operating guide (who does what, the WMS and FMS usage, settings and tro
 | Acceptance pack | `C:\storefront\backend\venv\Scripts\python.exe -B tools\acceptance\run_pack.py --output NEWDIR --baseline FILE` | Disposable UTF-8 PostgreSQL, real loopback HTTP. About 20 s. |
 | Loaded envelopes from geometry | `python -B tools\commissioning\envelopes.py` | Estimates only; see below. |
 | Route draft | `python -B tools\routes\generate.py [--write]` | Regenerate when ports change. |
-| UI screenshot (the one Simulator window, all nine tabs) | `python -B ..\warehouse.ui\tools\shoot.py tools\ui\sim_window.py OUT.png --enable omni.pip.compute` | Private Kit with a heartbeat watchdog (`--idle 25`, `--startup 60`). The harness uses sample WMS/FMS data. `shoot_live.py` (backend venv python, PostgreSQL running) shows the real WMS page against the real API. |
+| UI screenshot (the one Simulator window, all ten tabs) | `python -B ..\warehouse.ui\tools\shoot.py tools\ui\sim_window.py OUT.png --enable omni.pip.compute` | Private Kit with a heartbeat watchdog (`--idle 25`, `--startup 60`). The harness uses sample WMS/FMS data. `shoot_live.py` (backend venv python, PostgreSQL running) shows the real WMS page against the real API. |
 
 ## Criterion status (workbook: work items 0-10; see `plan.md` for the full 74-item ledger)
 

@@ -192,7 +192,7 @@ placeholder box, flagged `warehouse:placeholderGeometry`, to be replaced by fina
 Tabs: **Setup** (counts, access-point table, selected-point form with live occupancy and
 the placement marker, templates, the load-creation rule, validation chips), **Overview**,
 **Fleet**, **Loads** (ledger rows plus a scene check for duplicates and strays),
-**Stations** (slot state and owner) and **Diagnostics**. Select a source port and press
+**Stations** (slot state and owner), **Diagnostics** and **Logs** (every warning and error from the warehouse extensions, the five Nav2 stacks and the FMS workers, plus any Kit error; repeats fold into one row, and known problems such as the Nav2 discovery stall carry a plain-language hint; rules in `warehouse_ui/logs.py`). Select a source port and press
 **Create next load at this source**: the Simulator reserves the slot (the API also checks
 the order's stock is still reserved), journals the scene change when a run is open, checks
 the scene for the object, creates it once at the placement marker under `/World/Loads`,

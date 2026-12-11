@@ -297,3 +297,32 @@ class VehicleEntryPointTests(unittest.TestCase):
         with patch("nav2_ui.fleet_panel._commission") as commission:
             self.assertIn("No vehicle is eligible", self.ext.commission_all())
         commission.assert_not_called()
+
+
+def test_stack_lines_and_failures_reach_the_logs_tab():
+    reported = []
+    spawn = Spawner(refuse={"amr_02"})
+    stacks = module.FleetStacks(spawn, stagger=0, report=lambda source, text, level=None: reported.append((source, text, level)))
+    stacks.start([spec("AMR_01"), spec("AMR_02")])
+    stacks.poll()
+    spawn.processes["amr_01"].events.put({"event": "log", "message": "Waiting for service map_server/get_state..."})
+    spawn.processes["amr_01"].events.put({"event": "exit", "code": 1})
+    stacks.poll()
+    assert ("AMR_02 Nav2", "Nav2 stack failed: pixi missing", "error") in reported
+    assert ("AMR_01 Nav2", "Waiting for service map_server/get_state...", None) in reported
+    assert ("AMR_01 Nav2", "Nav2 stack failed: Nav2 exited unexpectedly (code 1)", "error") in reported
+    assert stacks.snapshot()["AMR_01"] == "failed: Nav2 exited unexpectedly (code 1)"
+
+
+def test_a_broken_reporter_never_breaks_the_stacks():
+    def broken(*args):
+        raise RuntimeError("view gone")
+
+    spawn = Spawner()
+    stacks = module.FleetStacks(spawn, stagger=0, report=broken)
+    stacks.start([spec("AMR_01")])
+    stacks.poll()
+    spawn.processes["amr_01"].events.put({"event": "log", "message": "[ERROR] x"})
+    spawn.processes["amr_01"].events.put({"event": "active"})
+    stacks.poll()
+    assert stacks.snapshot()["AMR_01"] == "running"

@@ -131,7 +131,8 @@ def tab(sim, stage):
     name = getattr(sim, "_tab_name", "Setup")
     if name in EMBEDDED:
         return
-    builders = {"Setup": setup_tab, "Overview": overview_tab, "Fleet": fleet_tab, "Loads": loads_tab, "Stations": stations_tab}
+    builders = {"Setup": setup_tab, "Overview": overview_tab, "Fleet": fleet_tab, "Loads": loads_tab, "Stations": stations_tab,
+                "Logs": logs_tab}
     builders.get(name, diagnostics_tab)(sim, stage)
 
 
@@ -316,3 +317,52 @@ def diagnostics_tab(sim, stage):
             ["Stations and loads", sim._station_error or "read successful"], ["Last load action", sim._spawn_message or "none"]]
     with w.panel("Diagnostics", height=w.table_height(len(rows), 32)):
         w.table([("Check", 220), ("Result", 0)], rows, row_height=32)
+
+
+def logs_tab(sim, stage):
+    """Warnings and errors from every warehouse extension, the Nav2 stacks and the FMS, newest first (warehouse_ui.logs)."""
+    sim._logs_frame = ui.Frame()
+    sim._logs_frame.set_build_fn(lambda: _logs_body(sim))
+
+
+def _toggle_errors_only(sim):
+    sim._logs_errors_only = not getattr(sim, "_logs_errors_only", False)
+    sim._logs_frame.rebuild()
+
+
+def _clear_logs(sim):
+    from warehouse_ui import logs
+
+    logs.clear()
+    sim._logs_frame.rebuild()
+
+
+def _logs_body(sim):
+    import time
+
+    from warehouse_ui import logs
+
+    sim._logs_seen = logs.version()
+    errors_only = getattr(sim, "_logs_errors_only", False)
+    found, total = logs.rows(errors_only), logs.counts()
+    with ui.VStack(spacing=8, height=0):
+        with ui.HStack(height=34, spacing=10):
+            w.chip(f"{total['error']} errors", "bad" if total["error"] else "off")
+            w.chip(f"{total['warning']} warnings", "warn" if total["warning"] else "off")
+            w.label("Repeats are folded into one row. Hints explain known problems.", "small")
+            w.IconButton("Show all" if errors_only else "Errors only", None, lambda: _toggle_errors_only(sim)).build()
+            w.IconButton("Clear", "reset", lambda: _clear_logs(sim)).build()
+        if not found:
+            w.label("No warnings or errors so far.", "muted")
+        for row in found[:100]:
+            seen = time.strftime("%H:%M:%S", time.localtime(row["last"]))
+            repeats = f"  x{row['count']} since {time.strftime('%H:%M:%S', time.localtime(row['first']))}" if row["count"] > 1 else ""
+            with w.panel(height=0):
+                with ui.HStack(height=24, spacing=10):
+                    w.chip(row["level"], "bad" if row["level"] == "error" else "warn")
+                    w.label(row["source"], width=ui.Pixel(220))
+                    w.label(seen + repeats, "small")
+                w.label(row["message"], word_wrap=True, height=0)
+                if row["hint"]:
+                    w.label("What it means: " + row["hint"], "amber", word_wrap=True, height=0)
+                ui.Spacer(height=8)
