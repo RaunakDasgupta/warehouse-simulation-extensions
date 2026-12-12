@@ -83,9 +83,15 @@ def parameter_rewrites(vehicle, map_yaml, radius, bt_xml, turning_radius=2.0, re
             ("vx_max", str(speed)), ("vx_min", str(-min(speed, REVERSE_SPEED) if reverse else 0.0)),
             ("AckermannConstraints.min_turning_r", str(turning_radius)))} if drive in ("diff", "mppi-ackermann") else
            {f"controller_server{ROS}FollowPath.{key}": value for key, value in (
-            # pure pursuit weaves when its lookahead is shorter than the wheelbase (forklift 1.4 m): it did at 1.2 m under Gazebo physics
-            ("lookahead_dist", "2.0"), ("min_lookahead_dist", "2.0"), ("max_lookahead_dist", "3.0"),
+            # pure pursuit weaves when the point it steers at is closer than the wheelbase (forklift 1.4 m). With the fixed curvature
+            # lookahead on, RPP steers at curvature_lookahead_dist (0.6 m in nav2.yaml) and lookahead_dist only sets speed and direction.
+            # 2.6 m at 2 m/s; down to 1 m when slow, because a longer one cuts the short arcs of a three-point turn and misses the heading
+            ("use_fixed_curvature_lookahead", "false"),
+            ("lookahead_dist", "2.0"), ("min_lookahead_dist", "1.0"), ("max_lookahead_dist", "3.0"), ("lookahead_time", "1.3"),
             ("desired_linear_vel", str(speed)),
+            # RPP slows linearly over this distance, so it brakes hardest at its start, at speed^2 / distance: keep that under 0.8 m/s2
+            # (2 m/s: 5 m). With 1.5 m a 1500 kg forklift limited to 1 m/s2 rolled 0.6 m past the port
+            ("approach_velocity_scaling_dist", str(round(max(1.5, speed ** 2 / 0.8), 2))),
             # slow down only on curves near the vehicle's own tightest turn (forklift 5 m as before; a Carter at 0.5 m no longer crawls at 0.15 m/s)
             ("regulated_linear_scaling_min_radius", str(2.5 * turning_radius)),
             # the costmaps hold the static map only and the planner already keeps its path a full footprint clear of it; with 2.0-2.3 m aisles

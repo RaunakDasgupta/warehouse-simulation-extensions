@@ -152,8 +152,8 @@ pixi run --as-is --manifest-path C:\IsaacSim-ros_workspaces\jazzy_ws\pixi.toml p
 ```
 
 One JSON line per mission (events, planned metres, arrival error), then a summary. Logs and a 1 s position trace per vehicle:
-`%TEMP%\warehouse_leg_test`. Expected (macOS, 2026-12-12): all three AMR missions and BulkToOutbound pass; InboundToStingray and
-AsrsToStingray reach STINGRAY_IN but the forklift does not finish the reverse-in turn (plan 2.6 tuning). `--agv-drive mppi-ackermann`
+`%TEMP%\warehouse_leg_test`. Expected: all six missions pass (the forklift ones were last
+confirmed with physics, below, not with the stand-ins). `--agv-drive mppi-ackermann`
 tries MPPI on the forklifts. The AMR stacks need the MPPI controller: if a stack log says `nav2_mppi_controller` is missing, run
 `pixi add ros-jazzy-nav2-mppi-controller` in `C:\IsaacSim-ros_workspaces\jazzy_ws`. Not covered: physics, Isaac's real-time factor,
 traffic grants between vehicles.
@@ -162,9 +162,13 @@ traffic grants between vehicles.
 front-steered forklift, with acceleration limits, wheel friction and collisions against walls built from the same Nav2 map. Gazebo
 publishes the topics Isaac does (`/<ns>/cmd_vel`, `/<ns>/odom`, `/<ns>/tf`, `/clock`), so Nav2 and the FMS worker run unchanged. Once:
 `pixi add ros-jazzy-ros-gz-sim ros-jazzy-ros-gz-bridge` in the Jazzy workspace. Then add `--sim gazebo` to the command above. Expected
-(macOS, 2026-12-12): the three AMR missions pass with the same errors as the stand-in; forklifts: BulkToOutbound and AsrsToStingray
-pass, InboundToStingray may still stall short of STINGRAY_IN (being fixed). The Gazebo forklift steers 20 % tighter than the planner's
-turning radius; the Isaac forklift needs the same margin (planner radius at least 1.25x its measured minimum).
+(macOS, 2026-12-12): all six missions pass, 76-133 s each, within 0.22 m; forklifts up to 19.5 degrees off heading at STINGRAY_IN (limit
+20). The Gazebo forklift turns down to 1.75 m measured, against the planner's 2.0 m, and brakes at 1 m/s2: measure both on the Isaac
+forklift. If it turns wider than about 1.75 m, raise the planner's turning radius; if it brakes slower, raise
+`approach_velocity_scaling_dist` in `fleet_nav2_launch.py`. Each worker log has one `drive ...` line per piece driven.
+
+On an Apple Silicon Mac, `tools/sim-test` holds the whole environment: `pixi run zenoh` in one terminal, then
+`pixi run leg-test --sim gazebo --missions InboundToStingray`.
 
 ## Level 4: dry run, checkout to dispatch with vehicles (about 20–25 min)
 

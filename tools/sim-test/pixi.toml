@@ -1,0 +1,36 @@
+# Nav2 + Gazebo Harmonic (RoboStack Jazzy) for warehouse.simulator/tools/dryrun/leg_test.py on a Mac. Windows uses jazzy_ws instead.
+#   pixi run zenoh                                              (leave running)
+#   pixi run leg-test --sim gazebo --missions BulkToOutbound    (second terminal)
+[workspace]
+name = "warehouse-sim-test"
+channels = ["robostack-jazzy", "conda-forge"]
+platforms = ["osx-arm64"]
+
+[dependencies]
+python = "3.12.*"
+ros-jazzy-rclpy = "*"
+ros-jazzy-launch-ros = "*"
+ros-jazzy-nav2-common = "*"
+ros-jazzy-nav2-map-server = "*"
+ros-jazzy-nav2-planner = "*"
+ros-jazzy-nav2-controller = "*"
+ros-jazzy-nav2-behaviors = "*"
+ros-jazzy-nav2-bt-navigator = "*"
+ros-jazzy-nav2-lifecycle-manager = "*"
+ros-jazzy-nav2-smac-planner = "*"
+ros-jazzy-nav2-regulated-pure-pursuit-controller = "*"
+ros-jazzy-nav2-mppi-controller = "*"
+ros-jazzy-tf2-ros = "*"
+ros-jazzy-rmw-zenoh-cpp = "*"
+ros-jazzy-ros-gz-sim = "*"
+ros-jazzy-ros-gz-bridge = "*"
+libabseil = "20260526.*"  # ros-gz-bridge 1.0.23 is built against it; a newer one fails with "Library not loaded: libabsl_hash"
+pyyaml = "*"
+pillow = "*"
+
+[activation.env]
+RMW_IMPLEMENTATION = "rmw_zenoh_cpp"
+
+[tasks]
+zenoh = "$CONDA_PREFIX/lib/rmw_zenoh_cpp/rmw_zenohd"
+leg-test = "python -u ../../warehouse.simulator/tools/dryrun/leg_test.py"

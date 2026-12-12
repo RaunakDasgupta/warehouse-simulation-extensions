@@ -122,6 +122,9 @@ def test_cruise_speed_reaches_the_stack_and_its_controller():
     follow = "controller_server.ros__parameters.FollowPath."
     assert rewrites[follow + "desired_linear_vel"] == "2.0"
     assert rewrites[follow + "regulated_linear_scaling_min_radius"] == "1.25"
+    assert rewrites[follow + "approach_velocity_scaling_dist"] == "5.0"  # 2 m/s braking at 0.8 m/s2
+    assert rewrites[follow + "use_fixed_curvature_lookahead"] == "false"
+    assert 2.0 * float(rewrites[follow + "lookahead_time"]) > 1.4  # at cruise speed it looks further ahead than the wheelbase
     assert launch.parameter_rewrites("agv_01", MAP, 1.94, "bt.xml", 2.0)[follow + "desired_linear_vel"] == "1.5"
 
 

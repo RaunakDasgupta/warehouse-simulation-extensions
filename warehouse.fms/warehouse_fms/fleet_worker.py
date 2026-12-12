@@ -25,7 +25,11 @@ GRANT_TIMEOUT = 15 * 60
 DISCOVERY_SECONDS, CALL_SECONDS = 90, 30
 XY_TOLERANCE, YAW_TOLERANCE = 0.25, 0.35
 LINE_UP_METRES, SHORT_PIECE_METRES = 3.0, 2.0  # forklifts back straight out of a port and line up 3 m before the next one
-CUSP_REPLANS = 5  # per leg: after each change of direction the rest is planned again from where the vehicle really is
+RUN_IN_METRES = (6.0, 5.0, 7.0, 4.0, 8.0)  # straight run into a port, best first: a forklift needs about three look-aheads to settle
+CUSP_REPLANS = 5  # per leg: before a short piece, or after a stall, the rest is planned again from where the vehicle really is
+LONG_PIECE_METRES = 8.0  # a piece this long absorbs the error made at a cusp without a replan
+STUB_METRES = 0.5  # shorter pieces are the planner overshooting a pose by one step and coming back; they are not driven
+REPLAN_CORRIDOR_METRES = 3.0  # the FMS granted the offered path; a replan may not leave it by more than this
 START_TOLERANCE = 0.6  # how far the robot may be from the first point of its authored route
 
 
@@ -147,6 +151,11 @@ def piece_lengths(points):
     return [sum(math.dist(points[k], points[k + 1]) for k in range(first, last)) for first, last in direction_pieces(points)]
 
 
+def stays_near(points, granted, distance):
+    """Every point within `distance` of the granted path."""
+    return all(min(math.dist(p, q) for q in granted) <= distance for p in points)
+
+
 def goal_at(x, y, heading):
     return {"frame_id": "map", "position": [x, y, 0.0], "orientation": [0.0, 0.0, math.sin(heading / 2), math.cos(heading / 2)]}
 
@@ -156,6 +165,28 @@ def yaw(q):
     if not math.isclose(norm, 1.0, abs_tol=0.01):
         raise ValueError("invalid rotation")
     return math.atan2(2 * (q.w*q.z + q.x*q.y), norm**2 - 2 * (q.y*q.y + q.z*q.z))
+
+
+class Overrun(RuntimeError):
+    """The vehicle drove much further than the piece it was given: it is circling or rocking around a point it cannot reach."""
+
+
+def overrun_watch(pose, length):
+    """Call repeatedly while driving a piece of `length` metres; raises Overrun past 1.5x that plus 1 m. Nav2's progress checker does
+    not see this: a forklift orbiting a point inside its turning circle keeps moving."""
+    limit, driven, last = 1.5 * length + 1.0, 0.0, None
+
+    def check():
+        nonlocal driven, last
+        now = pose()
+        if now is None:
+            return
+        if last is None or math.dist(now[:2], last) > 0.05:  # ignore jitter while standing
+            driven += math.dist(now[:2], last) if last else 0.0
+            last = now[:2]
+        if driven > limit:
+            raise Overrun(f"follow_path overrun: drove {driven:.1f} m on a {length:.1f} m piece")
+    return check
 
 
 class Navigation:
@@ -246,6 +277,21 @@ class Navigation:
             raise ValueError("invalid TF translation")
         return p.x, p.y, p.z, yaw(msg.transform.rotation)
 
+    def standstill(self):
+        """A predicate for `wait`: the pose once it has changed less than 1 cm for half a second of sim time."""
+        clock = self.node.get_clock()
+        after, rest = clock.now().nanoseconds, None
+
+        def check():
+            nonlocal rest
+            now, pose = clock.now().nanoseconds, self.pose(after)
+            if pose is None:
+                return None
+            if rest is None or math.dist(pose[:2], rest[1][:2]) > 0.01:
+                rest = now, pose
+            return pose if now - rest[0] >= 500_000_000 else None
+        return check
+
     def cancel(self, action, name, goal_id, sent, handle, result):
         from action_msgs.msg import GoalStatus
         from action_msgs.srv import CancelGoal
@@ -286,7 +332,7 @@ class Navigation:
                                           GoalStatus.STATUS_ABORTED):
             raise RuntimeError("cancel did not confirm terminal status")
 
-    def execute(self, action, name, request, seconds):
+    def execute(self, action, name, request, seconds, watch=None):
         from action_msgs.msg import GoalStatus
         from unique_identifier_msgs.msg import UUID
 
@@ -304,7 +350,7 @@ class Navigation:
                 terminal = True
                 raise RuntimeError(f"{name} rejected goal")
             result = handle.get_result_async()
-            self.wait(result.done, seconds, f"{name} result")
+            self.wait(lambda: (watch and watch()) or result.done(), seconds, f"{name} result")
             reply = result.result()
             terminal = reply.status in (GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_CANCELED,
                                         GoalStatus.STATUS_ABORTED)
@@ -359,37 +405,65 @@ class Navigation:
             request.start = to_pose(start, stamp=stamp).pose
         return self.execute(ComputePathToPose, "compute_path_to_pose", request, 60).path
 
-    def lined_up(self, path, goal, current):
+    def straight(self, start, goal):
+        """A straight line between two poses of one heading, or None if it is blocked. Not planned: Smac works in 5 degree heading steps,
+        so for a vehicle 2 degrees off the grid its "straight" path is a shuffle."""
+        from nav2_msgs.srv import IsPathValid
+        from nav_msgs.msg import Path
+
+        stamp, (a, b) = self.node.get_clock().now().to_msg(), (p["position"] for p in (start, goal))
+        steps = max(1, math.ceil(math.dist(a, b) / 0.1))
+        poses = [to_pose({**goal, "position": [u + (v - u) * k / steps for u, v in zip(a, b)]}, stamp=stamp).pose
+                 for k in range(steps + 1)]
+        client = self.node.create_client(IsPathValid, "is_path_valid")
+        try:
+            self.wait(client.service_is_ready, CALL_SECONDS, "path check")
+            for part in (poses, poses[::-1]):  # Nav2 checks only from the point nearest the vehicle onwards: ask both ways
+                request = IsPathValid.Request(path=Path(header=poses[0].header, poses=part))
+                future = client.call_async(request)
+                self.wait(future.done, CALL_SECONDS, "path check")
+                if not future.result().is_valid:
+                    return None
+        finally:
+            self.node.destroy_client(client)
+        return poses
+
+    def lined_up(self, path, goal, current, back_out=True):
         """A Reeds-Shepp plan out of or into a pallet port often starts or ends with a ~1 m three-point shuffle that a forklift cannot
-        track. Back 3 m straight out of the current port if the plan starts with one, and always line up 3 m before the goal and drive
-        straight in. Every part is planned by Nav2, so the costmap checks it; a straight part counts only if the planner keeps it under
-        1.5x the straight distance. If any part fails, keep the original path."""
-        lengths = piece_lengths([(p.pose.position.x, p.pose.position.y) for p in path.poses])
-        if sum(lengths) < 2 * LINE_UP_METRES:
-            return path
+        track. Back 3 m straight out of the current port if the plan starts with one, and always finish with a straight run into the
+        port. The run-in's length is the first of RUN_IN_METRES that leaves no short piece, else the one with the fewest. Nav2 plans the
+        middle and checks the straight parts. If nothing fits, keep the original path."""
+        def lengths(poses):
+            return [v for v in piece_lengths([(p.pose.position.x, p.pose.position.y) for p in poses]) if v >= STUB_METRES]
+
+        pieces = lengths(path.poses)
+        if (back_out and sum(pieces) < 2 * LINE_UP_METRES) or (not back_out and len(pieces) == 1):
+            return path  # a short hop, or a replan that reaches the goal in one move
         x, y, _, h = current
         q = goal["orientation"]
         gx, gy, gh = goal["position"][0], goal["position"][1], 2 * math.atan2(q[2], q[3])
-        depart = len(lengths) > 1 and lengths[0] < SHORT_PIECE_METRES
-        start = goal_at(x - LINE_UP_METRES * math.cos(h), y - LINE_UP_METRES * math.sin(h), h) if depart else None
-        # always finish with a straight run in: pure pursuit then arrives on the port's heading instead of cutting the last turn
-        stage = goal_at(gx - LINE_UP_METRES * math.cos(gh), gy - LINE_UP_METRES * math.sin(gh), gh)
-
-        def straight(to, origin=None):
-            part = self.compute(to, origin)
-            points = [(p.pose.position.x, p.pose.position.y) for p in part.poses]
-            # Smac often overshoots the end by one 0.35 m step and comes back; the cusp checker takes such a stub as done at once
-            return list(part.poses) if len(points) > 1 and sum(piece_lengths(points)) <= 1.5 * LINE_UP_METRES else None
-
-        try:
-            out = straight(start) if start else []
-            middle = list(self.compute(stage, start).poses)
-            into = straight(goal, stage)
-        except RuntimeError:
-            return path
-        if out is None or into is None or not middle:
-            return path
-        return type(path)(header=path.header, poses=out + middle[1 if out else 0:] + into[1:])
+        start, out, found = None, [], []
+        if back_out and len(pieces) > 1 and pieces[0] < SHORT_PIECE_METRES:
+            start = goal_at(x - LINE_UP_METRES * math.cos(h), y - LINE_UP_METRES * math.sin(h), h)
+            out = self.straight(goal_at(x, y, h), start)
+            if out is None:
+                return path
+        for run_in in RUN_IN_METRES:
+            stage = goal_at(gx - run_in * math.cos(gh), gy - run_in * math.sin(gh), gh)
+            try:
+                into = self.straight(stage, goal)
+                middle = list(self.compute(stage, start).poses) if into else []
+            except RuntimeError:
+                continue
+            if not middle:
+                continue
+            poses = out + middle[1 if out else 0:] + into[1:]
+            pieces = lengths(poses)
+            short = sum(v < SHORT_PIECE_METRES for v in pieces)
+            found.append((short, len(pieces), len(found), poses))
+            if not short:
+                break
+        return type(path)(header=path.header, poses=min(found)[3]) if found else path
 
     def authored(self, route, goal):
         """Follow the FMS's authored route instead of asking Nav2 to plan one. Same checks as a planned path."""
@@ -425,39 +499,52 @@ class Navigation:
         start = path.poses[0].pose.position
         if math.dist(current[:2], (start.x, start.y)) > XY_TOLERANCE:
             raise ValueError("robot moved away from granted start")
-        # One direction at a time (see direction_pieces). A vehicle reaches a cusp only roughly, so a planned path is planned again
-        # from its real pose after each cusp; the replan stays local to the cusp, inside the area granted for this leg. Authored
-        # routes (fixed path tables) are never replanned.
-        replans = CUSP_REPLANS if replan else 0
+        # One direction at a time (see direction_pieces). A vehicle reaches a cusp only roughly, so before a short piece, or after a
+        # piece it could not track, a planned path is planned again from its real pose. A replan never backs out again and must stay
+        # near the granted path: nothing else was reserved. Authored routes (fixed path tables) are never replanned.
+        def xy(some):
+            return [(p.pose.position.x, p.pose.position.y) for p in some.poses]
+
+        granted, replans = xy(path), CUSP_REPLANS if replan else 0
         while True:
-            pieces = direction_pieces([(p.pose.position.x, p.pose.position.y) for p in path.poses])
+            pieces = direction_pieces(xy(path))
+            while len(pieces) > 1 and piece_lengths(xy(path)[pieces[0][0]:pieces[0][1] + 1])[0] < STUB_METRES:
+                path = type(path)(header=path.header, poses=path.poses[pieces[0][1]:])
+                pieces = direction_pieces(xy(path))
             first, last = pieces[0]
             request = FollowPath.Goal()
             request.path = path if len(pieces) == 1 else type(path)(header=path.header, poses=path.poses[first:last + 1])
             request.controller_id = "FollowPath"
             request.goal_checker_id = "goal_checker" if len(pieces) == 1 else "cusp_checker"
+            stalled = None
+            (ax, ay), (bx, by) = xy(request.path)[0], xy(request.path)[-1]
+            print(f"drive {sum(piece_lengths(xy(request.path))):.1f} m ({ax:.1f}, {ay:.1f}) -> ({bx:.1f}, {by:.1f}), "
+                  f"{len(pieces) - 1} more after it, {replans} replans left", file=sys.stderr, flush=True)
             try:
-                self.execute(FollowPath, "follow_path", request, 900)
-                stalled = False
-            except RuntimeError as error:  # a piece the vehicle could not track (no progress): plan again from where it is
-                if not replans or "status=6 error=105" not in str(error):
+                self.execute(FollowPath, "follow_path", request, 900, overrun_watch(self.pose, sum(piece_lengths(xy(request.path)))))
+            except RuntimeError as error:  # 105: no progress
+                if not replans or not (isinstance(error, Overrun) or "status=6 error=105" in str(error)):
                     raise
-                stalled = True
+                stalled = error
             if len(pieces) == 1 and not stalled:
                 break
             rest = type(path)(header=path.header, poses=path.poses[last:])
-            if replans:
+            if replans and (stalled or piece_lengths(xy(rest))[0] < LONG_PIECE_METRES):
                 replans -= 1
-                current = self.wait(lambda: self.pose(clock.now().nanoseconds - 1), CALL_SECONDS, "fresh TF at cusp")
+                asked_at = clock.now().nanoseconds
+                current = self.wait(lambda: self.pose(asked_at), CALL_SECONDS, "fresh TF at cusp")
                 try:
-                    rest = self.lined_up(self.compute(goal), goal, current) if self.ns.startswith("agv") else self.compute(goal)
+                    fresh = self.compute(goal)
+                    if self.ns.startswith("agv"):
+                        fresh = self.lined_up(fresh, goal, current, back_out=False)
                 except RuntimeError:
-                    if stalled:
-                        raise
-                    # keep the rest of the current plan
+                    fresh = None
+                if fresh and fresh.poses and stays_near(xy(fresh), granted, REPLAN_CORRIDOR_METRES):
+                    rest = fresh
+                elif stalled:
+                    raise stalled
             path = rest
-        after = clock.now().nanoseconds
-        measured = self.wait(lambda: self.pose(after), CALL_SECONDS, "fresh post-result TF")
+        measured = self.wait(self.standstill(), DISCOVERY_SECONDS, "post-result standstill")  # Nav2 reports the goal while still rolling
         q = goal["orientation"]
         target = (*goal["position"], 2 * math.atan2(q[2], q[3]))
         if not near_pose(measured, target, XY_TOLERANCE, YAW_TOLERANCE):

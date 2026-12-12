@@ -433,37 +433,49 @@ def test_forklift_paths_line_up_straight_into_the_port_and_back_out_of_a_shuffle
         return SimpleNamespace(header="map", poses=poses)
 
     def at(goal):
-        return tuple(round(v, 2) for v in goal["position"][:2]) if goal else None
+        return tuple(round(v, 2) + 0.0 for v in goal["position"][:2]) if goal else None
 
-    def planner(goal, start=None):
+    def compute(goal, start=None):
         calls.append((at(goal), at(start)))
-        return {((0.0, -3.0), None): path_of((0, 0), (0, -3.35), (0, -3)),  # straight out, with Smac's one-step overshoot
-                ((0.0, 47.0), (0.0, -3.0)): path_of((0, -3), (0, 47)),
-                ((0.0, 47.0), None): path_of((0, 0), (0, 47)),
-                ((0.0, 50.0), (0.0, 47.0)): path_of((0, 47), (0, 50))}[calls[-1]]  # straight in
+        return middles.get(at(goal)) or path_of(at(start) or (0, 0), at(goal))
 
-    calls = []
-    nav = SimpleNamespace(compute=planner)
+    calls, middles, blocked = [], {}, set()
+    nav = SimpleNamespace(compute=compute, straight=lambda a, b: None if at(b) in blocked else path_of(at(a), at(b)).poses)
     goal = worker.goal_at(0.0, 50.0, math.pi / 2)  # port entered heading +y
     here = (0.0, 0.0, 0.0, math.pi / 2)  # nose-in at a port, heading +y
     points = lambda path: [(p.pose.position.x, p.pose.position.y) for p in path.poses]
+    lined_up = lambda path, **more: worker.Navigation.lined_up(nav, path, goal, here, **more)
 
     clean = path_of((0, 0), (0, -5), (0, 50))  # 5 m back out, then forward: no need to back out again, but still line up
-    assert points(worker.Navigation.lined_up(nav, clean, goal, here)) == [(0, 0), (0, 47), (0, 50)]
+    assert points(lined_up(clean)) == [(0, 0), (0, 44), (0, 50)]
 
     shuffle = path_of((0, 0), (0.3, -1), (0.5, 0), (0, 49), (0.3, 48.6), (0, 50))  # 1 m out, ..., 1.4 m three-point turn in
-    assert points(worker.Navigation.lined_up(nav, shuffle, goal, here)) == [(0, 0), (0, -3.35), (0, -3), (0, 47), (0, 50)]
+    assert points(lined_up(shuffle)) == [(0, 0), (0, -3), (0, 44), (0, 50)]
+
+    middles[(0.0, 44.0)] = path_of((0, -3), (0, 44.7), (0, 44))  # a 0.7 m shuffle at 6 m before the port: line up at 5 m instead
+    calls.clear()
+    assert points(lined_up(shuffle)) == [(0, 0), (0, -3), (0, 45), (0, 50)] and len(calls) == 2
+
+    for y in (42.0, 43.0, 45.0, 46.0):  # every distance ends in a shuffle: take the one with the fewest short pieces
+        middles[(0.0, y)] = path_of((0, -3), (0, y + 0.7), (0, y), (0, y + 0.7), (0, y))
+    assert (0, 44.7) in points(lined_up(shuffle))
 
     short = path_of((0, 0), (0, 4))
-    assert worker.Navigation.lined_up(nav, short, worker.goal_at(0.0, 4.0, math.pi / 2), here) is short  # a 4 m leg is left alone
+    assert lined_up(short) is short  # a 4 m leg is left alone
+    one_move = path_of((0, 47), (0, 50))
+    assert lined_up(one_move, back_out=False) is one_move  # so is a replan that gets there in one move
+    assert points(lined_up(shuffle, back_out=False))[:2] != [(0, 0), (0, -3)]  # a replan never backs out again
 
-    nav.compute = lambda goal, start=None: path_of((0, 0), (4, -2), (0, -3)) if at(goal) == (0.0, -3.0) else planner(goal, start)
-    assert worker.Navigation.lined_up(nav, shuffle, goal, here) is shuffle  # the way out is not straight: keep the original
+    blocked.add((0.0, -3.0))
+    assert lined_up(shuffle) is shuffle  # no room behind
+    blocked = {(0.0, 50.0)}
+    nav.straight = lambda a, b: None if at(b) in blocked else path_of(at(a), at(b)).poses
+    assert lined_up(shuffle) is shuffle  # no straight run in
 
     def no_room(goal, start=None):
         raise RuntimeError("compute_path_to_pose status=6 error=205")
-    nav.compute = no_room
-    assert worker.Navigation.lined_up(nav, shuffle, goal, here) is shuffle
+    nav.compute, blocked = no_room, set()
+    assert lined_up(shuffle) is shuffle
 
 
 def test_planned_paths_are_replanned_from_the_real_pose_after_each_cusp_and_authored_ones_are_not():
@@ -483,8 +495,8 @@ def test_planned_paths_are_replanned_from_the_real_pose_after_each_cusp_and_auth
     replanned = path_of((1.8, 0.3), (0, 0.3))  # from where the vehicle really stopped, not the planned cusp at (2, 0)
     nav = SimpleNamespace(ns="amr_01", node=SimpleNamespace(get_clock=lambda: SimpleNamespace(now=lambda: SimpleNamespace(nanoseconds=1))),
                           clients={}, wait=lambda predicate, *a: predicate(), wait_active=lambda server: None,
-                          pose=lambda after=0: next(poses), compute=lambda goal: replanned,
-                          execute=lambda action, name, request, seconds: followed.append(
+                          pose=lambda after=0: next(poses), standstill=lambda: lambda: next(poses), compute=lambda goal: replanned,
+                          execute=lambda action, name, request, seconds, watch=None: followed.append(
                               ([(p.pose.position.x, p.pose.position.y) for p in request.path.poses], request.goal_checker_id)))
     from nav2_msgs.action import FollowPath
     nav.clients[FollowPath] = SimpleNamespace(server_is_ready=lambda: True)
@@ -501,7 +513,7 @@ def test_planned_paths_are_replanned_from_the_real_pose_after_each_cusp_and_auth
     poses = iter([(0.0, 0.0, 0.0, 0.0), (1.0, 0.5, 0.0, 0.0), (0.0, 0.3, 0.0, 0.0)])
     replies = iter([RuntimeError("follow_path status=6 error=105"), None])
 
-    def execute(action, name, request, seconds):
+    def execute(action, name, request, seconds, watch=None):
         followed.append([(p.pose.position.x, p.pose.position.y) for p in request.path.poses])
         reply = next(replies)
         if reply:
@@ -512,3 +524,37 @@ def test_planned_paths_are_replanned_from_the_real_pose_after_each_cusp_and_auth
     poses, replies = iter([(0.0, 0.0, 0.0, 0.0)]), iter([RuntimeError("follow_path status=6 error=105")])
     with pytest.raises(RuntimeError, match="error=105"):
         worker.Navigation.follow(nav, path_of((0, 0), (0, 0.3)), {"position": [0.0, 0.3, 0.0], "orientation": [0, 0, 0, 1]})
+
+    # a replan that leaves the granted path is not driven: the rest of the granted one is, or the stall is reported
+    nav.compute = lambda goal: path_of((1.8, 0.3), (1.8, 9), (0, 0.1))
+    nav.execute = lambda action, name, request, seconds, watch=None: followed.append([(p.pose.position.x, p.pose.position.y) for p in request.path.poses])
+    followed.clear()
+    poses = iter([(0.0, 0.0, 0.0, 0.0), (1.8, 0.3, 0.0, 0.0), (0.0, 0.1, 0.0, 0.0)])
+    worker.Navigation.follow(nav, planned, {"position": [0.0, 0.1, 0.0], "orientation": [0, 0, 0, 1]}, replan=True)
+    assert followed == [[(0, 0), (2, 0)], [(2, 0), (0, 0.1)]]
+
+    followed.clear()  # a long next piece absorbs the cusp error: no replan
+    poses = iter([(0.0, 0.0, 0.0, 0.0), (-20.0, 0.0, 0.0, 0.0)])
+    worker.Navigation.follow(nav, path_of((0, 0), (2, 0), (-20, 0)), {"position": [-20.0, 0.0, 0.0], "orientation": [0, 0, 0, 1]}, replan=True)
+    assert followed == [[(0, 0), (2, 0)], [(2, 0), (-20, 0)]]
+
+
+def test_arrival_is_judged_once_the_vehicle_stands_still():
+    times, rolling = iter(range(0, 10_000, 100)), iter([0.0, 0.3, 0.5, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6])  # every 100 ms
+    clock = SimpleNamespace(now=lambda: SimpleNamespace(nanoseconds=next(times) * 1_000_000))
+    nav = SimpleNamespace(node=SimpleNamespace(get_clock=lambda: clock), pose=lambda after: (next(rolling), 0.0, 0.0, 0.0))
+    check = worker.Navigation.standstill(nav)
+    polls = [check() for _ in range(9)]
+    assert polls[:8] == [None] * 8 and polls[8] == (0.6, 0.0, 0.0, 0.0)
+
+
+def test_a_vehicle_circling_a_point_it_cannot_reach_is_stopped():
+    circle = iter((2 * math.cos(a / 10), 2 * math.sin(a / 10), 0.0, 0.0) for a in range(1000))
+    check = worker.overrun_watch(lambda: next(circle), 1.5)
+    with pytest.raises(worker.Overrun):
+        for _ in range(100):  # 20 m around a 1.5 m piece
+            check()
+    line = iter([None] + [(x / 10, 0.01 * (x % 2), 0.0, 0.0) for x in range(16)] + [(1.5, 0.01 * (x % 2), 0.0, 0.0) for x in range(500)])
+    check = worker.overrun_watch(lambda: next(line), 1.5)
+    for _ in range(500):  # drives the piece, then stands at the end with pose jitter
+        check()

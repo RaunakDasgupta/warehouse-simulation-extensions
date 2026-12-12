@@ -82,7 +82,9 @@ def _ackermann(ns, pose, turning_radius):
     """A pallet forklift: 2.2 x 1.2 m, 1500 kg, front wheels steered to the planner's minimum turning radius."""
     x, y, h = pose
     base = 1.4
-    limit = math.atan(base / (0.8 * turning_radius))  # the vehicle turns 20 % tighter than the planner assumes, so it can hold planned arcs
+    tightest = 0.8 * turning_radius  # the vehicle turns 20 % tighter than the planner assumes, so it can hold planned arcs
+    limit = math.asin(min(1.0, base / tightest))  # the plugin's own rule: tightest radius = wheel base / sin(steering_limit)
+    inner = math.atan2(base, tightest - 0.55)  # the inside wheel steers further than the vehicle's mean angle
 
     def wheel(name, dx, dy, steer):
         hub = f"{name}_steer" if steer else "base_link"
@@ -90,7 +92,7 @@ def _ackermann(ns, pose, turning_radius):
     <link name="{name}_steer"><pose>{dx} {dy} 0.25 0 0 0</pose>
       <inertial><mass>5</mass><inertia><ixx>0.05</ixx><iyy>0.05</iyy><izz>0.05</izz></inertia></inertial></link>
     <joint name="{name}_steer_joint" type="revolute"><parent>base_link</parent><child>{name}_steer</child>
-      <axis><xyz>0 0 1</xyz><limit><lower>{-limit}</lower><upper>{limit}</upper><effort>1e6</effort></limit></axis></joint>""" if steer else ""
+      <axis><xyz>0 0 1</xyz><limit><lower>{-inner}</lower><upper>{inner}</upper><effort>1e6</effort></limit></axis></joint>""" if steer else ""
         return steering + f"""
     <link name="{name}"><pose>{dx} {dy} 0.25 -1.5708 0 0</pose>
       <inertial><mass>20</mass><inertia><ixx>0.4</ixx><iyy>0.4</iyy><izz>0.6</izz></inertia></inertial>
