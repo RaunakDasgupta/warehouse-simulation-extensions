@@ -170,14 +170,26 @@ Phase 1.4 (AMR Nav2 stacks stalling on startup); the summary shows which stacks 
 
 Use one copy of the extensions only: if you copied the folder into `C:\isaacsim\exts`, delete that copy and start Isaac as below.
 
-**1. Fresh demo database** (once). An empty database is filled on the first start with 8 retail orders for the carton AMRs, and 2 bulk
+**0. Update.** Section 0 must be done once. Then, before every test, close Isaac and get the latest code:
+
+```powershell
+git -C C:\storefront\backend pull
+git -C C:\warehouse-simulation-extensions pull
+& "$HOME\pgsql\bin\pg_ctl.exe" -D "$HOME\pgdata" -l "$HOME\pg.log" start
+Test-Path C:\warehouse-simulation-extensions\extensions\warehouse.vehicles\scenes\Final_Assembly.usd
+```
+
+The last line must print `True` (else copy the scene, section 0 step 2). Skip the third if Postgres is already running.
+
+**1. Demo database** (once; keep using it). An empty database is filled on the first start with 8 retail orders for the carton AMRs, and 2 bulk
 orders and 2 replenishments for the forklifts. A database that already has products or orders gets none of this.
 
 ```powershell
 & "$HOME\pgsql\bin\psql.exe" -U postgres -h localhost -c "CREATE DATABASE storefront_live ENCODING 'UTF8' TEMPLATE template0;"
 ```
 
-In `C:\storefront\backend\.env` end `DATABASE_URL` with `/storefront_live`. To start over later, create another one and point to it.
+In `C:\storefront\backend\.env` end `DATABASE_URL` with `/storefront_live`. For more work later, add orders to
+this same database (step 10).
 
 **2. Terminal A, ROS router** (leave it running):
 
@@ -227,7 +239,8 @@ Invoke-RestMethod -Method Post -Uri http://localhost:8001/api/v1/simulation/tran
 
 A vehicle waiting for another to clear its path is normal. A carton or pallet at shipping disappears 10 simulated seconds after its
 receipt: the truck took it, and its place is free for the next one. The scene runs at about 0.2× real time, so movement looks about
-five times slower than life, and all ten orders take hours; every vehicle should have moved within the first half hour.
+five times slower than life, and all ten orders take hours. In the Gazebo run
+both forklifts and AMR_02 moved at once, AMR_03 after about 4 simulated minutes and AMR_01 after 7 (about 20 and 35 real minutes here).
 
 **9. Place your own order** (optional). Terminal E, then http://localhost:5173; card 4242 4242 4242 4242, any future expiry and code:
 
@@ -236,6 +249,21 @@ cd C:\storefront\frontend
 npm ci
 "VITE_API_URL=http://localhost:8001/api/v1" | Out-File -Encoding ascii .env.local
 npm run dev
+```
+
+**10. More orders in the same database.** The two lines of step 7, with this as the second one (numbers up to 20 each):
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://localhost:8001/api/v1/simulation/demo/seed -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body '{"retail":2,"bulk":1,"replenishments":1}'
+```
+
+**11. If you stop halfway.** Finished orders stay finished. Start Isaac again, then **Discover & Validate**; if a run is still open press
+**Reset**; then **Initialize Run** → **Start**. The vehicles begin at their parking places and the open orders continue. Only a load that was
+*on* a vehicle (`in_transit` in the WMS tab) does not continue by itself yet. Tell the ledger it was put down at its destination,
+which is `PACKING_IN` or `SHIPPING_IN` for a carton and `OUTBOUND_PALLET` for a pallet (the port the WMS tab shows reserved for it):
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://localhost:8001/api/v1/simulation/slots/PACKING_IN/reconcile -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body '{"observed":"occupied","loadId":"CARTON_1001"}'
 ```
 
 Pass:
