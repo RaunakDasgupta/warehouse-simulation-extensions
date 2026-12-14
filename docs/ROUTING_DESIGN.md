@@ -16,13 +16,13 @@ So the split the user asked for matches the frozen design: **AGVs never improvis
 
 ## 2. What exists today
 
-- `warehouse.fms/warehouse_fms/route_network.py`: lane graph (nodes: port, dock, junction, holding, via; edges with roles,
+- `extensions/warehouse.fms/warehouse_fms/route_network.py`: lane graph (nodes: port, dock, junction, holding, via; edges with roles,
   one-way flag, capacity-one resource), validation, and `route()` = Dijkstra by **length only**. `_smooth_nodes` cuts sharp
   corners by **angle** (pallet ≤ 70°), not by turning radius.
 - `route_generator.py`: draft from the occupancy map (A* on a distance-transform grid, simplification, holding points).
 - `fleet_console.plan_routes` → `plan_legs`: two legs (vehicle→source, source→destination). With an active revision the worker
   sends the polyline to Nav2 `FollowPath` (`fleet_worker.authored`); without one Nav2 plans freely (`planner_id="GridBased"`).
-- Nav2 per vehicle (`warehouse.vehicles/config/fleet_nav2_launch.py`): planner `GridBased` = Smac Hybrid-A*,
+- Nav2 per vehicle (`extensions/warehouse.vehicles/config/fleet_nav2_launch.py`): planner `GridBased` = Smac Hybrid-A*,
   `motion_model_for_search` DUBIN for forklifts (forward only), `minimum_turning_radius` 2.0 m pallet / 0.5 m AMRs;
   controller Regulated Pure Pursuit (`lookahead_dist` 1.5, min 1.2, max 3.0; `allow_reversing` false) — to be replaced by MPPI (§6); local costmap has only an
   inflation layer (no obstacle layer: lidar is off); map → odom is a static transform (ground-truth pose, no AMCL).

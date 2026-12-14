@@ -1,0 +1,12 @@
+# Makes this folder one Isaac Sim extension that loads the six inside it. Copy the whole folder into Isaac Sim's `exts`.
+# Kit uses the folder name as the extension ID: at most one hyphen, or it refuses the folder.
+[package]
+version = "0.2.0"
+title = "Warehouse Extensions (loads all six)"
+description = "Loads the six warehouse.* extensions in this folder and opens their one window, Warehouse Simulator"
+category = "Simulation"
+authors = ["Warehouse Simulation"]
+keywords = ["warehouse", "simulation"]
+
+[[python.module]]
+name = "warehouse_pack"

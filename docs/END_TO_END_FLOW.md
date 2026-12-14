@@ -2,7 +2,7 @@
 
 Status date: 2026-12-10. Delivery target (timeline deck): 2026-12-24.
 Sources: `Warehouse_Simulator_Architecture_and_Runtime.pptx` (cited as "slide N"), `Phase1_Warehouse_Simulator_Scope 1.xlsx`
-(cited as "S01–S11"), `Phase1_Scope_Status_Linear_Flow.pptx`, `warehouse.simulator/HANDOVER.md`, and the code in this repository.
+(cited as "S01–S11"), `Phase1_Scope_Status_Linear_Flow.pptx`, `extensions/warehouse.simulator/HANDOVER.md`, and the code in this repository.
 
 ---
 
@@ -32,11 +32,11 @@ Unbox carton-to-trolley sorting (slides 3, 125).
 | `AsrsToStingray` | pallet | `ASRS_OUT` → `STINGRAY_IN` | Replenishment (relocated stock) | 8 |
 | `TrolleyToStaging` | trolley | `SORTING_OUT` → `TROLLEY_STAGING` | Prepared trolley | 9 |
 
-Ports (`/World/Fleet/Ports`, `warehouse.simulator/config/fleet_missions.usda`): 10 total. Only `AUTOSTORE_OUT`, `ASRS_OUT`,
+Ports (`/World/Fleet/Ports`, `extensions/warehouse.simulator/config/fleet_missions.usda`): 10 total. Only `AUTOSTORE_OUT`, `ASRS_OUT`,
 `INBOUND_OUT`, `SORTING_OUT` may create a new load (`warehouse:allowsNewLoad`, slide 101). `PACKING_OUT` hands off the existing
 carton; all others are delivery ports that stay empty until a delivery.
 
-Route draft (`warehouse.simulator/config/fleet_routes.usda`): 75 nodes (10 port, 5 charge dock, 22 junction, 37 holding, 1 via),
+Route draft (`extensions/warehouse.simulator/config/fleet_routes.usda`): 75 nodes (10 port, 5 charge dock, 22 junction, 37 holding, 1 via),
 64 lanes (58 all roles, 3 carton+trolley, 3 carton only), no one-way lanes authored yet.
 
 ---

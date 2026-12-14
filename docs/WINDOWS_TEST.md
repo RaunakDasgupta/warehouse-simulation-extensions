@@ -20,7 +20,7 @@ Expected layout:
 ```
 C:\storefront\backend                  storefront-backend repo (its venv in C:\storefront\backend\venv)
 C:\storefront\frontend                 storefront-frontend repo
-C:\warehouse-simulation-extensions     this repo (the Kit extension folder)
+C:\warehouse-simulation-extensions     this repo (its `extensions` folder is the Kit extension folder)
 C:\IsaacSim-ros_workspaces\jazzy_ws    your Jazzy pixi workspace (tasks: sim, zenoh)
 C:\isaacsim                            Isaac Sim 6.0.1
 ```
@@ -37,7 +37,9 @@ C:\isaacsim                            Isaac Sim 6.0.1
    Already cloned: `git -C <folder> pull` in each of the three.
 
 2. The 767 MB scene is not in git. From `exts.zip`, copy `warehouse.vehicles\scenes\Final_Assembly.usd` to
-   `C:\warehouse-simulation-extensions\warehouse.vehicles\scenes\Final_Assembly.usd`.
+   `C:\warehouse-simulation-extensions\extensions\warehouse.vehicles\scenes\Final_Assembly.usd`.
+   Cloned before 2026-12-14? The six moved into `extensions`, but git leaves the scene behind: move it from
+   `C:\warehouse-simulation-extensions\warehouse.vehicles\scenes\` to that folder.
 
 3. Postgres running (no-admin server from HANDOVER; skip if you use the installer's service):
 
@@ -79,7 +81,7 @@ C:\isaacsim                            Isaac Sim 6.0.1
 ```powershell
 cd C:\storefront\backend
 venv\Scripts\python.exe -m pytest -q
-cd C:\warehouse-simulation-extensions\warehouse.simulator
+cd C:\warehouse-simulation-extensions\extensions\warehouse.simulator
 C:\storefront\backend\venv\Scripts\python.exe -B tools\acceptance\run_pack.py --output C:\evidence\pack-01
 ```
 
@@ -103,7 +105,7 @@ pixi run zenoh
 Terminal B:
 
 ```powershell
-cd C:\warehouse-simulation-extensions\warehouse.simulator
+cd C:\warehouse-simulation-extensions\extensions\warehouse.simulator
 python -B tools\gate0\baseline.py --capture C:\evidence\baseline-01.json
 python -B tools\gate0\run.py --baseline C:\evidence\baseline-01.json --output C:\evidence\gate0-01
 ```
@@ -116,7 +118,7 @@ If `storefront` fails, open `gate0-storefront.json` (`blocked_stage`, `error_typ
 Isaac closed, Zenoh running. Starts the five fleet stacks exactly as Start does and times them:
 
 ```powershell
-cd C:\warehouse-simulation-extensions\warehouse.simulator\tools\dryrun
+cd C:\warehouse-simulation-extensions\extensions\warehouse.simulator\tools\dryrun
 pixi run --as-is --manifest-path C:\IsaacSim-ros_workspaces\jazzy_ws\pixi.toml python -u probe_stacks.py
 ```
 
@@ -136,7 +138,7 @@ Measure the Isaac forklift's tightest turn and its braking. The Nav2 settings as
 Isaac closed, Zenoh still running in terminal A. Terminal B:
 
 ```powershell
-cd C:\warehouse-simulation-extensions\warehouse.simulator
+cd C:\warehouse-simulation-extensions\extensions\warehouse.simulator
 C:\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\evidence\dry-01 --retail 1 --bulk 1 --replenish 1 --minutes 30
 ```
 
@@ -187,7 +189,7 @@ Terminal B, Isaac with the same token as the backend `.env`:
 ```powershell
 $env:WAREHOUSE_MISSION_TOKEN = "<the WAREHOUSE_MISSION_TOKEN from C:\storefront\backend\.env>"
 cd C:\IsaacSim-ros_workspaces\jazzy_ws
-pixi run sim --ext-folder C:\warehouse-simulation-extensions --enable warehouse.simulator
+pixi run sim --ext-folder C:\warehouse-simulation-extensions\extensions --enable warehouse.simulator
 ```
 
 In Isaac: open `Final_Assembly.usd` and save it, then in the Simulator window Discover & validate → Initialize run → Start.

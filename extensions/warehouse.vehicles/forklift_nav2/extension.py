@@ -364,9 +364,9 @@ class ForkliftNav2Extension(base.ForkliftExtension):
             self._buttons()
 
     def build_page(self):
-        """Host the fleet vehicles panel in another window (the Simulator's Vehicles tab); this window then stays hidden in fleet scenes."""
+        """Host the fleet vehicles panel in another window (the Simulator's Vehicles tab); this window then stays hidden."""
         self._fleet_panel.attach(ui.Frame())
-        self._window.visible = not self._fleet_suspended
+        self._window.visible = False
 
     def set_visible(self, visible):
         pass
@@ -796,7 +796,7 @@ class ForkliftNav2Extension(base.ForkliftExtension):
             self._fleet_panel.leave()
             self._legacy_panel.visible = True
             self._window.title = "Forklift AGV ROS2 Nav2"
-            self._window.visible = True
+            self._window.visible = not self._fleet_panel.hosted
             self._message("Open a warehouse scene or connect to its existing controller.")
             self._buttons()
         self._fleet_suspended = False

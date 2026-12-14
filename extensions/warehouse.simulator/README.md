@@ -39,7 +39,7 @@ with `exts."warehouse.wms".apiUrl`; no storefront is created here.
 
 ## Extension layout
 
-Install: see the [main README](../README.md). Enable `warehouse.simulator`; its
+Install: see the [main README](../../README.md). Enable `warehouse.simulator`; its
 manifest loads the five supporting extensions.
 The former `warehouse.fulfillment` and `warehouse.forklift.nav2` IDs have been
 replaced, not retained as compatibility extensions. The vehicle Python module
@@ -204,7 +204,7 @@ placement and shipping receipts is the FMS's job (see the operating guide above,
 
 ### One window
 
-The Simulator is the only extension that opens a window. WMS, FMS and Vehicles stay active as extensions but draw their pages
+The Simulator's is the only window (Vehicles shows its own only when enabled without the Simulator). WMS, FMS and Vehicles stay active as extensions but draw their pages
 as the **WMS**, **FMS** and **Vehicles** tabs of the Simulator window. They register with `warehouse_ui.hub`; the Simulator builds each page once and tells it when its tab is showing.
 The tabs appear in the fleet scene. Stations has no UI. (In the legacy single-forklift scene the Vehicles extension still
 shows its own small window for that scene.)

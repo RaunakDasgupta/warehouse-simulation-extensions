@@ -192,7 +192,7 @@ The extension ID is now `warehouse.vehicles`; it replaces
 `warehouse.forklift.nav2`. The Python module remains `forklift_nav2` so existing
 Action Graph script imports remain valid.
 
-Install: see the [main README](../README.md). This extension also needs
+Install: see the [main README](../../README.md). This extension also needs
 `warehouse.ui` next to it. The bundled helpers do not enable another movement
 controller.
 
