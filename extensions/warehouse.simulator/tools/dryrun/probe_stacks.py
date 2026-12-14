@@ -5,6 +5,7 @@ parameter service takes to appear and answer (the call the FMS worker makes befo
 """
 import argparse
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,13 @@ def coarse_map():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module.coarse_map(EXTS / "warehouse.vehicles" / "maps" / "map-20261202-112654-808738" / "map.yaml")
+
+
+def last_step(vehicle):
+    """How far the stack's lifecycle manager got. Without a simulator a healthy stack ends at "Activating planner_server"."""
+    text = (Path(tempfile.gettempdir()) / f"probe_{vehicle}.log").read_text(encoding="utf-8", errors="replace")
+    steps = [line for line in re.sub(r"\x1b\[[0-9;]*m", "", text).splitlines() if "lifecycle_manager]:" in line]
+    return steps[-1].split("lifecycle_manager]:", 1)[1].strip()[:90] if steps else "lifecycle manager never started"
 
 
 def probe(node, vehicle, seconds):
@@ -53,7 +61,7 @@ def probe(node, vehicle, seconds):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--stagger", type=float, default=0.0)
+    parser.add_argument("--stagger", type=float, default=6.0, help="seconds between launches; 6 is what Start uses")
     parser.add_argument("--seconds", type=float, default=90.0)
     args = parser.parse_args()
     map_path = coarse_map()
@@ -75,7 +83,8 @@ def main():
             time.sleep(1)
         print(json.dumps({"event": "launched_for", "seconds": round(time.monotonic() - started, 1)}), flush=True)
         for vehicle in VEHICLES:
-            print(json.dumps({"vehicle": vehicle, "alive": processes[vehicle].poll() is None, **probe(node, vehicle, 30)}), flush=True)
+            print(json.dumps({"vehicle": vehicle, "alive": processes[vehicle].poll() is None, **probe(node, vehicle, 30),
+                              "last_step": last_step(vehicle)}), flush=True)
         names = sorted(f"{ns}/{name}" for name, ns in node.get_node_names_and_namespaces())
         print(json.dumps({"nodes": len(names)}), flush=True)
         node.destroy_node()

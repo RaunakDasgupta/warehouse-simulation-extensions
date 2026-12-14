@@ -313,6 +313,16 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 return True, f"{load} is not in the load ledger; {port} was not reserved"
             return False, f"slot ledger unavailable: {error}"
 
+    def _pickup_user(self, request, field):
+        """The vehicle that is still heading for this request's pickup or standing on it. A second vehicle sent there can be parked on the
+        first one's destination, and then neither can ever move."""
+        for j in self.ops.active:
+            xy, radius = field.get(j.vehicle, (None, 0))
+            heading = not j.released and not self._is_yield(j) and math.dist(j.plan["goals"][0]["position"][:2], request.source_xy) < 0.5
+            if heading or xy and math.dist(xy, request.source_xy) < 2 * radius:
+                return j.vehicle
+        return None
+
     def _assign(self, now):
         if self.reserving is not None:
             request, vehicle, future = self.reserving
@@ -343,7 +353,9 @@ class WarehouseFmsExtension(omni.ext.IExt):
         states = [s for s in states if s.id not in held_back]
         starting = self._roles_starting(now, held_back)
         self.queue_notes.update({r.id: f"waiting for every {r.role} vehicle that is starting" for r in ready if r.role in starting})
-        ready = [r for r in ready if r.role not in starting]
+        users = {r.id: self._pickup_user(r, field) for r in ready}
+        self.queue_notes.update({r.id: f"waiting for {users[r.id]} to leave {r.source}" for r in ready if users[r.id]})
+        ready = [r for r in ready if r.role not in starting and not users[r.id]]
         outcome = sch.plan_assignments(ready, states, now, self.policy, math.dist)
         self.queue_notes.update(outcome.notes)
         if not outcome.assignments:

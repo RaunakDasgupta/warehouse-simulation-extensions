@@ -132,7 +132,8 @@ cd C:\warehouse-simulation-extensions\extensions\warehouse.simulator\tools\dryru
 pixi run --as-is --manifest-path C:\IsaacSim-ros_workspaces\jazzy_ws\pixi.toml python -u probe_stacks.py
 ```
 
-On macOS (Jazzy + rmw_zenoh, same launch) each stack is ACTIVE about 6 s after launch. If they are fast here but stall during the
+Pass: every costmap says `ready 0.0s, answered 0.0s` and every `last_step` is `Activating planner_server` (it then waits for Isaac).
+That is what macOS gives. `no answer` means that stack is stuck; `last_step` says where. If they are fine here but stall during the
 dry run, the stall is load from Isaac; if they stall here too ("Waiting for service map_server/get_state"), it is ROS discovery:
 the stacks cannot see their own nodes. Check that `pixi run zenoh` is up and that the stacks get `RMW_IMPLEMENTATION=rmw_zenoh_cpp`.
 
