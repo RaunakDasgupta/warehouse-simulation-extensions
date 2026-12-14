@@ -174,7 +174,8 @@ def test_route_revisions_activate_only_when_validated_and_idle(client):
     assert post(client, "/routes/revisions/1/activate", {"clearance": {"heldResources": ["E1"], "activeJobs": 0}}).status_code == 409
     assert post(client, "/routes/revisions/1/activate", idle).json()["status"] == "active"
     assert client.get(f"{SIM}/routes/active").json()["networkHash"] == "h1"
-    assert "network" not in client.get(f"{SIM}/routes/revisions").json()[0]
+    listed = client.get(f"{SIM}/routes/revisions").json()[0]
+    assert "network" not in listed and (listed["nodes"], listed["edges"]) == (1, 0)  # the FMS and Setup tabs show the counts
 
 
 def test_demo_seed_places_orders(client, admin, customer):

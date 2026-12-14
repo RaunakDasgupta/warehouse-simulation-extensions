@@ -689,7 +689,7 @@ def reconciliation(db: Session) -> dict:
 
 def revision_out(r: RouteRevision, network: bool = True) -> dict:
     out = {"number": r.number, "status": r.status, "networkHash": r.network_hash, "note": r.note, "validation": r.validation,
-           "createdAt": _iso(r.created_at)}
+           "nodes": len(r.network["nodes"]), "edges": len(r.network["edges"]), "createdAt": _iso(r.created_at)}
     if network:
         out["network"] = r.network
     return out
