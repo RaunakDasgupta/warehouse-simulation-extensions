@@ -1,12 +1,12 @@
 # Testing Phase 0 on the Windows workstation
 
-Five levels, cheapest first. Stop at the first one that fails and send its output (each writes a folder under `C:\evidence`).
-Levels 1–2 need no Isaac Sim and take about 3 minutes; they are what proves Phase 0 and 0b. Levels 3–5 are the live checks.
+Four levels (1, 3, 4, 5), cheapest first. Stop at the first one that fails and send its output (each writes a folder under `C:\evidence`).
+Level 1 needs no Isaac Sim and takes about a minute. Levels 3–5 are the live checks. The extensions' own unit tests (formerly level 2)
+are not in this repo; they run on the development machine before each push.
 
 | Level | What it proves | Needs | Time |
 |---|---|---|---|
 | 1 | Storefront API: unit tests + 31 concurrent race cases + 100 ledger legs on your Postgres | Postgres | 1 min |
-| 2 | Extension logic incl. the four handoff fixes, with real ROS 2 Jazzy message types | pixi | 2 min (first time ~10) |
 | 3 | Gate 0: API on Postgres, ROS bridge, wheel motion | Isaac closed, Zenoh | 2 min |
 | 4 | Dry run: an order goes from checkout to dispatch with Nav2 vehicles, no operator | Isaac, Zenoh, Postgres | 20–25 min |
 | 5 | Manual: you place an order in the shop and watch it in Isaac | everything | as long as you like |
@@ -91,21 +91,6 @@ Pass:
 
 Run the pack two more times (`pack-02`, `pack-03`): races must pass every time, not just once.
 
-## Level 2: extension tests with ROS 2 Jazzy (no Isaac)
-
-```powershell
-cd C:\warehouse-simulation-extensions\tools\ros-test
-pixi run test
-```
-
-The first run downloads ROS 2 Jazzy from RoboStack into `tools\ros-test\.pixi` (separate from your Isaac workspace).
-
-Pass: two pytest summaries, both without `failed`:
-- `warehouse.fms`: `114 passed` (includes the Phase 0 tests in `test_console_queue.py` and the 25 rclpy/nav2_msgs tests).
-- `warehouse.vehicles`: `273 passed` (on macOS 6 `test_process.py` tests fail because that code is Windows-only; on Windows they must pass).
-
-If the lock does not resolve on Windows: `pixi install` and send the output.
-
 ## Level 3: Gate 0 (Isaac closed)
 
 Terminal A (leave it running for levels 3–5):
@@ -139,36 +124,12 @@ On macOS (Jazzy + rmw_zenoh, same launch) each stack is ACTIVE about 6 s after l
 dry run, the stall is load from Isaac; if they stall here too ("Waiting for service map_server/get_state"), it is ROS discovery:
 the stacks cannot see their own nodes. Check that `pixi run zenoh` is up and that the stacks get `RMW_IMPLEMENTATION=rmw_zenoh_cpp`.
 
-### Level 3c: whole missions without Isaac (3 min)
+### Before trusting a forklift leg in Isaac
 
-Isaac closed, Zenoh running. The real Nav2 stacks and the real FMS worker drive stand-in vehicles through whole missions: the worker
-gets the same `plan` command the FMS sends (source port, then destination port), offers each path, is granted, follows it and reports
-arrival. The stand-in world replaces Isaac (clock, odometry, TF; differential drive for AMRs, no turning on the spot for forklifts).
-
-```powershell
-cd C:\warehouse-simulation-extensions\warehouse.simulator\tools\dryrun
-pixi run --as-is --manifest-path C:\IsaacSim-ros_workspaces\jazzy_ws\pixi.toml python -u leg_test.py
-pixi run --as-is --manifest-path C:\IsaacSim-ros_workspaces\jazzy_ws\pixi.toml python -u leg_test.py --missions RetailToShipping
-```
-
-One JSON line per mission (events, planned metres, arrival error), then a summary. Logs and a 1 s position trace per vehicle:
-`%TEMP%\warehouse_leg_test`. Expected: all six missions pass (the forklift ones were last
-confirmed with physics, below, not with the stand-ins). `--agv-drive mppi-ackermann`
-tries MPPI on the forklifts. The AMR stacks need the MPPI controller: if a stack log says `nav2_mppi_controller` is missing, run
-`pixi add ros-jazzy-nav2-mppi-controller` in `C:\IsaacSim-ros_workspaces\jazzy_ws`. Not covered: physics, Isaac's real-time factor,
-traffic grants between vehicles.
-
-**With physics (Gazebo Harmonic).** Same test, but the vehicles are Gazebo bodies: a 40 kg differential-drive AMR and a 1500 kg
-front-steered forklift, with acceleration limits, wheel friction and collisions against walls built from the same Nav2 map. Gazebo
-publishes the topics Isaac does (`/<ns>/cmd_vel`, `/<ns>/odom`, `/<ns>/tf`, `/clock`), so Nav2 and the FMS worker run unchanged. Once:
-`pixi add ros-jazzy-ros-gz-sim ros-jazzy-ros-gz-bridge` in the Jazzy workspace. Then add `--sim gazebo` to the command above. Expected
-(macOS, 2026-12-12): all six missions pass, 76-133 s each, within 0.22 m; forklifts up to 19.5 degrees off heading at STINGRAY_IN (limit
-20). The Gazebo forklift turns down to 1.75 m measured, against the planner's 2.0 m, and brakes at 1 m/s2: measure both on the Isaac
-forklift. If it turns wider than about 1.75 m, raise the planner's turning radius; if it brakes slower, raise
-`approach_velocity_scaling_dist` in `fleet_nav2_launch.py`. Each worker log has one `drive ...` line per piece driven.
-
-On an Apple Silicon Mac, `tools/sim-test` holds the whole environment: `pixi run zenoh` in one terminal, then
-`pixi run leg-test --sim gazebo --missions InboundToStingray`.
+Measure the Isaac forklift's tightest turn and its braking. The Nav2 settings assume it can turn at 1.75 m or tighter (planner radius
+2.0 m) and brake at 1 m/s2. If it turns wider, raise the planner's turning radius; if it brakes slower, raise
+`approach_velocity_scaling_dist` in `fleet_nav2_launch.py`. The AMR stacks need the MPPI controller: if a stack log says
+`nav2_mppi_controller` is missing, run `pixi add ros-jazzy-nav2-mppi-controller` in `C:\IsaacSim-ros_workspaces\jazzy_ws`.
 
 ## Level 4: dry run, checkout to dispatch with vehicles (about 20–25 min)
 

@@ -181,7 +181,7 @@ the single-forklift extension keeps 0.5 s) and records its recent commands for d
 How a run uses all of this: see the
 [operating guide](../warehouse.simulator/README.md#running-the-fleet-wms-and-fms-operating-guide).
 
-Verified: unit tests with a fake process (`tests/test_fleet_stacks.py`, `tests/test_fleet_control.py`);
+Verified: unit tests with a fake process (not in this repo);
 the generated parameters (`check_params.py`); AGV stacks reaching ACTIVE within about 10 s of Start in
 the live scene, and forklifts following Nav2 paths for several metres. Not verified: all five stacks becoming
 ACTIVE (the three AMR stacks stalled waiting for their own `map_server` in the live scene), the Vehicles-tab buttons

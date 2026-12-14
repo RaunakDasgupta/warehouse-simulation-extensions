@@ -38,7 +38,7 @@ def inventory(store, ros, isaac):
 
     for name, pkg in PACKAGES.items():
         folder = ROOT / ("warehouse." + name)
-        for sub, suffixes in [(pkg, {".py"}), ("tests", {".py"}),
+        for sub, suffixes in [(pkg, {".py"}),
                               ("config", {".toml", ".yaml", ".xml", ".py", ".json", ".usda"})]:
             add(ROOT, "exts", source_files(folder / sub, suffixes))
     add(ROOT, "exts", source_files(ROOT / "warehouse.simulator/tools/gate0", {".py", ".ps1", ".xml"}))

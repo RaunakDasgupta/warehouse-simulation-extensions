@@ -17,8 +17,15 @@ warehouse.*/Warehouse_Simulator_Architecture_and_Runtime.pptx
 warehouse.*/Phase1_Warehouse_Simulator_Scope.xlsx
 
 # graphify intermediates (the graph outputs themselves are committed)
+graphify-out/*.html
 graphify-out/cache/
 graphify-out/.graphify_*
+
+# Tests and test environments stay on the development machine; this repo holds only what runs in Isaac Sim
+/warehouse.*/tests/
+/tools/
+/warehouse.simulator/tools/dryrun/leg_test.py
+/warehouse.simulator/tools/dryrun/*_world.py
 
 # Local Claude settings and session copies of the original archive
 .claude/settings.local.json

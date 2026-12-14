@@ -184,9 +184,7 @@ On `ValueError`, stop and correct the stage; do not use an earlier plan or
 fallback coordinates. Re-run after scene edits and before using a candidate.
 Candidates indicate role compatibility only, **not** availability, allocation,
 path feasibility, transfer, or arrival. Preflight sends no ROS goals, changes
-no mission state, and never starts the separate Carter worker. Run
-`python -m pytest warehouse.fms\tests\test_dispatch.py` with OpenUSD (`pxr`)
-installed to exercise all six routes without a running simulator or ROS.
+no mission state, and never starts the separate Carter worker.
 
 ## Single-mission Carter operator (ROS 2 Jazzy)
 
