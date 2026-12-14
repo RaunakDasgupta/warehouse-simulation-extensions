@@ -27,6 +27,7 @@ REMOTE_SECONDS = 2.0
 ASSIGN_SECONDS = 1.0
 AUTO_SECONDS = 1.0
 STACK_WARMUP_SECONDS = 3.0  # a stack reports 'running' only once its lifecycle manager says every Nav2 server is active
+ROLE_WAIT_SECONDS = 60.0  # after the first stack is up, how long a job waits for the other vehicles of its role to start
 WORKER_STAGGER_SECONDS = 3.0  # between starting one vehicle's worker and the next
 RETRY_SECONDS = 8.0
 YIELD = "YIELD_"  # the load ID of a vehicle stepping aside
@@ -77,7 +78,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.network = self.revision = None
         self.run_state = None
         self.remote_error = None
-        self.remote_future, self.remote_at = None, 0.0
+        self.remote_future, self.remote_at, self.stale = None, 0.0, False
         self.policy = sch.Policy()
         self.battery, self.battery_time = BatteryBank(), None
         self.queue, self.queue_notes, self.blocked_until = [], {}, {}
@@ -210,10 +211,15 @@ class WarehouseFmsExtension(omni.ext.IExt):
         for vehicle, (xy, _) in field.items():
             self.battery.advance(vehicle, xy, now - last, docks)
 
+    def _open_jobs(self):
+        """Jobs being driven, or delivered but not accepted by the ledger yet: the vehicle holds the only record and the load is not free."""
+        ledger = self.wms is not None and self._api_url()
+        return [j for j in self.ops.jobs.values() if j.worker or ledger and self._awaits_placement(j) and not self._is_yield(j)]
+
     def _states(self, field):
         from forklift_nav2.fleet_control import commissioned_fleet_ids
 
-        busy = {j.vehicle for j in self.ops.active}
+        busy = {j.vehicle for j in self._open_jobs()}
         faulted = {j.vehicle for j in self.ops.jobs.values() if j.state == "Interlocked"}
         return fleet_console.vehicle_states(self._vehicle_records(), commissioned_fleet_ids(self.stage), busy, field, faulted)
 
@@ -248,6 +254,10 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 data.setdefault("ledger_error", str(error))
         return data
 
+    def _reread(self):
+        """The ledger just changed: read it again at once and plan nothing until those rows arrive. A read already under way is too old."""
+        self.remote_future, self.remote_at, self.stale = None, 0.0, True
+
     def _poll_remote(self, now):
         future = self.remote_future
         if future is not None:
@@ -258,6 +268,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 data = future.result()
                 self.run_state, self.remote_error = data["run"], None
                 self.remote_data = {name: data.get(name) or [] for name in ("loads", "slots", "transports")}
+                self.stale = False
                 self.route_drafts = sorted((h for h in data.get("history") or []
                                             if h["status"] == "draft" and (h.get("validation") or {}).get("passed")),
                                            key=lambda h: -h["number"])
@@ -332,6 +343,9 @@ class WarehouseFmsExtension(omni.ext.IExt):
         states = [s for s in self._states(field) if self.pinned in (None, s.id)]
         held_back = self._stacks_not_ready(now)
         states = [s for s in states if s.id not in held_back]
+        starting = self._roles_starting(now, held_back)
+        self.queue_notes.update({r.id: f"waiting for every {r.role} vehicle that is starting" for r in ready if r.role in starting})
+        ready = [r for r in ready if r.role not in starting]
         outcome = sch.plan_assignments(ready, states, now, self.policy, math.dist)
         self.queue_notes.update(outcome.notes)
         if not outcome.assignments:
@@ -366,6 +380,14 @@ class WarehouseFmsExtension(omni.ext.IExt):
             else:
                 self.stack_seen.pop(vehicle, None)
         return {v for v in status if v not in self.stack_seen or now - self.stack_seen[v] < STACK_WARMUP_SECONDS}
+
+    def _roles_starting(self, now, held_back):
+        """Roles with a vehicle still starting. Without this the first stack up takes a job meant for its neighbour, and two parked forklifts
+        sent past each other block each other for good."""
+        if not self.stack_seen or now - min(self.stack_seen.values()) >= ROLE_WAIT_SECONDS:
+            return set()
+        status = self._stack_status()
+        return {VEHICLE_ROLES[v] for v in held_back if status.get(v) in ("starting", "running")}
 
     def _manage_workers(self, now):
         """One long-lived ROS worker per vehicle while its Nav2 stack is active, started a few seconds apart so each finds its stack's
@@ -427,6 +449,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 if job is not None:
                     self.cooldown[(kind, job.load)] = time.monotonic() + RETRY_SECONDS
                 return
+            self._reread()
             if kind == "departure" and job is not None:
                 # released only now: until the ledger accepts the departure, the vehicle waits at the source
                 if not job.released:
@@ -565,7 +588,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
             return
         from forklift_nav2.fleet_control import commissioned_fleet_ids
 
-        controls, held, busy = commissioned_fleet_ids(self.stage), self._stacks_not_ready(now), {j.vehicle for j in self.ops.active}
+        controls, held, busy = commissioned_fleet_ids(self.stage), self._stacks_not_ready(now), {j.vehicle for j in self._open_jobs()}
         for (_, blocker), job in waiting.items():
             if (now - self.blocked_since[(job.vehicle, blocker)] < YIELD_AFTER_SECONDS or blocker in busy or blocker not in field
                     or blocker not in controls or blocker in held or self.cooldown.get(("yield", blocker), 0) > now):
@@ -578,7 +601,9 @@ class WarehouseFmsExtension(omni.ext.IExt):
             xy, radius = field[blocker]
             avoid = [(other.points, other.radius) for other in self.ops.active if other.points]
             others = [(position, size) for vehicle, (position, size) in field.items() if vehicle != blocker]
-            spot = yield_spot.aside_spot(xy, radius, avoid, others, space)
+            last = self.ops.jobs.get(blocker)  # where it parked, so which way it faces
+            q = last.plan["goals"][-1]["orientation"] if last and VEHICLE_ROLES[blocker] == "pallet" else None
+            spot = yield_spot.aside_spot(xy, radius, avoid, others, space, steer=2 * math.atan2(q[2], q[3]) if q else None)
             if spot is None:
                 self.auto_note = f"{blocker} blocks {job.vehicle} but no free place was found to step aside to"
                 return
@@ -627,8 +652,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
             return
         name, future, action = self.auto_busy
         self.auto_busy = None
-        self.remote_at = 0.0  # read the ledger again at once, and plan nothing from the rows that this step just made stale
-        self.remote_data = {}
+        self._reread()
         try:
             future.result()
         except Exception as error:
@@ -681,7 +705,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
 
     def _auto(self, now):
         self._auto_poll(now)
-        if not self._auto_live() or self.auto_busy is not None or now < self.auto_at or not self.remote_data:
+        if not self._auto_live() or self.auto_busy is not None or now < self.auto_at or self.stale or not self.remote_data:
             return
         self.auto_at = now + AUTO_SECONDS
         run_code = (self.run_state or {}).get("runId")
@@ -690,7 +714,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
             if not self._work_exists():
                 self._auto_job("seed", self._seed_call, auto_dispatch.Action("seed", "demo"))
                 return
-        busy = {r.load for r in self.queue} | {j.load for j in self.ops.jobs.values() if j.worker}
+        busy = {r.load for r in self.queue} | {j.load for j in self._open_jobs()}
         data = self.remote_data
         for action in auto_dispatch.plan_actions(data.get("loads"), data.get("slots"), busy, now, self.pack_started, data.get("transports")):
             if self.cooldown.get((action.kind, action.load), 0) > now:

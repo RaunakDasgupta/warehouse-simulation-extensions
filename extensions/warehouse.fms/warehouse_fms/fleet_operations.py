@@ -173,7 +173,7 @@ class FleetOperations:
             return
         elif j.state == "Canceling":
             return
-        elif kind == "path" and e.get("index") == j.index and j.state == "Planning":
+        elif kind == "path" and e.get("index") == j.index and j.state in ("Planning", "Moving"):
             points = e["points"]
             if math.dist(points[-1], j.plan["goals"][j.index]["position"][:2]) > 0.3:
                 raise ValueError("Planner endpoint does not match the commissioned port")
@@ -215,7 +215,7 @@ class FleetOperations:
                         break
                 if not j.worker or not field:
                     continue
-                if j.state == "Moving":
+                if j.vehicle in self.traffic.grants and j.state in ("Planning", "Waiting", "Moving"):
                     occupied = corridor([field[j.vehicle][0]], j.radius)
                     granted, held = self.traffic.grants[j.vehicle]
                     if not occupied.issubset(granted):

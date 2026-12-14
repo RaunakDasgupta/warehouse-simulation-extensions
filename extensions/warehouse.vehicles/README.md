@@ -38,8 +38,8 @@ Every record has `custom rel warehouse:robot` with one absolute target,
 |---|---|---|---|
 | AGV_01 | pallet | `/World/Fleet/Vehicles/AGV_01` (original placement) | −13.479452, −66.526602 |
 | AGV_02 | pallet | `/World/Fleet/Vehicles/AGV_02` | −13, −75 |
-| AMR_01 | carton | record's `Robot` child | −2.8, −194.748 |
-| AMR_02 | carton | record's `Robot` child | 1, −194.748 |
+| AMR_01 | carton | record's `Robot` child | −5.5, −194.748 |
+| AMR_02 | carton | record's `Robot` child | −0.5, −194.748 |
 | AMR_03 | trolley | record's `Robot` child | 5, −194.748 |
 
 Both AGVs retain −90° yaw and the commissioned wheel/joint rig. Carters have

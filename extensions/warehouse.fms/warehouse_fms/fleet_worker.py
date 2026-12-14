@@ -29,7 +29,7 @@ RUN_IN_METRES = (6.0, 5.0, 7.0, 4.0, 8.0)  # straight run into a port, best firs
 CUSP_REPLANS = 5  # per leg: before a short piece, or after a stall, the rest is planned again from where the vehicle really is
 LONG_PIECE_METRES = 8.0  # a piece this long absorbs the error made at a cusp without a replan
 STUB_METRES = 0.5  # shorter pieces are the planner overshooting a pose by one step and coming back; they are not driven
-REPLAN_CORRIDOR_METRES = 3.0  # the FMS granted the offered path; a replan may not leave it by more than this
+REPLAN_CORRIDOR_METRES = 3.0  # a replan that strays further from the granted path than this is not worth asking for
 START_TOLERANCE = 0.6  # how far the robot may be from the first point of its authored route
 
 
@@ -434,7 +434,9 @@ class Navigation:
         port. The run-in's length is the first of RUN_IN_METRES that leaves no short piece, else the one with the fewest. Nav2 plans the
         middle and checks the straight parts. If nothing fits, keep the original path."""
         def lengths(poses):
-            return [v for v in piece_lengths([(p.pose.position.x, p.pose.position.y) for p in poses]) if v >= STUB_METRES]
+            # One stub is an overshoot and is not driven. Stubs in a row are a shuffle that turns the vehicle: they count, as short pieces.
+            every = [0.0 if v < STUB_METRES else v for v in piece_lengths([(p.pose.position.x, p.pose.position.y) for p in poses])]
+            return [v for k, v in enumerate(every) if v or 0.0 in every[max(0, k - 1):k] + every[k + 1:k + 2]]
 
         pieces = lengths(path.poses)
         if (back_out and sum(pieces) < 2 * LINE_UP_METRES) or (not back_out and len(pieces) == 1):
@@ -488,7 +490,20 @@ class Navigation:
             path.poses.append(pose)
         return path, [list(p) for p in points]
 
-    def follow(self, path, goal, replan=False):
+    def again(self, goal, clock):
+        """The rest of a leg planned from where the vehicle stands now, or None."""
+        asked_at = clock.now().nanoseconds
+        current = self.wait(lambda: self.pose(asked_at), CALL_SECONDS, "fresh TF at cusp")
+        try:
+            path = self.compute(goal)
+            if self.ns.startswith("agv"):
+                path = self.lined_up(path, goal, current, back_out=False)
+        except RuntimeError:
+            return None
+        return path if path.poses else None
+
+    def follow(self, path, goal, offer=None):
+        """Drive a granted path. `offer(points)` asks the FMS for a path planned again on the way: True once granted, False to plan another."""
         from nav2_msgs.action import FollowPath
 
         self.wait(self.clients[FollowPath].server_is_ready, DISCOVERY_SECONDS, "follow_path server")
@@ -500,12 +515,12 @@ class Navigation:
         if math.dist(current[:2], (start.x, start.y)) > XY_TOLERANCE:
             raise ValueError("robot moved away from granted start")
         # One direction at a time (see direction_pieces). A vehicle reaches a cusp only roughly, so before a short piece, or after a
-        # piece it could not track, a planned path is planned again from its real pose. A replan never backs out again and must stay
-        # near the granted path: nothing else was reserved. Authored routes (fixed path tables) are never replanned.
+        # piece it could not track, a planned path is planned again from its real pose. A replan never backs out again, stays near the
+        # granted path and waits for its own grant. Authored routes (fixed path tables) are never replanned.
         def xy(some):
             return [(p.pose.position.x, p.pose.position.y) for p in some.poses]
 
-        granted, replans = xy(path), CUSP_REPLANS if replan else 0
+        granted, replans = xy(path), CUSP_REPLANS if offer else 0
         while True:
             pieces = direction_pieces(xy(path))
             while len(pieces) > 1 and piece_lengths(xy(path)[pieces[0][0]:pieces[0][1] + 1])[0] < STUB_METRES:
@@ -531,16 +546,13 @@ class Navigation:
             rest = type(path)(header=path.header, poses=path.poses[last:])
             if replans and (stalled or piece_lengths(xy(rest))[0] < LONG_PIECE_METRES):
                 replans -= 1
-                asked_at = clock.now().nanoseconds
-                current = self.wait(lambda: self.pose(asked_at), CALL_SECONDS, "fresh TF at cusp")
-                try:
-                    fresh = self.compute(goal)
-                    if self.ns.startswith("agv"):
-                        fresh = self.lined_up(fresh, goal, current, back_out=False)
-                except RuntimeError:
-                    fresh = None
-                if fresh and fresh.poses and stays_near(xy(fresh), granted, REPLAN_CORRIDOR_METRES):
-                    rest = fresh
+                fresh = self.again(goal, clock)
+                if fresh and stays_near(xy(fresh), granted, REPLAN_CORRIDOR_METRES):
+                    while not offer([list(p) for p in xy(fresh)]):
+                        other = self.again(goal, clock)
+                        if other and stays_near(xy(other), granted, REPLAN_CORRIDOR_METRES):
+                            fresh = other
+                    rest, granted = fresh, xy(fresh)
                 elif stalled:
                     raise stalled
             path = rest
@@ -553,16 +565,17 @@ class Navigation:
 
 def mission(nav, goals, commands, emit, routes=None):
     for index, goal in enumerate(goals):
-        while True:
-            path, points = nav.authored(routes[index], goal) if routes else nav.plan(goal)
+        def offer(points):
             commands.check()
             offered_at = time.monotonic()
             emit(event="path", index=index, points=points)
-            command = commands.receive(("grant", "replan"), GRANT_TIMEOUT,
-                                       offered_at=offered_at, spin=nav.spin)
-            if command["command"] == "grant":
+            return commands.receive(("grant", "replan"), GRANT_TIMEOUT, offered_at=offered_at, spin=nav.spin)["command"] == "grant"
+
+        while True:
+            path, points = nav.authored(routes[index], goal) if routes else nav.plan(goal)
+            if offer(points):
                 break
-        nav.follow(path, goal, replan=not routes)
+        nav.follow(path, goal, None if routes else offer)
         commands.check()
         emit(event="arrived", index=index)
 

@@ -5,18 +5,34 @@ from pathlib import Path
 
 RINGS = (4.0, 6.0, 8.0, 11.0, 15.0, 20.0)  # metres from the vehicle's current position, nearest first
 BEARINGS = 24
+ONE_ARC = math.radians(45) + 1e-9  # off the vehicle's own axis; 4 m away that is an arc of 2.8 m radius, inside the forklift's 2 m limit
 FREE_ABOVE = 205  # a trinary map pixel brighter than this is free (the free_thresh 0.196 of a negate=0 map); everything else is obstacle or unknown
 
 
-def aside_spot(origin, radius, avoid, others, free, margin=0.6, gap=0.5):
+def aside_spot(origin, radius, avoid, others, free, margin=0.6, gap=0.5, steer=None):
     """The nearest place for a vehicle of `radius` at `origin` to wait: free in the map, clear of every path in `avoid` ([(points, radius)]) and
     of the other parked vehicles ([(xy, radius)]). Among the candidates on the nearest ring that has any, the one farthest from the paths wins.
-    Returns (x, y, heading) with the heading pointing away from `origin`, or None."""
+    Returns (x, y, heading) with the heading pointing away from `origin`, or None.
+    `steer`: the heading of a vehicle that cannot turn on the spot. It gets a place it reaches in one arc, forwards or back, if there is
+    one: a place beside it takes a chain of short shuffles, and a forklift got stuck in one."""
+    if steer is not None:
+        spot = _search(origin, radius, avoid, others, free, margin, gap, steer)
+        if spot is not None:
+            return spot
+    return _search(origin, radius, avoid, others, free, margin, gap, None)
+
+
+def _search(origin, radius, avoid, others, free, margin, gap, steer):
     for ring in RINGS:
         best = None
         for k in range(BEARINGS):
-            heading = math.tau * k / BEARINGS
-            x, y = origin[0] + ring * math.cos(heading), origin[1] + ring * math.sin(heading)
+            bearing = heading = (steer or 0.0) + math.tau * k / BEARINGS
+            if steer is not None:
+                off_axis = math.remainder(bearing - steer, math.pi)
+                if abs(off_axis) > ONE_ARC:
+                    continue
+                heading = steer + 2 * off_axis
+            x, y = origin[0] + ring * math.cos(bearing), origin[1] + ring * math.sin(bearing)
             if not free(x, y, radius + margin):
                 continue
             if any(math.dist((x, y), other) < radius + size + 1.0 for other, size in others):

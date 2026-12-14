@@ -124,10 +124,12 @@ MPPI_DIFF = {
     "PreferForwardCritic": {"enabled": True, "cost_power": 1, "cost_weight": 5.0, "threshold_to_consider": 0.5},
     "CostCritic": {"enabled": True, "cost_power": 1, "cost_weight": 3.81, "critical_cost": 300.0, "consider_footprint": False,
                    "collision_cost": 1000000.0, "near_goal_distance": 1.0, "trajectory_point_step": 2},
+    # offset_from_furthest counts path points. Ours are 0.15-0.2 m apart (FMS lanes, coarse planning map), not the 0.05 m Nav2's defaults assume:
+    # with 20 points PathAlign needed 4 m of horizon, so below 1 m/s it was off and the vehicle left its lane at corners
     "PathAlignCritic": {"enabled": True, "cost_power": 1, "cost_weight": 14.0, "max_path_occupancy_ratio": 0.05,
-                        "trajectory_point_step": 4, "threshold_to_consider": 0.5, "offset_from_furthest": 20, "use_path_orientations": False},
-    "PathFollowCritic": {"enabled": True, "cost_power": 1, "cost_weight": 5.0, "offset_from_furthest": 5, "threshold_to_consider": 1.4},
-    "PathAngleCritic": {"enabled": True, "cost_power": 1, "cost_weight": 2.0, "offset_from_furthest": 4, "threshold_to_consider": 0.5,
+                        "trajectory_point_step": 4, "threshold_to_consider": 0.5, "offset_from_furthest": 5, "use_path_orientations": False},
+    "PathFollowCritic": {"enabled": True, "cost_power": 1, "cost_weight": 5.0, "offset_from_furthest": 2, "threshold_to_consider": 1.4},
+    "PathAngleCritic": {"enabled": True, "cost_power": 1, "cost_weight": 2.0, "offset_from_furthest": 1, "threshold_to_consider": 0.5,
                         "max_angle_to_furthest": 1.0, "mode": 0},
 }
 # A differential-drive robot with a round footprint can turn on the spot without sweeping more space, so it plans without a turning radius.

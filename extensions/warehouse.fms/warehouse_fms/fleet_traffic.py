@@ -102,7 +102,7 @@ class FleetTraffic:
         cells, touched = proposal if proposal is not None else self.proposal(points, radius, zones)
         for other, (occupied, held) in self.grants.items():
             if other == robot:
-                raise ValueError("Robot already owns a movement grant")
+                continue  # a path planned again on the way replaces this vehicle's grant; until it is clear the old one stays
             shared = touched & held
             if shared:
                 return f"Waiting for {other} at {', '.join(sorted(shared))}"
