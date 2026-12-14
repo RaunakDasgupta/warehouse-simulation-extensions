@@ -74,7 +74,14 @@ C:\isaacsim                            Isaac Sim 6.0.1
    The acceptance pack and Gate 0 read `DATABASE_URL` from this file; the host must be `localhost` or `127.0.0.1` and the user must be
    allowed to create databases (they make and drop a scratch one each run; your `storefront` database is not touched).
 
-5. pixi on PATH (`pixi --version`). If missing: `winget install prefix-dev.pixi`, then open a new PowerShell.
+5. Frontend packages (Node 22.18 or newer; Gate 0 and the shop pages both need them):
+
+   ```powershell
+   cd C:\storefront\frontend
+   npm.cmd ci
+   ```
+
+6. pixi on PATH (`pixi --version`). If missing: `winget install prefix-dev.pixi`, then open a new PowerShell.
 
 ## Level 1: storefront API (no Isaac)
 
@@ -106,11 +113,14 @@ Terminal B:
 
 ```powershell
 cd C:\warehouse-simulation-extensions\extensions\warehouse.simulator
+mkdir C:\evidence -Force
 python -B tools\gate0\baseline.py --capture C:\evidence\baseline-01.json
 python -B tools\gate0\run.py --baseline C:\evidence\baseline-01.json --output C:\evidence\gate0-01
 ```
 
 Pass: `C:\evidence\gate0-01\summary.json` has `"technicalResult": "passed"` and all four checks `passed`.
+The first command must print `Captured … input hashes` before you run the second. If it stops with
+`No such file … node_modules\.package-lock.json`, do section 0 step 5.
 If `storefront` fails, open `gate0-storefront.json` (`blocked_stage`, `error_type`). If `bridgeAndWheel` fails, open `gate0-wheel.json`.
 
 ### Level 3b: Nav2 stacks without Isaac (2 min, plan 1.4)
@@ -246,7 +256,6 @@ both forklifts and AMR_02 moved at once, AMR_03 after about 4 simulated minutes 
 
 ```powershell
 cd C:\storefront\frontend
-npm ci
 "VITE_API_URL=http://localhost:8001/api/v1" | Out-File -Encoding ascii .env.local
 npm run dev
 ```
