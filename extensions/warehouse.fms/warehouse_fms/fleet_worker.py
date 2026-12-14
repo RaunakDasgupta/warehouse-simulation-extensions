@@ -404,7 +404,13 @@ class Navigation:
         request.use_start, request.planner_id = start is not None, "GridBased"
         if start is not None:
             request.start = to_pose(start, stamp=stamp).pose
-        return self.execute(ComputePathToPose, "compute_path_to_pose", request, 60).path
+        path = self.execute(ComputePathToPose, "compute_path_to_pose", request, 60).path
+        if self.ns.startswith("amr") and path.poses:
+            # the planner may stop 0.2 m short and the controller 0.15 m before that: finish on the goal, or the arrival check fails
+            end = path.poses[-1].pose.position
+            if 0.02 < math.dist((end.x, end.y), goal["position"][:2]) <= XY_TOLERANCE:
+                path.poses.append(request.goal)
+        return path
 
     def straight(self, start, goal):
         """A straight line between two poses of one heading, or None if it is blocked. Not planned: Smac works in 5 degree heading steps,
