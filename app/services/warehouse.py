@@ -754,6 +754,29 @@ def activate_route(db: Session, number: int, held: list[str], active_jobs: int) 
 
 # ---- demo -------------------------------------------------------------------------------------------------------------------
 
+PALLET_SOURCES = (("ASRS_OUT", "ASRS", "ASRS_BIN_1"), ("INBOUND_OUT", "INBOUND", "INBOUND_LANE_1"))
+
+
+def _pallet_stock(db: Session, system: str, bay: str) -> StockLocation | None:
+    """The fullest location of `system`. If it has none, up to 20 units of the best-stocked bulk product move there: the total stays the same."""
+    stocked = (select(StockLocation).join(Product).where(Product.deleted_at.is_(None), StockLocation.quantity > 0, StockLocation.status == "AVAILABLE")
+               .order_by(StockLocation.quantity.desc()).limit(1))
+    here = stocked.where(func.upper(StockLocation.system_id).contains(system))
+    place = db.scalar(here)
+    if place is not None:
+        return place
+    spare = db.scalar(stocked.where(Product.channel == "bulk"))
+    if spare is None:
+        return None
+    product = _lock_products(db, [spare.product_id])[spare.product_id]
+    units = min(20, spare.quantity)
+    spare.quantity -= units
+    product.stock -= units
+    put_stock(product, units, system, bay)
+    db.flush()
+    return db.scalar(here)
+
+
 def seed_demo(db: Session, retail: int, bulk: int, replenishments: int) -> dict:
     """Place demo orders (one unit each, paid with a demo payment) and replenishment requests, so a run has work to show."""
     made: dict[str, list] = {"orders": [], "transports": [], "skipped": []}
@@ -776,15 +799,13 @@ def seed_demo(db: Session, retail: int, bulk: int, replenishments: int) -> dict:
             orders, _ = order_service.create_orders(db, user, OrderCreate(
                 shipping=DEMO_ADDRESS, payment_ref=payment.ref, groups=[OrderGroupIn(channel=channel, items=[OrderLineIn(id=product.id, qty=1)])]))
             made["orders"] += [o.code for o in orders]
-    for _ in range(max(replenishments, 0)):
-        place = db.scalar(select(StockLocation).join(Product).where(
-            Product.deleted_at.is_(None), StockLocation.quantity > 0, StockLocation.status == "AVAILABLE",
-            func.upper(StockLocation.system_id).contains("ASRS") | func.upper(StockLocation.system_id).contains("INBOUND"))
-            .order_by(StockLocation.quantity.desc()).limit(1))
-        if place is None:
-            made["skipped"].append("no ASRS or inbound stock location to replenish from")
+    for i in range(max(replenishments, 0)):  # one from each source in turn, or from the other one when only that has stock
+        found = next(((source, place) for source, system, bay in (PALLET_SOURCES[i % 2], PALLET_SOURCES[i % 2 - 1])
+                      if (place := _pallet_stock(db, system, bay)) is not None), None)
+        if found is None:
+            made["skipped"].append("no ASRS, inbound or bulk stock to replenish from")
             break
+        source, place = found
         sku = db.scalar(select(Product.sku).where(Product.id == place.product_id))
-        source = "ASRS_OUT" if "ASRS" in place.system_id.upper() else "INBOUND_OUT"
         made["transports"].append(request_replenishment(db, sku, min(5, place.quantity), source, place.system_id, place.location_id)["id"])
     return made

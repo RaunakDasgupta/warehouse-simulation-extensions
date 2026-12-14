@@ -34,7 +34,7 @@ fastapi run
 
 (Windows `cmd`: `.venv\Scripts\activate.bat`.)
 
-Open **http://localhost:8000/docs**. On the first start the API creates the tables and, if the database is empty, loads the demo accounts, the sample catalog and a week of orders. It never seeds a database that already has products or orders, and it says so if it cannot reach the database. While developing use `fastapi dev` instead: it restarts when you change the code and listens on localhost only. `fastapi run` and `fastapi dev` are the same on every system.
+Open **http://localhost:8000/docs**. On the first start the API creates the tables and, if the database is empty, loads the demo accounts, the sample catalog, a week of orders, and two bulk orders and two replenishment pallets for the warehouse's forklifts. It never seeds a database that already has products or orders, and it says so if it cannot reach the database. While developing use `fastapi dev` instead: it restarts when you change the code and listens on localhost only. `fastapi run` and `fastapi dev` are the same on every system.
 
 ### Settings (`.env`)
 

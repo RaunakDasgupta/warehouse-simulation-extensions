@@ -1,4 +1,4 @@
-"""Demo data for a new database: the demo accounts, the sample catalog sheet and a week of orders.
+"""Demo data for a new database: the demo accounts, the sample catalog sheet, a week of orders and pallets for the warehouse's forklifts.
 
 Runs on start when SEED_DEMO_DATA=true, or by hand:  python -m app.db.seed
 It only fills what is empty, so running it twice changes nothing.
@@ -21,6 +21,7 @@ from app.models.user import User
 from app.schemas.order import Address, OrderCreate, OrderGroupIn, OrderLineIn
 from app.services import orders as order_service
 from app.services import products as product_service
+from app.services import warehouse
 from app.services.catalog_sheet import parse_sheet
 from app.services.readers import read_upload
 
@@ -119,6 +120,7 @@ def seed_demo_data(db: Session) -> None:
         log.info("Seeded %s products from %s", _import_sample_catalog(db), SAMPLE_SHEET.name)
     if db.scalar(select(func.count()).select_from(Order)) == 0:
         log.info("Seeded %s demo orders", _place_demo_orders(db, [customer, *others]))
+        warehouse.seed_demo(db, retail=0, bulk=2, replenishments=2)  # those orders are all cartons: this is the forklifts' work
 
 
 if __name__ == "__main__":

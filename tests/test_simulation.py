@@ -184,6 +184,30 @@ def test_demo_seed_places_orders(client, admin, customer):
     assert len(made["orders"]) == 2 and made["skipped"]  # no bulk product, no ASRS stock
 
 
+def test_demo_seed_gives_the_forklifts_a_pallet_from_each_source_without_inventing_stock(client, admin, customer):
+    row = {"sku": "B-1", "name": "Soap", "price": 100, "category": "Soap", "channel": "bulk", "stock": 50,
+           "locations": [{"systemId": "AUTOSTORE", "locationId": "AS_BIN_B", "quantity": 50}]}
+    assert client.post(f"{API}/products/import", headers=admin, json={"rows": [row]}).status_code < 300
+    made = post(client, "/demo/seed", {"retail": 0, "bulk": 0, "replenishments": 2}).json()
+    assert not made["skipped"]
+    runs = client.get(f"{SIM}/transports").json()
+    assert sorted(t["source"] for t in runs) == ["ASRS_OUT", "INBOUND_OUT"] and sorted(t["id"] for t in runs) == sorted(made["transports"])
+    for t in runs:
+        assert post(client, f"/transports/{t['id']}/abort").status_code == 200
+    assert client.get(f"{API}/products").json()[0]["stock"] == 50 and client.get(f"{SIM}/reconciliation").json()["ok"]
+
+
+def test_dispatch_after_the_receipt_frees_the_port_for_the_next_carton(client, admin, customer):
+    first, second = order(client, admin, customer)["loads"][0]["id"], order(client, admin, customer, "R-2")["loads"][0]["id"]
+    to_shipping(client, first)
+    assert post(client, "/slots/SHIPPING_IN/reserve", {"loadId": second}).status_code == 409
+    for _ in range(2):  # a retry is accepted
+        assert post(client, "/slots/SHIPPING_IN/departure", {"loadId": first, "vehicle": "DISPATCH"}).json()["state"] == "empty"
+    assert to_shipping(client, second).json()["state"] == "at_shipping"
+    assert {l["id"]: l["state"] for l in client.get(f"{SIM}/loads").json()}[first] == "at_shipping"  # still delivered, never back in transit
+    assert client.get(f"{SIM}/reconciliation").json()["ok"]
+
+
 def test_simulation_needs_the_worker_token_and_is_off_without_one(client, monkeypatch):
     from app.core.config import get_settings
     assert client.get(f"{SIM}/slots", headers={"Authorization": "Bearer wrong"}).status_code == 401
