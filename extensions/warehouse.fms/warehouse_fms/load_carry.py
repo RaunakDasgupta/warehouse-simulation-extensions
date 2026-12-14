@@ -41,6 +41,11 @@ def carry(stage: Usd.Stage, load_id: str, xy) -> bool:
     return True
 
 
+def remove(stage: Usd.Stage, load_id: str) -> None:
+    """Take the object out of the scene: the load has left the warehouse."""
+    stage.RemovePrim(f"{LOADS}/{load_id}")
+
+
 def snap_to(stage: Usd.Stage, load_id: str, target_path: str) -> bool:
     """Set the object down exactly on `target_path` (a port's placement marker)."""
     prim, target = load_prim(stage, load_id), stage.GetPrimAtPath(target_path)

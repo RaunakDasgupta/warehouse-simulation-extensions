@@ -93,7 +93,8 @@ run. The per-extension READMEs cover the details; the last-run status and what i
    claims each retail mission, asks the Simulator to create the load at its source port, queues the leg, reserves the destination slot,
    plans a Nav2 path, grants a non-conflicting corridor, follows it, confirms pickup and placement against the live chassis and the ledger,
    carries the load object with the vehicle, emulates packing (6 s, as the pseudo-vehicle `PACKING`), runs the second retail leg, posts the
-   shipping receipt, and accepts replenishment deliveries. **Pause**, **Stop** and a `RecoveryHold` hold all of it.
+   shipping receipt, sends the received load off 10 simulated seconds later (its port is free again and its object leaves the scene), and
+   accepts replenishment deliveries. **Pause**, **Stop** and a `RecoveryHold` hold all of it.
 5. **Operator overrides** (FMS tab): select a vehicle to pin new jobs to it (**Auto assign** unpins); choose a journey leg, enter the load ID
    and priority, **Check route**, **Dispatch (queued)**; **Source released** and **Destination placed** record a handoff by hand;
    **Replan** asks for another path before movement; **Cancel** cancels the selected job only; **Clear selected interlock** is for a stopped
@@ -110,6 +111,7 @@ run. The per-extension READMEs cover the details; the last-run status and what i
 | `exts."warehouse.wms".apiUrl` | setting | Storefront API base URL (default `http://localhost:8001/api/v1`) |
 | `FORKLIFT_NAV2_PIXI_WORKSPACE` | Isaac environment | Pixi ROS workspace holding Nav2 and the FMS workers |
 | `exts."warehouse.fms".demoRetail / demoBulk / demoReplenish` | settings | Demo work placed once per run (2 / 1 / 2) |
+| `exts."warehouse.fms".dispatchSeconds` | setting | Simulated seconds a received load stands at its port before it is dispatched (10) |
 | `exts."warehouse.simulator".enableLidar` | setting | Default `false`: the planar lidar crashes this Isaac build when the timeline plays |
 | `RMW_IMPLEMENTATION=rmw_zenoh_cpp`, `ROS_DOMAIN_ID` | pixi environment | Set by `pixi run`; Isaac, the stacks and the workers must share them |
 

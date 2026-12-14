@@ -92,7 +92,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.remote_data = {}
         self.auto_busy, self.auto_at, self.auto_note = None, 0.0, ""
         self.demo_run = None
-        self.pack_started, self.cooldown, self.carrying = {}, {}, {}
+        self.timers, self.cooldown, self.carrying = {}, {}, {}
         self.missions, self.mission_sent, self.mission_future, self.mission_key = {}, set(), None, None
         self.slot_context = None
         self.stack_seen, self.pinned = {}, None
@@ -421,7 +421,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.queue = [r for r in self.queue if r.id != request.id]
         self.mission_stage = self.stage
         self._select(vehicle, pin=False)
-        how = "authored lanes of revision %s" % self.revision["number"] if routes else "free Nav2 planning (no active route revision)"
+        how = "authored lanes of revision %s" % self.revision["number"] if routes else "free Nav2 planning (a forklift, or no active route revision)"
         self.status.text = f"{vehicle} assigned {request.load}: {how}. {note}. No movement before an FMS grant."
 
     def _confirm(self, kind, job):
@@ -647,6 +647,11 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.wms.load_receipt(action.load, action.port, run.get("runId"), run.get("epoch"))
         return True
 
+    def _ship_call(self, action):
+        # Worker thread: the simulated dispatch. The load was received (its order is ready for dispatch); the truck takes it and the slot is free.
+        self.wms.slot_departure(action.port, action.load, auto_dispatch.DISPATCH, self._epoch())
+        return True
+
     def _auto_poll(self, now):
         if self.auto_busy is None or not self.auto_busy[1].done():
             return
@@ -670,10 +675,14 @@ class WarehouseFmsExtension(omni.ext.IExt):
             else:
                 self._hold(("spawn", action.load), now, 20.0)
         elif name == "pack":
-            self.pack_started.pop(action.load, None)
+            self.timers.pop(action.load, None)
             marker = self._marker("PACKING_OUT")
             if marker and self.stage:
                 load_carry.snap_to(self.stage, action.load, marker)
+        elif name == "ship":
+            self.timers.pop(action.load, None)
+            if self.stage:
+                load_carry.remove(self.stage, action.load)
 
     @staticmethod
     def _simulator():
@@ -682,7 +691,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         return hub.get("Simulator")
 
     @staticmethod
-    def _demo_count(name, default):
+    def _setting(name, default):
         try:
             value = carb.settings.get_settings().get(f"/exts/warehouse.fms/{name}")
         except AttributeError:  # no settings service (unit tests)
@@ -691,7 +700,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
 
     def _seed_call(self):
         # Worker thread: place the demo orders and replenishment requests (counts can be set with /exts/warehouse.fms/demoRetail, demoBulk, demoReplenish).
-        result = self.wms.seed_demo(*[self._demo_count(name, default) for name, default in
+        result = self.wms.seed_demo(*[self._setting(name, default) for name, default in
                                       (("demoRetail", 2), ("demoBulk", 1), ("demoReplenish", 2))])
         if result and result.get("skipped"):
             self.auto_note = "demo: " + "; ".join(result["skipped"])
@@ -715,8 +724,9 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 self._auto_job("seed", self._seed_call, auto_dispatch.Action("seed", "demo"))
                 return
         busy = {r.load for r in self.queue} | {j.load for j in self._open_jobs()}
-        data = self.remote_data
-        for action in auto_dispatch.plan_actions(data.get("loads"), data.get("slots"), busy, now, self.pack_started, data.get("transports")):
+        data, sim_now = self.remote_data, self.timeline.get_current_time()
+        for action in auto_dispatch.plan_actions(data.get("loads"), data.get("slots"), busy, sim_now, self.timers, data.get("transports"),
+                                                 self._setting("dispatchSeconds", auto_dispatch.DISPATCH_SECONDS)):
             if self.cooldown.get((action.kind, action.load), 0) > now:
                 continue
             try:
@@ -731,11 +741,14 @@ class WarehouseFmsExtension(omni.ext.IExt):
                             self._hold((action.kind, action.load), now, 3.0)
                             continue
                     self._enqueue(action.route, action.load, 6.0 if action.route == "RetailToShipping" else 5.0)
-                elif action.kind == "pack_start":
-                    self.pack_started[action.load] = now
+                elif action.kind in ("pack_start", "ship_start"):
+                    self.timers[action.load] = sim_now
                     continue
                 elif action.kind == "pack_done":
                     self._auto_job("pack", lambda a=action: self._pack_call(a), action)
+                    return
+                elif action.kind == "ship":
+                    self._auto_job("ship", lambda a=action: self._ship_call(a), action)
                     return
                 elif action.kind == "receipt":
                     self._auto_job("receipt", lambda a=action: self._receipt_call(a), action)

@@ -1,10 +1,13 @@
-"""What the FMS does by itself while a run is running: which load needs a scene object, a vehicle, the emulated packing step or its shipping
-receipt. Pure functions over the rows the storefront reports (loads, slots, transports), so pytest covers every rule without Kit."""
+"""What the FMS does by itself while a run is running: which load needs a scene object, a vehicle, the emulated packing step, its shipping
+receipt or its dispatch. Pure functions over the rows the storefront reports (loads, slots, transports), so pytest covers every rule without Kit."""
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 PACK_SECONDS = 6.0
+DISPATCH_SECONDS = 10.0  # how long a received load stands at its port before the truck takes it
+DISPATCH = "DISPATCH"  # the slot ledger's name for the truck, like PACKING_STATION
 PACKING_STATION = "PACKING"  # the slot ledger's name for the emulated packing step (it is not a vehicle)
 SOURCES = {"carton": "AUTOSTORE_OUT", "pallet": "ASRS_OUT"}
 LEGS = {("carton", "AUTOSTORE_OUT"): "RetailToPacking", ("carton", "PACKING_OUT"): "RetailToShipping", ("pallet", "ASRS_OUT"): "BulkToOutbound"}
@@ -15,7 +18,7 @@ TRANSPORT_ROUTES = {("replenishment", "INBOUND_OUT"): "InboundToStingray", ("rep
 
 @dataclass(frozen=True)
 class Action:
-    kind: str  # spawn | dispatch | pack_start | pack_done | receipt | dispatch_transport
+    kind: str  # spawn | dispatch | pack_start | pack_done | receipt | ship_start | ship | dispatch_transport
     load: str
     port: str = ""
     route: str = ""
@@ -26,11 +29,21 @@ def kind_of(load_id: str) -> str | None:
     return "carton" if load_id.startswith("CARTON_") else "pallet" if load_id.startswith("PALLET_") else None
 
 
-def plan_actions(loads, slots, busy, now: float, pack_started: dict, transports=()) -> list[Action]:
-    """The next steps, oldest load first. `busy` holds the load/transport IDs already queued or being driven; `pack_started` maps a load to
-    the time its packing began. Nothing here changes state: the caller performs an action and the ledger reflects it on the next read."""
+def plan_actions(loads, slots, busy, now: float, timers: dict, transports=(),
+                 dispatch_seconds: float = DISPATCH_SECONDS) -> list[Action]:
+    """The next steps, oldest load first. `busy` holds the load/transport IDs already queued or being driven; `timers` maps a load to
+    the simulation time its packing or its wait for dispatch began, and `now` is simulation time too.
+    Nothing here changes state: the caller performs an action and the ledger reflects it on the next read."""
     slot = {row.get("port"): row for row in slots or []}
     actions: list[Action] = []
+
+    def timed(code, port, name, seconds, done):
+        waited = now - timers.get(code, math.inf)
+        if waited < 0:  # not started, or started before the timeline was stopped and set back to zero
+            actions.append(Action(f"{name}_start", code, port=port))
+        elif waited >= seconds:
+            actions.append(Action(done, code, port=port))
+
     claimed_ports: set[str] = set()
     for load in sorted(loads or [], key=lambda row: str(row.get("id"))):
         code, kind, state, place = load.get("id", ""), kind_of(load.get("id", "")), load.get("state"), load.get("location")
@@ -46,12 +59,11 @@ def plan_actions(loads, slots, busy, now: float, pack_started: dict, transports=
             if (kind, place) in LEGS:
                 actions.append(Action("dispatch", code, port=place, route=LEGS[(kind, place)], order=str(load.get("orderId", ""))))
             elif place == "PACKING_IN" and kind == "carton":
-                if code not in pack_started:
-                    actions.append(Action("pack_start", code, port=place))
-                elif now - pack_started[code] >= PACK_SECONDS:
-                    actions.append(Action("pack_done", code, port=place))
+                timed(code, place, "pack", PACK_SECONDS, "pack_done")
             elif place == HANDOFF[kind]:
                 actions.append(Action("receipt", code, port=place, order=str(load.get("orderId", ""))))
+        elif state == "at_shipping" and place == HANDOFF[kind] and slot.get(place, {}).get("loadId") == code and slot[place]["state"] == "occupied":
+            timed(code, place, "ship", dispatch_seconds, "ship")
     for transport in sorted(transports or [], key=lambda row: str(row.get("id"))):
         route = TRANSPORT_ROUTES.get((transport.get("kind"), transport.get("source")))
         if route and transport.get("state") == "requested" and transport.get("id") not in busy:

@@ -166,16 +166,70 @@ arrived/done/idle burst, departure released only after the ledger accepts it.
 If it does not finish, send `dryrun-summary.json`, the last 200 lines of `dryrun.jsonl` and of `isaac.log`. The known blocker here is
 Phase 1.4 (AMR Nav2 stacks stalling on startup); the summary shows which stacks were not `running`.
 
-## Level 5: manual end-to-end
+## Level 5: watch all five vehicles work (live, in the Isaac window)
 
-Terminal C, the shop API on port 8001 (8000 is taken on this PC):
+Use one copy of the extensions only: if you copied the folder into `C:\isaacsim\exts`, delete that copy and start Isaac as below.
+
+**1. Fresh demo database** (once). An empty database is filled on the first start with 8 retail orders for the carton AMRs, and 2 bulk
+orders and 2 replenishments for the forklifts. A database that already has products or orders gets none of this.
+
+```powershell
+& "$HOME\pgsql\bin\psql.exe" -U postgres -h localhost -c "CREATE DATABASE storefront_live ENCODING 'UTF8' TEMPLATE template0;"
+```
+
+In `C:\storefront\backend\.env` end `DATABASE_URL` with `/storefront_live`. To start over later, create another one and point to it.
+
+**2. Terminal A, ROS router** (leave it running):
+
+```powershell
+cd C:\IsaacSim-ros_workspaces\jazzy_ws
+pixi run zenoh
+```
+
+**3. Terminal C, shop API** on port 8001 (8000 is taken on this PC). http://localhost:8001/docs must open.
 
 ```powershell
 cd C:\storefront\backend
 venv\Scripts\fastapi.exe run --port 8001
 ```
 
-Terminal D, the shop UI:
+**4. Terminal B, Isaac Sim**, with the same token as the backend:
+
+```powershell
+$env:WAREHOUSE_MISSION_TOKEN = ((Get-Content C:\storefront\backend\.env | Select-String '^WAREHOUSE_MISSION_TOKEN=').Line -split '=', 2)[1].Trim()
+cd C:\IsaacSim-ros_workspaces\jazzy_ws
+pixi run sim --ext-folder C:\warehouse-simulation-extensions\extensions --enable warehouse.simulator
+```
+
+The **Warehouse Simulator** window opens and loads the warehouse by itself. Wait until its tabs show.
+
+**5. Route lanes** (once per database, before the run). **Setup** tab, Route network: **Load draft** → **Validate draft** (must pass) →
+**Save as revision**. **FMS** tab: **Activate validated draft**. The AMRs then keep to the lanes; the forklifts plan their own way, because
+the lanes have corners they cannot drive yet.
+
+**6. Run.** At the top of the window: **Discover & Validate** ("Placement markers validated" may stay off) → **Initialize Run** → **Start**.
+**Vehicles** tab, Nav2 stacks: all five must go from *starting* to *running*; allow a few minutes. The FMS then hands out the work by itself.
+
+**7. Trolley AMR.** Nothing in the shop asks for a trolley yet, so AMR_03 waits until you do. Terminal D, after Start:
+
+```powershell
+$token = ((Get-Content C:\storefront\backend\.env | Select-String '^WAREHOUSE_MISSION_TOKEN=').Line -split '=', 2)[1].Trim()
+Invoke-RestMethod -Method Post -Uri http://localhost:8001/api/v1/simulation/transports/trolley -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body '{"orderIds":["ORD_1007","ORD_1008"]}'
+```
+
+**8. What you should see**
+
+| Vehicle | Work |
+|---|---|
+| AGV_01, AGV_02 | Pallets from ASRS to outbound, then from ASRS and inbound to Stingray |
+| AMR_01, AMR_02 | Cartons from AutoStore to packing, then from packing to shipping |
+| AMR_03 | The trolley from sorting to staging |
+
+A vehicle waiting for another to clear its path is normal. A carton or pallet at shipping disappears 10 simulated seconds after its
+receipt: the truck took it, and its place is free for the next one. The scene runs at about 0.2× real time, so movement looks about
+five times slower than life, and all ten orders take hours; every vehicle should have moved within the first half hour.
+
+**9. Place your own order** (optional). Terminal E, then http://localhost:5173; card 4242 4242 4242 4242, any future expiry and code:
 
 ```powershell
 cd C:\storefront\frontend
@@ -184,24 +238,22 @@ npm ci
 npm run dev
 ```
 
-Terminal B, Isaac with the same token as the backend `.env`:
-
-```powershell
-$env:WAREHOUSE_MISSION_TOKEN = "<the WAREHOUSE_MISSION_TOKEN from C:\storefront\backend\.env>"
-cd C:\IsaacSim-ros_workspaces\jazzy_ws
-pixi run sim --ext-folder C:\warehouse-simulation-extensions\extensions --enable warehouse.simulator
-```
-
-In Isaac: open `Final_Assembly.usd` and save it, then in the Simulator window Discover & validate → Initialize run → Start.
-In the browser (http://localhost:5173): add a retail item to the cart, pay with card 4242 4242 4242 4242, place the order.
-
 Pass:
-- WMS tab: the order appears; its load goes planned → placed → in_transit → at_shipping.
-- My orders in the browser: Confirmed → Preparing (mission claimed) → Packed → Ready for dispatch, without a page reload (refocus the tab).
-- Place a second order and press **Cancel order** before the run picks it up: it shows Cancelled and the stock goes back.
+- WMS tab: a load goes planned → placed → in_transit → at_shipping.
+- My orders in the browser: Confirmed → Preparing → Packed → Ready for dispatch (refocus the tab).
 - Simulator → **Logs** tab: no errors. Anything there carries the source (e.g. `AMR_02 Nav2`, `FMS AGV_01`) and, for known problems, a hint;
   send a screenshot of it with any failure report.
-- http://localhost:8001/docs → `GET /simulation/reconciliation` (Authorize with the token) returns `"ok": true`.
+- http://localhost:8001/docs → `GET /simulation/reconciliation` (`Authorization: Bearer <token>`) returns `"ok": true`.
+
+If it fails:
+
+| You see | Do |
+|---|---|
+| A vehicle stays *starting* | Check terminal A is still running. It is restarted once after about 4 minutes, then marked failed |
+| `nav2_mppi_controller` missing in a stack log | `pixi add ros-jazzy-nav2-mppi-controller` in `C:\IsaacSim-ros_workspaces\jazzy_ws`, then restart Isaac |
+| `Interlocked` | Press **Stop**, check the vehicle stands still, tick the confirmation in the FMS tab, **Clear selected interlock** |
+| `RecoveryHold` | **Reset**, then Initialize Run and Start again |
+| 401 or 503 in the Logs tab | The token differs or is empty: redo step 4 in a new terminal |
 
 ## Other paths
 

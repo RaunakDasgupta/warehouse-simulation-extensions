@@ -112,11 +112,13 @@ It uses the WMS client for every storefront call, off the Kit thread:
   `exts."warehouse.fms".demoRetail`, `demoBulk`, `demoReplenish`; default 2, 1, 2).
 - Every 2 s it reads loads, slots and transports. A retail load whose mission is not claimed is claimed (`GET /simulation/missions/next?order=`),
   the Simulator is asked to create the load at its source port, and the leg is queued (`auto_dispatch.plan_actions`, a pure function: spawn,
-  dispatch, packing start and end, receipt, transport dispatch).
+  dispatch, packing start and end, receipt, shipping dispatch, transport dispatch).
 - Handoffs: pickup is recorded when the vehicle is at the source port per the live chassis and the ledger holds that load there; placement
   likewise at the destination. The scene object rides with the vehicle between the two. Packing is emulated for 6 s under the
   pseudo-vehicle `PACKING`; the second retail leg and the shipping receipt follow. Replenishment and trolley runs have no scene object and are
   accepted on delivery.
+- Simulated dispatch: `exts."warehouse.fms".dispatchSeconds` (default 10) simulated seconds after its receipt, a load leaves `SHIPPING_IN` or
+  `OUTBOUND_PALLET` under the pseudo-vehicle `DISPATCH`. The slot is then free and the load's object is taken out of the scene.
 - A vehicle with no job that sits in another vehicle's waiting path is asked to step aside after 8 s (a one-goal job to a free place on the
   Nav2 map, one vehicle at a time, 60 s cooldown) as long as its own stack is running.
 - Pause, Stop, RecoveryHold, an unticked box, or a stopped timeline hold all of it. The manual buttons keep working as overrides.
