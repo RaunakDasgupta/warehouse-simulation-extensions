@@ -199,9 +199,32 @@ class FleetOperations:
         else:
             raise ValueError(f"Unexpected worker event {kind!r} in {j.state}")
 
+    def _in_the_way(self, j, field, zones):
+        cells, touched = j.proposal
+        return self.traffic.standing_on(j.vehicle, cells, field, [z for z in zones if z.name in touched])
+
+    def _turns(self, field, zones):
+        """The order in which jobs get their path: first those already on their way, then the longest wait. A vehicle standing in another
+        one's way goes just before it. So a job only ever waits for one earlier in this order, and they cannot wait for each other."""
+        active, order = {j.vehicle: j for j in self.active}, {}
+
+        def add(j, asked=()):
+            if j.vehicle in order or j.vehicle in asked:
+                return
+            if j.state == "Waiting" and j.proposal and field and j.vehicle in field:
+                for other in self._in_the_way(j, field, zones):
+                    if other in active:
+                        add(active[other], (*asked, j.vehicle))
+            order[j.vehicle] = j
+
+        for j in sorted(active.values(), key=lambda job: (job.vehicle not in self.traffic.grants, job.since)):
+            add(j)
+        return list(order.values())
+
     def poll(self, field, zones, unavailable="Fleet telemetry unavailable"):
         self._drain_idle()
-        for j in sorted(self.active, key=lambda job: job.since):
+        ahead = []  # jobs that still wait: nobody after them takes a junction or lane they need
+        for j in self._turns(field, zones):
             try:
                 # Interlock before consuming arrival or granting when live state is lost.
                 if not field and j.state not in ("Interlocked", "Finishing", "Stopped"):
@@ -230,13 +253,19 @@ class FleetOperations:
                     j.detail = "Awaiting source handoff confirmation"
                 elif j.state == "Waiting" and not any(k.state == "Interlocked" for k in self.jobs.values()):
                     if j.proposal is not None:
-                        j.detail = self.traffic.reserve(j.vehicle, j.points, field, zones, j.proposal)
+                        first = next((k for k in ahead if self.traffic.conflict(k.proposal, j.proposal)), None)
+                        j.detail = (f"Waiting for {first.vehicle}, which has waited longer" if first
+                                    else self.traffic.reserve(j.vehicle, j.points, field, zones, j.proposal))
                     if j.proposal is not None and not j.detail:
                         j.worker.send("grant")
                         j.state = "Moving"
                         j.detail = "Following granted path to " + ("source" if j.index == 0 else "destination")
                     elif j.attempts < 3 and self.clock() >= j.retry_at:
                         self.replan(j.vehicle)
+                    # a parked vehicle without a job may never move: a job blocked by one holds up nobody else
+                    if j.state == "Waiting" and j.proposal and all(
+                            any(k.vehicle == other for k in self.active) for other in self._in_the_way(j, field, zones)):
+                        ahead.append(j)
             except (KeyError, TypeError, ValueError, OSError, RuntimeError) as exc:
                 self.interlock(j, str(exc))
         if any(j.state == "Interlocked" for j in self.jobs.values()):

@@ -119,9 +119,15 @@ class FleetTraffic:
         return ""
 
     @staticmethod
-    def standing_on(robot, cells, field):
-        """The other vehicles whose body is on these cells now, whatever else holds the path."""
-        return [other for other, (xy, size) in field.items() if other != robot and not cells.isdisjoint(corridor([xy], size))]
+    def standing_on(robot, cells, field, zones=()):
+        """The other vehicles whose body is on these cells (or in these zones) now, whatever else holds the path."""
+        return [other for other, (xy, size) in field.items() if other != robot and (
+            not cells.isdisjoint(corridor([xy], size)) or any(z.intersects(xy, xy, size) for z in zones))]
+
+    @staticmethod
+    def conflict(one, other):
+        """Two proposals that cannot be granted at the same time."""
+        return not one[1].isdisjoint(other[1]) or not one[0].isdisjoint(other[0])
 
     def release(self, robot):
         self.grants.pop(robot, None)

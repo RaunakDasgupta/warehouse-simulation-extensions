@@ -20,7 +20,8 @@ from route_preflight import VEHICLE_ROLES
 
 to_pose = runpy.run_path(str(Path(__file__).resolve().parents[1] / "warehouse_fms_ros.py"))[
     "to_navigate_to_pose_goal"]
-GRANT_TIMEOUT = 15 * 60
+# No limit: the wait ends with a grant, a cancel or the FMS closing stdin. Giving up would drop a job whose load may be on the vehicle.
+GRANT_TIMEOUT = math.inf
 # A new ROS process takes tens of seconds to discover the Nav2 services and the TF stream while the (slow) simulation is running.
 DISCOVERY_SECONDS, CALL_SECONDS = 90, 30
 XY_TOLERANCE, YAW_TOLERANCE = 0.25, 0.35
