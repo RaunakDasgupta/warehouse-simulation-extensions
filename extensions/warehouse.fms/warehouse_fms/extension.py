@@ -3,7 +3,6 @@
 from concurrent.futures import ThreadPoolExecutor
 import math
 from pathlib import Path
-import re
 import time
 import uuid
 
@@ -33,7 +32,6 @@ RETRY_SECONDS = 8.0
 YIELD = "YIELD_"  # the load ID of a vehicle stepping aside
 YIELD_AFTER_SECONDS = 8.0  # how long a path must stay blocked by a parked vehicle before that vehicle is asked to step aside
 YIELD_COOLDOWN_SECONDS = 60.0
-BLOCKED = re.compile(r"Waiting for (\w+) to clear the path")
 
 
 def _spawn(vehicle):
@@ -578,19 +576,19 @@ class WarehouseFmsExtension(omni.ext.IExt):
 
     def _yield_idle(self, now, field):
         """A parked, idle vehicle that blocks a waiting vehicle's path steps aside (one at a time); the waiting path is then granted."""
-        waiting = {}
-        for job in self.ops.active:
-            match = BLOCKED.fullmatch(job.detail) if job.state == "Waiting" else None
-            if match:
-                waiting[(job.vehicle, match.group(1))] = job
+        # not read from job.detail: that names one reason, and passing traffic would hide the parked vehicle (and restart its timer) for good
+        busy = {j.vehicle for j in self._open_jobs()}
+        waiting = {(job.vehicle, other): job for job in self.ops.active
+                   if field and job.state == "Waiting" and job.proposal and (job.released or job.index != 1)
+                   for other in self.ops.traffic.standing_on(job.vehicle, job.proposal[0], field) if other not in busy}
         self.blocked_since = {key: self.blocked_since.get(key, now) for key in waiting}
         if not waiting or not field or not self._auto_live() or any(self._is_yield(j) for j in self.ops.active):
             return
         from forklift_nav2.fleet_control import commissioned_fleet_ids
 
-        controls, held, busy = commissioned_fleet_ids(self.stage), self._stacks_not_ready(now), {j.vehicle for j in self._open_jobs()}
+        controls, held = commissioned_fleet_ids(self.stage), self._stacks_not_ready(now)
         for (_, blocker), job in waiting.items():
-            if (now - self.blocked_since[(job.vehicle, blocker)] < YIELD_AFTER_SECONDS or blocker in busy or blocker not in field
+            if (now - self.blocked_since[(job.vehicle, blocker)] < YIELD_AFTER_SECONDS
                     or blocker not in controls or blocker in held or self.cooldown.get(("yield", blocker), 0) > now):
                 continue
             self._hold(("yield", blocker), now, YIELD_COOLDOWN_SECONDS)

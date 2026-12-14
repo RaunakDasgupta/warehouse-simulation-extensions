@@ -118,5 +118,10 @@ class FleetTraffic:
         self.grants[robot] = cells, touched
         return ""
 
+    @staticmethod
+    def standing_on(robot, cells, field):
+        """The other vehicles whose body is on these cells now, whatever else holds the path."""
+        return [other for other, (xy, size) in field.items() if other != robot and not cells.isdisjoint(corridor([xy], size))]
+
     def release(self, robot):
         self.grants.pop(robot, None)

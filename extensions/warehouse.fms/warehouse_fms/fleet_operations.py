@@ -24,6 +24,7 @@ class Movement:
     placed: bool = False  # the ledger accepted the placement at the destination
     retry_at: float = 0
     attempts: int = 0
+    since: float = 0  # when this leg was asked for: the longest wait is served first
 
 
 class FleetOperations:
@@ -95,7 +96,7 @@ class FleetOperations:
             self.workers.pop(vehicle, None)
             worker.close()
             raise
-        job = self.jobs[vehicle] = Movement(vehicle, load, plan, radius, worker)
+        job = self.jobs[vehicle] = Movement(vehicle, load, plan, radius, worker, since=self.clock())
         return job
 
     def release_source(self, vehicle):
@@ -188,7 +189,7 @@ class FleetOperations:
                 raise ValueError("Nav2 arrival disagrees with the live PhysX chassis position")
             self.traffic.release(j.vehicle)
             j.index += 1
-            j.attempts = 0
+            j.attempts, j.since = 0, self.clock()
             j.points = j.proposal = None
             more = j.index < len(j.plan["goals"])  # a one-goal job (a vehicle stepping aside) ends at its only goal
             j.state = "Planning" if more else "At destination"
@@ -200,7 +201,7 @@ class FleetOperations:
 
     def poll(self, field, zones, unavailable="Fleet telemetry unavailable"):
         self._drain_idle()
-        for j in self.active:
+        for j in sorted(self.active, key=lambda job: job.since):
             try:
                 # Interlock before consuming arrival or granting when live state is lost.
                 if not field and j.state not in ("Interlocked", "Finishing", "Stopped"):
