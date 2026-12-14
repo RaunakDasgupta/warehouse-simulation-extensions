@@ -192,8 +192,8 @@ The extension ID is now `warehouse.vehicles`; it replaces
 `warehouse.forklift.nav2`. The Python module remains `forklift_nav2` so existing
 Action Graph script imports remain valid.
 
-Add this directory to Isaac Sim's extension search path. Only this extension
-needs to be installed. The bundled helpers do not enable another movement
+Install: see the [main README](../README.md). This extension also needs
+`warehouse.ui` next to it. The bundled helpers do not enable another movement
 controller.
 
 Use the existing ROS2 Jazzy pixi workspace with Nav2 and `rmw_zenoh_cpp`

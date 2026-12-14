@@ -7,6 +7,7 @@ category = "Simulation"
 [dependencies]
 "omni.kit.uiapp" = {}
 "warehouse.ui" = {}
+"warehouse.vehicles" = {}  # starts the ROS workers through forklift_nav2.process
 "omni.usd" = {}
 "omni.timeline" = {}
 "omni.pip.compute" = {}

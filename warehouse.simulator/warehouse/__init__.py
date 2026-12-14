@@ -1,1 +1,0 @@
-"""Warehouse Isaac Sim extensions."""

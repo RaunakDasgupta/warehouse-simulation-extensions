@@ -39,8 +39,8 @@ with `exts."warehouse.wms".apiUrl`; no storefront is created here.
 
 ## Extension layout
 
-Add the parent `exts` directory to Isaac Sim's extension search paths. Enable
-`warehouse.simulator`; its manifest loads the four supporting extensions.
+Install: see the [main README](../README.md). Enable `warehouse.simulator`; its
+manifest loads the five supporting extensions.
 The former `warehouse.fulfillment` and `warehouse.forklift.nav2` IDs have been
 replaced, not retained as compatibility extensions. The vehicle Python module
 remains `forklift_nav2` so generated Action Graph scripts keep working.
@@ -74,7 +74,7 @@ run. The per-extension READMEs cover the details; the last-run status and what i
    `C:\IsaacSim-ros_workspaces\jazzy_ws`). In its own terminal run `pixi run zenoh` and leave it running: it is the only way the stacks,
    the FMS workers and Isaac's bridge find each other. Stopping it breaks navigation until it is restarted.
 4. **Start Isaac Sim through pixi** so the stacks and workers inherit the ROS environment, with this folder on the extension path:
-   `pixi run sim --ext-folder <path to exts> --enable warehouse.simulator` (the Simulator manifest loads WMS, FMS, Vehicles, Stations and UI).
+   `pixi run sim --ext-folder <folder that holds the six> --enable warehouse.simulator` (the Simulator manifest loads WMS, FMS, Vehicles, Stations and UI).
    Open [Final_Assembly.usd](Final_Assembly.usd) (an empty `scenePath` does this on a fresh stage) and **save it** before initializing a run:
    a run is bound to the scene's fingerprints.
 

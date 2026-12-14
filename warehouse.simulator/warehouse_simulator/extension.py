@@ -14,6 +14,7 @@ import math
 import os
 import queue
 import sys
+import tempfile
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
@@ -270,6 +271,9 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
             scene_path = current_path
         else:
             scene_path = Path(__file__).resolve().parents[1] / default_scene
+            # It composes the 767 MB warehouse, which is not in git; without it USD opens an empty scene and only logs a warning.
+            if not (scene_path.parents[1] / "warehouse.vehicles" / "scenes" / default_scene).is_file():
+                raise FileNotFoundError("warehouse.vehicles/scenes/Final_Assembly.usd is missing; copy it from exts.zip")
         self._scene_path = scene_path.resolve()
         self._expected_scene_name = scene_path.name.lower()
         self._config_path = (Path(configured_config) if configured_config else
@@ -1142,11 +1146,10 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         }
         # A mission claimed during a run must echo the run ID and epoch or the API rejects it as stale.
         payload.update({k: mission[k] for k in ("runId", "epoch") if mission.get(k) is not None})
-        runtime = Path(__file__).resolve().parents[3] / "runtime"
-        runtime.mkdir(parents=True, exist_ok=True)
-        path = runtime / "mission_status.json"
+        path = Path(tempfile.gettempdir()) / "warehouse_simulator" / "mission_status.json"
         temporary = path.with_suffix(".tmp")
         try:
+            path.parent.mkdir(exist_ok=True)
             temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
             os.replace(temporary, path)
         except OSError as error:
