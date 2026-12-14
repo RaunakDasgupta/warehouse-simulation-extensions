@@ -361,7 +361,9 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         return "Port" in kinds and len(kinds) > 1
 
     def _run_action(self, action: str) -> None:
-        if self._run_future is None:
+        if self._run_future is not None and self._run_pending == "refresh":
+            self._run_pressed = action  # the background refresh is under way: _poll_run presses the button again when it is done
+        elif self._run_future is None:
             if action == "initialize" and getattr(self, "_stage", None) is not None and getattr(self, "_fleet_scene", False):
                 state = sim_commissioning.status(self._stage)
                 if not any(row["ready"] for row in state["vehicles"].values()):
@@ -498,6 +500,9 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
                     self._run_notice = run_control.action_notice(pending, error=str(error))
                     carb.log_warn(f"[warehouse.simulator] {pending} failed: {error}")
             self._render_run()
+            pressed, self._run_pressed = getattr(self, "_run_pressed", None), None
+            if pressed:
+                self._run_action(pressed)
         elif self._run_elapsed >= 2.0 and self._api_url():
             self._run_elapsed = 0.0
             self._run_pending = "refresh"
