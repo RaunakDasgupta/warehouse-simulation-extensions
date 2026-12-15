@@ -330,7 +330,8 @@ async def main():
             if job[0] in ("Interlocked", "Stopped") and not any(p[:2] == [vehicle, job[0]] for p in problems):
                 problems.append([vehicle, job[0], str(job[4])[:300]])  # the reason, so the summary alone says what went wrong
                 log("failure", vehicle=vehicle, state=job[0], detail=job[4],
-                    stack_log=getattr(getattr(vehicles, "_fleet_stacks", None), "recent_logs", lambda v: [])(vehicle))
+                    stack_log=getattr(getattr(vehicles, "_fleet_stacks", None), "recent_logs", lambda v: [])(vehicle),
+                    trail=getattr(fms.ops.jobs.get(vehicle), "trail", []))  # the worker's last pieces: which one stalled, replans left
         last_jobs = {v: j[:4] for v, j in shot["jobs"].items()}
         for pair in shot["close_vehicles"]:
             if pair[2] < 1.5:

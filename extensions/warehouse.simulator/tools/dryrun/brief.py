@@ -96,6 +96,8 @@ def brief(folder):
             say(f"FAILURE {r['t']} {r['vehicle']} {r['state']}: {cut(r['detail'], 140)}")
             if r["detail"] not in reasons:  # one interlock fails every job with the same reason: its Nav2 lines once
                 reasons.add(r["detail"])
+                for line in (r.get("trail") or [])[-4:]:
+                    say("    worker: " + cut(line, 170))
                 for line in (r.get("stack_log") or [])[-3:]:
                     say("    " + cut(line, 180))
         elif r.get("kind") == "collision_risk":

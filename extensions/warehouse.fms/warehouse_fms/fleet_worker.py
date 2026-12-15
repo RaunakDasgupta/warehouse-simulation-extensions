@@ -508,7 +508,8 @@ class Navigation:
             path = self.compute(goal)
             if self.ns.startswith("agv"):
                 path = self.lined_up(path, goal, current, back_out=False)
-        except RuntimeError:
+        except RuntimeError as error:
+            print(f"drive replan from ({current[0]:.1f}, {current[1]:.1f}) failed: {error}", file=sys.stderr, flush=True)  # kept in the job trail
             return None
         return path if path.poses else None
 

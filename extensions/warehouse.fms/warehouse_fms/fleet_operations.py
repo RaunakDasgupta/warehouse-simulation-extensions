@@ -1,6 +1,6 @@
 """Operator transport requests. Only a granted, checked path may reach FollowPath."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dataclass_field
 import math
 from queue import Empty
 import time
@@ -25,6 +25,7 @@ class Movement:
     retry_at: float = 0
     attempts: int = 0
     since: float = 0  # when this leg was asked for: the longest wait is served first
+    trail: list = dataclass_field(default_factory=list)  # the worker's last "drive ..." lines: which piece, how far, replans left
 
 
 class FleetOperations:
@@ -168,6 +169,8 @@ class FleetOperations:
                 j.state, j.detail = "Stopped", message
                 self._tell(j, message, "error")
         elif kind == "log":
+            if str(e.get("message", "")).startswith("drive "):
+                j.trail = [*j.trail, e["message"]][-6:]
             self._tell(j, str(e.get("message", "")))  # kept only if it is a ROS warning/error or a known problem
             return
         elif kind == "ready":
