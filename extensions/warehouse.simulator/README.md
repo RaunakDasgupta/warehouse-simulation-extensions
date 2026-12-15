@@ -84,7 +84,9 @@ run. The per-extension READMEs cover the details; the last-run status and what i
 2. **Initialize Run** creates the run in the storefront. If no vehicle flag was set by hand it also commissions all five vehicles in
    simulation (estimated loaded radii 1.94 m pallet, 0.8 m carton, 1.4 m trolley; ports marked docking-validated; session layer only).
    The line above the buttons must read `ready`. A leftover `RecoveryHold` (after an API restart) is closed with **Reset**, then initialize again.
-3. **Start** installs the scoped wheel controls, starts the five Nav2 stacks and plays the timeline. Watch **Vehicles → Nav2 stacks**: a vehicle
+3. **Start** installs the scoped wheel controls, puts the five Nav2 stacks on *standby* and plays the timeline. The FMS starts a vehicle's
+   stack only when it picks that vehicle for a job, or when a parked vehicle must step aside; the stack then stays up until Stop.
+   **Vehicles → Start Nav2 stacks** still starts all five. Watch **Vehicles → Nav2 stacks**: a vehicle
    is *starting* until all its Nav2 servers are active, then *running*. The FMS starts one worker per vehicle when its stack is running and
    assigns no job to a vehicle before that. Expect minutes, not seconds, on this workstation.
 4. **Automatic operation** (FMS tab, *Run the journeys automatically*, on by default). While the run is running the FMS, once per run, asks the

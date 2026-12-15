@@ -181,6 +181,7 @@ class FleetStacks:
         self._state[vehicle] = f"failed: {message}"
         self._tell(vehicle, f"Nav2 stack failed: {message}", "error")
 
-    def snapshot(self, vehicles=()):
-        """Per-vehicle state; `vehicles` lists IDs that should appear as 'stopped' when no stack was started for them."""
-        return {**{vehicle: "stopped" for vehicle in vehicles}, **self._state}
+    def snapshot(self, vehicles=(), idle="stopped"):
+        """Per-vehicle state; `vehicles` lists IDs that appear as `idle` ('stopped', or 'standby' while the FMS starts them on demand)
+        when no stack was started for them."""
+        return {**{vehicle: idle for vehicle in vehicles}, **self._state}

@@ -708,13 +708,16 @@ class ForkliftNav2Extension(base.ForkliftExtension):
     def graph_error(self, error):
         self._graph_errors.put(error)
 
-    def start_stacks(self):
-        """Launch one namespaced Nav2 stack per fleet vehicle (those already running are left alone)."""
+    def start_stacks(self, names=None):
+        """Launch one namespaced Nav2 stack per fleet vehicle, or only those in `names` (running ones are left alone). With `names` empty
+        the fleet is put on standby: the FMS then starts a vehicle's stack when it first needs it (dry run 6: five stacks starved the PC)."""
         stage = self._context.get_stage()
         if not _is_fleet(stage):
             raise ValueError("Open the fleet scene to start its Nav2 stacks.")
         specs, problems = [], []
         for row in roster(stage):
+            if names is not None and row.name not in names:
+                continue
             try:
                 specs.append(spec_for(stage, row.name))
             except ValueError as error:
@@ -725,8 +728,9 @@ class ForkliftNav2Extension(base.ForkliftExtension):
             spec["speed"] = speed or 1.5
         self._stacks_stage = stage
         self._fleet_stacks.start(specs)
-        started = ", ".join(spec["vehicle"] for spec in specs) or "none"
-        return f"Nav2 stacks starting: {started}." + (f" Could not configure: {', '.join(problems)}." if problems else "")
+        started = ", ".join(spec["vehicle"] for spec in specs)
+        message = f"Nav2 stacks starting: {started}." if started else "Nav2 stacks on standby: each starts when the FMS needs its vehicle."
+        return message + (f" Could not configure: {', '.join(problems)}." if problems else "")
 
     def stop_stacks(self):
         running = bool(self._fleet_stacks.snapshot())
@@ -737,7 +741,7 @@ class ForkliftNav2Extension(base.ForkliftExtension):
     def stack_status(self):
         stage = self._context.get_stage()
         names = [row.name for row in roster(stage)] if _is_fleet(stage) else ()
-        return self._fleet_stacks.snapshot(names)
+        return self._fleet_stacks.snapshot(names, idle="standby" if self._stacks_stage is not None else "stopped")
 
     def commission_all(self, strict=False):
         """Approve every eligible vehicle and install its scoped controls (timeline must be stopped). `strict` refuses unless all can be."""

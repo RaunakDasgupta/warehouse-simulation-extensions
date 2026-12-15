@@ -169,7 +169,7 @@ The `map -> <ns>/odom` transform is the identity (the map frame is the world fra
 off (`lidar_guard.suspend_map_tf`) because they stopped refreshing a few seconds into a run, after which tf2 rejects them
 as too old and Nav2's controller aborts. `<ns>/odom -> <ns>/base_link` still comes from the simulator telemetry.
 
-For scripting, `ForkliftNav2Extension` exposes `start_stacks()`, `stop_stacks()`,
+For scripting, `ForkliftNav2Extension` exposes `start_stacks(names=None)` (all, the named ones, or `()` for standby), `stop_stacks()`,
 `stack_status()` and `commission_all()`. `commission_all()` approves every
 eligible vehicle (`dispatchReady`, valid binding, not already controlled; a Carter whose
 `ROS` variant is already `Enabled` counts as controlled) and

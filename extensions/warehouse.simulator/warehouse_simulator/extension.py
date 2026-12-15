@@ -408,7 +408,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         return hub.get("Vehicles")
 
     def _prepare_fleet(self) -> None:
-        """First Start of a run: flags (unless the operator set them), scoped controls on the stopped timeline, then the Nav2 stacks."""
+        """First Start of a run: flags (unless the operator set them), scoped controls on the stopped timeline, Nav2 stacks on standby."""
         vehicles = self._vehicles_page()
         if vehicles is None or not hasattr(vehicles, "commission_all"):
             raise ValueError("The Vehicles extension is not available, so no vehicle can be commissioned")
@@ -418,7 +418,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         if not any(row["ready"] for row in state["vehicles"].values()):
             sim_commissioning.apply(self._stage)  # nothing was set by hand: derive the flags from the scene
         self._run_message = vehicles.commission_all(strict=True)
-        self._run_message += " | " + vehicles.start_stacks()
+        self._run_message += " | " + vehicles.start_stacks(names=())  # standby: the FMS starts each vehicle's Nav2 when it needs it
         self._setup_frame.rebuild()
 
     def _stop_fleet(self) -> None:

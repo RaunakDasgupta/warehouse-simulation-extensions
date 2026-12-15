@@ -93,7 +93,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.timers, self.cooldown, self.carrying = {}, {}, {}
         self.missions, self.mission_sent, self.mission_future, self.mission_key = {}, set(), None, None
         self.slot_context = None
-        self.stack_seen, self.pinned = {}, None
+        self.stack_seen, self.pinned, self.waking = {}, None, {}
         self.blocked_since, self.free_space = {}, None
         self.worker_at = 0.0
         from warehouse_ui import hub
@@ -350,7 +350,12 @@ class WarehouseFmsExtension(omni.ext.IExt):
         ready = [r for r in self.queue if self.blocked_until.get(r.id, 0) <= now]
         states = [s for s in self._states(field) if self.pinned in (None, s.id)]
         held_back = self._stacks_not_ready(now)
-        states = [s for s in states if s.id not in held_back]
+        status = self._stack_status()
+        standby = {v for v, state in status.items() if state == "standby"}
+        self.waking = {r: v for r, v in self.waking.items() if status.get(v) == "starting"}  # failed or up: planned afresh
+        self.queue_notes.update({r: f"waiting for {v}'s Nav2 to start" for r, v in self.waking.items()})
+        ready = [r for r in ready if r.id not in self.waking]  # kept for the vehicle that was started for it, not the first one up
+        states = [s for s in states if s.id not in held_back or s.id in standby]
         starting = self._roles_starting(now, held_back)
         self.queue_notes.update({r.id: f"waiting for every {r.role} vehicle that is starting" for r in ready if r.role in starting})
         users = {r.id: self._pickup_user(r, field) for r in ready}
@@ -361,6 +366,11 @@ class WarehouseFmsExtension(omni.ext.IExt):
         if not outcome.assignments:
             return
         request, vehicle = outcome.assignments[0].request, outcome.assignments[0].vehicle
+        if vehicle in standby:
+            self.waking[request.id] = vehicle
+            self.queue_notes[request.id] = f"waiting for {vehicle}'s Nav2 to start"
+            self._wake(vehicle)
+            return
         self.queue_notes.pop(request.id, None)
         if self.wms is None or not self._api_url():
             self._launch(request, vehicle, "slot ledger not configured; destination not reserved")
@@ -378,11 +388,23 @@ class WarehouseFmsExtension(omni.ext.IExt):
         owner = hub.get("Vehicles")
         return owner.stack_status() if owner is not None and hasattr(owner, "stack_status") else {}
 
+    def _start_stack(self, vehicle):
+        from warehouse_ui import hub
+
+        hub.get("Vehicles").start_stacks([vehicle])
+
+    def _wake(self, vehicle):
+        """Start one vehicle's Nav2 stack: on standby only the vehicles the FMS needs run one (dry run 6: five stacks starved the PC)."""
+        try:
+            self._start_stack(vehicle)
+        except Exception as error:
+            self.auto_note = f"Could not start {vehicle}'s Nav2: {error}"
+
     def _stacks_not_ready(self, now):
         """Vehicles whose Nav2 stack the Simulator is managing but that is still starting or only just came up: a goal sent too early fails
         with 'timed out waiting for local_costmap'. Without managed stacks (the operator runs Nav2 themselves) nothing is held back."""
         status = self._stack_status()
-        if not any(state in ("starting", "running") for state in status.values()):
+        if not any(state in ("standby", "starting", "running") for state in status.values()):
             return set()
         for vehicle, state in status.items():
             if state == "running":
@@ -598,8 +620,11 @@ class WarehouseFmsExtension(omni.ext.IExt):
             return
         from forklift_nav2.fleet_control import commissioned_fleet_ids
 
-        controls, held = commissioned_fleet_ids(self.stage), self._stacks_not_ready(now)
+        controls, held, status = commissioned_fleet_ids(self.stage), self._stacks_not_ready(now), self._stack_status()
         for (_, blocker), job in waiting.items():
+            if now - self.blocked_since[(job.vehicle, blocker)] >= YIELD_AFTER_SECONDS and status.get(blocker) == "standby":
+                self._wake(blocker)  # it steps aside once its stack is up
+                continue
             if (now - self.blocked_since[(job.vehicle, blocker)] < YIELD_AFTER_SECONDS
                     or blocker not in controls or blocker in held or self.cooldown.get(("yield", blocker), 0) > now):
                 continue
