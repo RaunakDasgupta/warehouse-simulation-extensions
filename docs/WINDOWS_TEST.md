@@ -140,6 +140,9 @@ the stacks cannot see their own nodes. Check that `pixi run zenoh` is up and tha
 
 ### Level 3c: cuOpt server in WSL2 (plan W1.9)
 
+On hold: the workstation cannot use WSL. Other ways to reach cuOpt are in `CUOPT_NOTES.md`; `check.py --url` works against any
+cuOpt server you can reach.
+
 cuOpt plans the fleet's jobs (`PROJECT_PLAN.md`). It runs only on Linux, so it lives in WSL2 next to Isaac on the same GPU.
 One-time install, about 15 minutes. It downloads cuOpt 26.10 (Apache 2.0) from PyPI, about 1–2 GB with its CUDA libraries.
 

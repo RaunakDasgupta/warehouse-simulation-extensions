@@ -1,6 +1,6 @@
 # Status (update at the end of every step)
 
-Last update: 2026-12-15. Plan: two weeks to 24 Dec, rows W1.1–W2.9 in `PROJECT_PLAN.md` (cuOpt plans the jobs). Next: **W1.7, the level 4 dry run in Isaac Sim, and W1.9, level 3c (cuOpt)
+Last update: 2026-12-15. Plan: two weeks to 24 Dec, rows W1.1–W2.9 in `PROJECT_PLAN.md` (cuOpt plans the jobs). Next: **W1.7, the level 4 dry run in Isaac Sim, and the owner's choice of where cuOpt runs (W1.9, `CUOPT_NOTES.md`)
 on the workstation**.
 
 ## Works today
@@ -24,7 +24,7 @@ on the workstation**.
 | W1.6 | Done off Isaac | Gazebo, one database: 15 orders dispatched, 5 transports accepted; resumed after each fault, one pose corrected by hand |
 | W1.7 | Next | Workstation dry run not run yet |
 | W1.8 | Not started | |
-| W1.9 | In progress | Install steps (`WINDOWS_TEST.md` level 3c) and `tools/cuopt/check.py` written; waiting for the owner's run on the workstation |
+| W1.9 | Blocked | The workstation cannot use WSL, so level 3c cannot run. Routes and the hosted API: `CUOPT_NOTES.md`; owner to choose |
 | W1.10–W1.12 | Not started | cuOpt graphs, planner, replay |
 | W2.1–W2.9 | Not started | |
 | L.1–L.9 | Open after 24 Dec | |
@@ -77,3 +77,4 @@ Rows before 2026-12-15 use the old plan's phase numbers (Phase 0–5).
 | 2026-12-15 | Two-week plan | Owner request: plan cut to 14–24 Dec (`PROJECT_PLAN.md`, rows W1.1–W2.9, then L.1–L.9 after 24 Dec; condensed the same day to W1.1–W2.8 and L.1–L.6), same plan in `Phase1_Project_Plan.docx` (plan only, no progress). Status now tracks those rows |
 | 2026-12-15 | cuOpt plan | Owner request: plan revised to make the most of cuOpt. cuOpt plans job assignment and order (W1.9–W1.12), replans on busy or closed lanes (W2.3), runs the fleet-sizing study (W2.8) and later charging (L.1); Nav2 and the traffic rules stay. Other NVIDIA tools placed after 24 Dec (L.6–L.9) |
 | 2026-12-15 | W1.9 started | `WINDOWS_TEST.md` level 3c: WSL2 Ubuntu 24.04, `cuopt-server-cu13==26.10.*` (or cu12) in a venv, `cuopt_service` on 127.0.0.1:5000. `tools/cuopt/check.py` checks health, solves cuOpt's quick-start problem (POST `/cuopt/request`, poll `/cuopt/solution/{reqId}`) and records GPU memory; tested locally against a fake server (2 tests, local only). Server flags and routes read from cuOpt v26.10.01 source; not yet run on a GPU |
+| 2026-12-15 | Branches | `main` reverted to the Nav2-only plan; this cuOpt plan lives on branch `cuopt`. No WSL on the workstation: W1.9 blocked; every route explored in `CUOPT_NOTES.md` (hosted API live but access unconfirmed, Linux PC or cloud GPU, OR-Tools on CPU as stand-in) |
