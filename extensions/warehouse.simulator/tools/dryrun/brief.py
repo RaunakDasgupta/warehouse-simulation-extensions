@@ -131,6 +131,10 @@ def brief(folder):
                     say(f"PROBE {r['label']} t={sample.get('t')}: cmd_vel [msgs, max gap s, s since last] {json.dumps(sample['cmd_vel'])}"
                         f" | services ready s {json.dumps(sample.get('services_ready'))}")
 
+    for r in records:
+        if r.get("kind") == "floor":  # chassis height and the colliders under each vehicle
+            say(f"FLOOR {r['label']}: " + cut("; ".join(f"{v} {json.dumps(x)}" for v, x in r["vehicles"].items()), 600))
+
     log = folder / "isaac.log"
     if log.exists():
         lines = log.read_text(encoding="utf-8", errors="replace").splitlines()

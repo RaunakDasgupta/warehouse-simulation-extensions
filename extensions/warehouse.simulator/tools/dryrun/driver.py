@@ -125,6 +125,31 @@ def yaws(stage, sim):
     return result
 
 
+def floor_under():
+    """What each vehicle stands on: its chassis height and the colliders a ray straight down from 1 m above it meets (its own parts
+    left out). Runs 11 and 12: parked Carters crept, and the scene file has no collision-enabled floor at AUTOSTORE_OUT."""
+    from omni.physx import get_physx_interface, get_physx_scene_query_interface
+
+    out = {}
+    for vehicle in ("AGV_01", "AGV_02", "AMR_01", "AMR_02", "AMR_03"):
+        record = f"/World/Fleet/Vehicles/{vehicle}"
+        chassis = record + ("/Chassis" if vehicle.startswith("AGV") else "/Robot/chassis_link")
+        try:
+            pose = get_physx_interface().get_rigidbody_transformation(chassis)
+            x, y, z = pose["position"]
+            hits = []
+
+            def report(hit):
+                if not hit.collision.startswith(record):
+                    hits.append([hit.collision[-70:], round(getattr(hit.position, "z", None) if hasattr(hit.position, "z") else hit.position[2], 3)])
+                return len(hits) < 4
+            get_physx_scene_query_interface().raycast_all((x, y, z + 1.0), (0, 0, -1), 4.0, report)
+            out[vehicle] = [round(z, 3), hits or "nothing within 3 m below"]
+        except Exception as error:
+            out[vehicle] = f"{type(error).__name__}: {error}"[:120]
+    return out
+
+
 def amr_drive():
     """What each AMR's own drive graph holds: the Twist it last received from Nav2 (linear x, yaw rate) and the wheel speeds its
     differential controller asked for. All zero while Nav2 sends commands means the twist never reaches Isaac; commands with no motion
@@ -304,6 +329,7 @@ async def main():
     started_at = time.monotonic() - START
     timeline = omni.timeline.get_timeline_interface()
     sim_started = timeline.get_current_time()
+    log("floor", label="after Start", vehicles=floor_under())
     log("started", notice=getattr(sim._run_notice, "label", ""), message=getattr(sim, "_run_message", ""),
         roster=[[r.name, r.ready, r.valid_binding, r.control, r.physical] for r in roster(sim._stage)])
     last_jobs, problems = {}, []
@@ -349,6 +375,7 @@ async def main():
                "stall_frames": STEP["stall_max"], "slowest_frame": round(STEP["wall_max"], 2),
                # real-time factor since Start: simulated seconds per wall second (1.0 = real time)
                "rtf": round((timeline.get_current_time() - sim_started) / max(1e-6, time.monotonic() - START - started_at), 3)}
+    log("floor", label="at the end", vehicles=floor_under())
     log("summary", **summary)
     (OUT.parent / (OUT.stem + "-summary.json")).write_text(json.dumps(summary), encoding="utf-8")
     sim._run_action("stop")
