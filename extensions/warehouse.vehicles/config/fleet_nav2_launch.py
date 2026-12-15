@@ -178,6 +178,12 @@ def fleet_source(source_file, drive="ackermann"):
     return str(target)
 
 
+def lifecycle_parameters():
+    """Bond off (timeout 0): on the loaded workstation a 4 s stall missed the heartbeat and the manager took the whole stack down mid-job
+    (dry run 6). Instead any server that exits shuts the whole launch down (on_exit), which FleetStacks reports as a failed stack."""
+    return {"use_sim_time": True, "autostart": True, "bond_timeout": 0.0, "node_names": [name for _, name in SERVERS]}
+
+
 def readiness(states):
     """states: server -> lifecycle label ("active", "inactive", ...) or None when it did not answer. Returns (all active, what is not)."""
     waiting = {name: state or "no answer" for name, state in states.items() if state != "active"}
@@ -253,6 +259,7 @@ def main():
     threading.Thread(target=watch_active, args=(args.vehicle,), daemon=True).start()
 
     from launch import LaunchDescription, LaunchService
+    from launch.actions import Shutdown
     from launch_ros.actions import Node
     from nav2_common.launch import RewrittenYaml
 
@@ -266,13 +273,14 @@ def main():
     remappings = [("/tf", "tf"), ("/tf_static", "tf_static")]
     nodes = [
         Node(package=package, executable=name, name=name, namespace=args.vehicle,
-             parameters=[params], output="screen", remappings=remappings)
+             parameters=[params], output="screen", remappings=remappings, on_exit=Shutdown(reason=f"{name} exited"))
         for package, name in SERVERS
     ]
     nodes.append(Node(
         package="nav2_lifecycle_manager", executable="lifecycle_manager", name="lifecycle_manager",
         namespace=args.vehicle, output="screen",
-        parameters=[{"use_sim_time": True, "autostart": True, "node_names": [name for _, name in SERVERS]}],
+        parameters=[lifecycle_parameters()],
+        on_exit=Shutdown(reason="lifecycle_manager exited"),
     ))
     # The map frame is the world frame, so map -> odom is the identity. Published once and latched (static), it never goes stale; the
     # simulator's own dynamic copy stopped refreshing a few seconds into a run (see lidar_guard.suspend_map_tf).
