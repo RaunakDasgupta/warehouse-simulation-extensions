@@ -145,7 +145,7 @@ def brief(folder):
         peers = sum("scouted peer" in line for line in lines)
         say(f"ISAAC LOG {len(lines)} lines | Zenoh 'scouted peer' warnings {peers}")
         for line in [line for line in lines if "warehouse look" in line][:5]:
-            say("  " + cut(line, 180))
+            say("  " + cut(line[line.find("/World"):], 200))  # from the vehicle on: the commissioning timings end the line
         if not summary:  # the run stopped early: Isaac's own last errors and any crash report say why (run 13 crashed at 394 s)
             crash = [line for line in lines if any(k in line for k in ("crash", "Crash", "Fatal", "fatal", "access violation",
                                                                        "Segmentation", "Unhandled exception", "[Error]"))]

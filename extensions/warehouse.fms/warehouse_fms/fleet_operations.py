@@ -28,6 +28,15 @@ class Movement:
     trail: list = dataclass_field(default_factory=list)  # the worker's last "drive ..." lines: which piece, how far, replans left
 
 
+def _off_path(xy, points):
+    """Distance from a point to a polyline (the granted path); inf without one."""
+    def to_segment(a, b):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        t = max(0.0, min(1.0, ((xy[0] - a[0]) * dx + (xy[1] - a[1]) * dy) / (dx * dx + dy * dy or 1.0)))
+        return math.dist(xy, (a[0] + t * dx, a[1] + t * dy))
+    return min((to_segment(a, b) for a, b in zip(points or [], (points or [])[1:] or points or [])), default=math.inf)
+
+
 class FleetOperations:
     def __init__(self, spawn, clock=time.monotonic, report=None):
         self.spawn = spawn
@@ -246,7 +255,9 @@ class FleetOperations:
                     occupied = corridor([field[j.vehicle][0]], j.radius)
                     granted, held = self.traffic.grants[j.vehicle]
                     if not occupied.issubset(granted):
-                        self.interlock(j, "Chassis left the granted corridor")
+                        xy = field[j.vehicle][0]
+                        self.interlock(j, f"Chassis left the granted corridor: {_off_path(xy, j.points):.2f} m from its path at "
+                                          f"({xy[0]:.2f}, {xy[1]:.2f})")
                     for peer, (xy, size) in field.items():
                         if peer != j.vehicle and (not granted.isdisjoint(corridor([xy], size))
                                                   or any(z.name in held and z.intersects(xy, xy, size) for z in zones)):
