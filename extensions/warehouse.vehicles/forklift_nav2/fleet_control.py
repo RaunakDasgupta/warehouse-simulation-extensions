@@ -1,6 +1,7 @@
 """Opt-in, stopped-timeline command graphs. Never called by extension startup."""
 
 import math
+import time
 
 import carb
 import omni.graph.core as og
@@ -134,10 +135,12 @@ def _forklift(graph_path, robot, ns):
 
 
 def _carter(robot, ns):
+    started = time.monotonic()
     variants = robot.GetVariantSet("ROS")
     if variants.GetVariantSelection() != "Disabled" or "Enabled" not in variants.GetVariantNames():
         raise ValueError(f"Expected disabled ROS variant on {robot.GetPath()}")
     variants.SetVariantSelection("Enabled")
+    switched = time.monotonic()
     drive_graph = robot.GetChild("differential_drive")
     if not drive_graph or drive_graph.GetTypeName() != "OmniGraph":
         raise ValueError("Carter differential_drive graph missing")
@@ -177,8 +180,10 @@ def _carter(robot, ns):
     velocity = actuator.GetAttribute("inputs:velocityCommand").GetConnections()
     if len(velocity) != 1 or velocity[0].GetPrimPath() != drive_graph.GetChild("differential_controller_01").GetPath():
         raise ValueError("Carter wheel command is not connected to its differential controller")
-    if stripped := _visual_only(robot.GetChild("chassis_link").GetChild("WarehouseCarter")):
-        carb.log_warn(f"{robot.GetPath()}: removed physics from {stripped} prims of its warehouse look for this run")
+    looked = time.monotonic()
+    stripped = _visual_only(robot.GetChild("chassis_link").GetChild("WarehouseCarter"))
+    carb.log_warn(f"{robot.GetPath()}: removed physics from {stripped} prims of its warehouse look for this run "
+                  f"({switched - started:.1f} s ROS variant, {looked - switched:.1f} s drive checks, {time.monotonic() - looked:.1f} s look)")
     limit = drive_graph.GetChild("differential_controller_01").GetAttribute("inputs:maxLinearSpeed")
     if limit and limit.Get():
         speed = carb.settings.get_settings().get_as_float("/exts/warehouse.vehicles/cruiseSpeed") or 1.5
@@ -192,20 +197,22 @@ def _visual_only(look):
     its meshes, drop its physics, in the session layer like the rest of commissioning."""
     if not look:
         return 0
-    stripped = 0
+    # One change block per pass: Kit re-reads the stage after every separate edit, and one Carter took ~30 s (dry runs 9-15), long
+    # enough for three of them to trip the dry run's 120 s heartbeat watchdog. Everything is read before a block writes.
     while instances := [p for p in Usd.PrimRange(look) if p.IsInstance()]:  # nested ones appear as outer ones open
-        for prim in instances:
-            prim.SetInstanceable(False)  # an instance proxy cannot be edited
-    for prim in list(Usd.PrimRange(look)):
-        if prim.IsA(UsdPhysics.Joint):
+        with Sdf.ChangeBlock():
+            for prim in instances:
+                prim.SetInstanceable(False)  # an instance proxy cannot be edited
+    prims = list(Usd.PrimRange(look))
+    joints = [p for p in prims if p.IsA(UsdPhysics.Joint)]
+    schemas = [(p, physics) for p in prims if not p.IsA(UsdPhysics.Joint)
+               and (physics := [s for s in p.GetAppliedSchemas() if s.startswith(("Physics", "Physx"))])]
+    with Sdf.ChangeBlock():
+        for prim in joints:
             prim.SetActive(False)
-            stripped += 1
-            continue
-        physics = [s for s in prim.GetAppliedSchemas() if s.startswith(("Physics", "Physx"))]
-        if physics:
+        for prim, physics in schemas:
             prim.SetMetadata("apiSchemas", Sdf.TokenListOp.Create(deletedItems=physics))
-            stripped += 1
-    return stripped
+    return len(joints) + len(schemas)
 
 
 class _Commissioning:

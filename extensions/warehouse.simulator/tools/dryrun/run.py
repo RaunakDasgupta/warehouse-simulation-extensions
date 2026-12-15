@@ -48,11 +48,12 @@ def main():
                         help="on: normal viewport; off: window and panels, viewport not drawn; headless: no window at all")
     parser.add_argument("--speed", type=float, default=2.0, help="fleet cruise speed, m/s (scene default 1.5, gate limit 2.25)")
     parser.add_argument("--startup", type=int, default=480, help="seconds Isaac may take before the driver reports in")
-    parser.add_argument("--idle", type=int, default=120, help="seconds without a heartbeat before Isaac is stopped")
+    # 300: commissioning three Carters blocks Isaac's main thread (no heartbeat) for 90-115 s on the workstation (dry run 15)
+    parser.add_argument("--idle", type=int, default=300, help="seconds without a heartbeat before Isaac is stopped")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     log, heartbeat = args.out / "dryrun.jsonl", args.out / "heartbeat"
-    for stale in (log, heartbeat, args.out / "dryrun-summary.json", args.out / "isaac.log", args.out / "brief.txt"):
+    for stale in (log, heartbeat, args.out / "dryrun-summary.json", args.out / "isaac.log", args.out / "brief.txt", args.out / "stopped.txt"):
         stale.unlink(missing_ok=True)
     pack, report = load_pack(), {}
     try:
@@ -105,6 +106,9 @@ def run(args, pack, report, log, heartbeat):
                            WAREHOUSE_MISSION_TOKEN=token, DRYRUN_PIXI=str(PIXI), DRYRUN_RENDER=args.render)
                 # Isaac's ROS bridge too, like every process Isaac starts: all through the router (process.py ZENOH_CLIENT)
                 env.setdefault("ZENOH_CONFIG_OVERRIDE", 'mode="client";connect/endpoints=["tcp/localhost:7447"]')
+                def stopped(text):  # printed, and kept for the brief: why run.py stopped Isaac or saw it exit
+                    print(text)
+                    (args.out / "stopped.txt").write_text(text, encoding="utf-8")
                 with (args.out / "isaac.log").open("w", encoding="utf-8", errors="replace") as out:
                     process = subprocess.Popen(command, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=0x00000200)  # new process group
                     started = time.monotonic()
@@ -112,13 +116,13 @@ def run(args, pack, report, log, heartbeat):
                         time.sleep(2)
                         age = time.time() - heartbeat.stat().st_mtime if heartbeat.exists() else None
                         if age is None and time.monotonic() - started > args.startup:
-                            print(f"STARTUP: no heartbeat {args.startup} s after launch, stopping Isaac")
+                            stopped(f"STARTUP: no heartbeat {args.startup} s after launch, stopping Isaac")
                             break
                         if age is not None and age > args.idle:
-                            print(f"IDLE: no heartbeat for {args.idle} s, stopping Isaac")
+                            stopped(f"IDLE: no heartbeat for {args.idle} s, stopping Isaac")
                             break
                         if time.monotonic() - started > args.minutes * 60 + 300:
-                            print("TIMEOUT: hard limit reached, stopping Isaac")
+                            stopped("TIMEOUT: hard limit reached, stopping Isaac")
                             break
             finally:
                 if process is not None:
@@ -126,8 +130,8 @@ def run(args, pack, report, log, heartbeat):
                         kill_tree(process.pid)
                     elif not (args.out / "dryrun-summary.json").exists():
                         tail = (args.out / "isaac.log").read_text(encoding="utf-8", errors="replace").splitlines()[-30:]
-                        print(f"ISAAC EXITED: `pixi run sim` ended by itself with code {process.returncode} after "
-                              f"{time.monotonic() - started:.0f} s and wrote no summary. Last lines of isaac.log:")
+                        stopped(f"ISAAC EXITED: `pixi run sim` ended by itself with code {process.returncode} after "
+                                f"{time.monotonic() - started:.0f} s and wrote no summary. Last lines of isaac.log:")
                         print("\n".join("  " + line for line in tail) or "  (empty)")
                     process.wait(timeout=30)
                 server.should_exit = True
