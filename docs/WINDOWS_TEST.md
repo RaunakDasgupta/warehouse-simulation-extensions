@@ -123,7 +123,7 @@ The first command must print `Captured … input hashes` before you run the seco
 `No such file … node_modules\.package-lock.json`, do section 0 step 5.
 If `storefront` fails, open `gate0-storefront.json` (`blocked_stage`, `error_type`). If `bridgeAndWheel` fails, open `gate0-wheel.json`.
 
-### Level 3b: Nav2 stacks without Isaac (2 min, plan 1.4)
+### Level 3b: Nav2 stacks without Isaac (2 min, plan W1.2)
 
 Isaac closed, Zenoh running. Starts the five fleet stacks exactly as Start does and times them:
 
@@ -175,7 +175,7 @@ Pass (`C:\evidence\dry-01\dryrun-summary.json`): `"finished": true` and `"proble
 arrived/done/idle burst, departure released only after the ledger accepts it.
 
 If it does not finish, send `dryrun-summary.json`, the last 200 lines of `dryrun.jsonl` and of `isaac.log`. The known blocker here is
-Phase 1.4 (AMR Nav2 stacks stalling on startup); the summary shows which stacks were not `running`.
+Nav2 stacks stalling on startup (plan W1.2; check level 3b again); the summary shows which stacks were not `running`.
 
 ## Level 5: watch all five vehicles work (live, in the Isaac window)
 

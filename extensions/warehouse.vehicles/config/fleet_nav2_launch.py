@@ -15,7 +15,7 @@ NAV2_SERVERS = frozenset({
     "map_server", "planner_server", "controller_server", "behavior_server",
     "bt_navigator", "lifecycle_manager",
 })
-# The FMS calls only compute_path_to_pose and follow_path, so the behavior server and BT navigator are not started (plan 1.4: fewer
+# The FMS calls only compute_path_to_pose and follow_path, so the behavior server and BT navigator are not started (plan W1.2: fewer
 # processes and ROS nodes per vehicle on a loaded machine). NAV2_SERVERS keeps their names so a leftover full stack still counts as a clash.
 SERVERS = (
     ("nav2_map_server", "map_server"),

@@ -1,105 +1,74 @@
-# Project plan: from built slices to a working five-vehicle fleet
+# Project plan: two weeks to a working five-vehicle fleet (14–24 Dec 2026)
 
-Plan date: 2026-12-11. Delivery target: 2026-12-24 (timeline deck). Nothing in this plan is implemented yet.
-Inputs: `END_TO_END_FLOW.md` (steps E0–E15), `ROUTING_DESIGN.md` (designs A and B), the 2026-12-10 code audit.
+Plan date: 2026-12-15. Delivery target: 2026-12-24 (timeline deck). Same plan as `Phase1_Project_Plan.docx`; progress is kept in
+`STATUS.md`, not here. Inputs: the timeline, scope-status and architecture decks (`docs/source/*_text.md`), the scope workbook,
+`END_TO_END_FLOW.md`, `ROUTING_DESIGN.md`.
 
 ## Goal
 
-One retail order, one bulk pallet, one replenishment and one trolley run complete **live**, end to end, with all five vehicles,
-AGVs on fixed optimized paths and AMRs on dynamic routes, then the S11 qualification run.
+All four journeys (retail, bulk, replenishment, trolley) run **live in Isaac Sim** with all five vehicles under one traffic authority,
+forklifts on validated fixed paths and AMRs inside permitted lanes, followed by the 60-minute acceptance run on 24 Dec.
 
 ## Ordering principle
 
-Fix what blocks every journey first (handoffs), then make it run where we can test it (platform), then routing, then the live
-qualification. Each phase ends with an observable exit check; nothing starts on top of an unproven step (deck slide 90).
+Fleet-wide end-to-end navigation first: the vehicles must move every journey without conflicts, starvation or deadlock before charging,
+restart recovery, faults and returns. Each row ends with an observable exit check; nothing starts on top of an unproven step (deck slide 90).
+Live faults are fixed one at a time: stop, fix, resume from there.
 
-## Phase 0: unblock the handoff chain (1 day) — E10, E11
+## Week 1 (14–20 Dec): fleet runtime, traffic policies and first live runs
 
-| # | Task | Files | Exit check |
+| # | Task | Exit check |
+|---|---|---|
+| W1.1 | Gate 0 on the Windows workstation: storefront API, ROS 2 bridge, AGV_01 wheel control | Gate 0 `verified: true` on the workstation |
+| W1.2 | One Nav2 stack per vehicle on one map, launched 6 s apart | `WINDOWS_TEST.md` level 3b: all five costmaps answer, `last_step` "Activating planner_server" |
+| W1.3 | MPPI for every vehicle; reversing; 3 m straight back-out of a pallet port and a straight run-in (ROUTING_DESIGN §6) | Every mission type drives to its port without a cusp stall |
+| W1.4 | Fleet traffic policy: whole-path grants with capacity-one junctions; longest wait first, no overtaking (TR-10, TR-12); no time limit on a grant wait (TR-21); a parked vehicle steps aside; a job waits until its pickup is clear; a free AMR path ends on its goal | FMS tests cover each rule; full flow (W1.5) without interlock or deadlock |
+| W1.5 | Full order-to-dispatch flow outside Isaac with physics vehicles, resumable on one database | Every order dispatched, every transport accepted |
+| W1.6 | `WINDOWS_TEST.md` level 4: dry run in Isaac Sim | `dryrun-summary.json`: `"finished": true`, `"problems": []` |
+| W1.7 | `WINDOWS_TEST.md` level 5: all five vehicles live in the Isaac window | Each worker reaches `ready` once; every vehicle completes a job |
+| W1.8 | Real-time factor with the viewport on, off and headless | `"rtf"` of each recorded; test setting chosen |
+| W1.9 | Commission each vehicle: loaded radius, forklift turning radius and braking, AMR cruise speed (deck slide 113) | Measured values in the scene; Nav2 settings follow them |
+
+## Week 2 (21–24 Dec): fleet-wide end-to-end navigation and acceptance run
+
+| # | Day | Task | Exit check |
 |---|---|---|---|
-| 0.1 | Confirm placement after the worker's `arrived`/`done`/`idle` burst: add `Movement.placed`, look at all jobs in "At destination", "Finishing", "Delivered to approach" | `fleet_operations.py`, `extension.py` `_handoffs`, `_placed` | New test feeds the real event order in one poll and sees one placement call |
-| 0.2 | Mark the source released only after the departure call succeeds; retry on failure | `extension.py` `_release`, `_poll_slot` | Test: refused departure → retried after cooldown, vehicle not released |
-| 0.3 | Retry failed mission-status updates | `extension.py` `_mission_progress` | Test: failed PATCH → sent again next tick |
-| 0.4 | Guard manual handoff buttons while a ledger call is in flight | `extension.py` `_confirm` | Test: second call refused with a message |
-| 0.5 | ~~Delete unused `fleet_worker.run`; decide on `charge_orders`~~ Done: run deleted, charge_orders kept for 4.6 | `fleet_worker.py`, `fleet_scheduler.py` | All suites green |
+| W2.1 | 21 Dec | Forklift fixed path table: search over (node, heading, gear), fillets R ≥ 2.0 m, loaded footprint sweep, speed profile, table stored in the route revision (ROUTING_DESIGN §4) | Curvature ≤ 0.5 m⁻¹ everywhere; a missing entry blocks assignment with a reason; forklifts drive the lanes again |
+| W2.2 | 21 Dec | Fleet-pose obstacle source in every Nav2 stack (the lidar crashes Isaac 6.0.1) | An AMR stack sees a parked AGV in its local costmap |
+| W2.3 | 22 Dec | AMR routing inside permitted lanes: congestion-aware cost, reroute at holding points (ROUTING_DESIGN §5) | Scripted test: reroute taken when cheaper, wait kept when cheaper |
+| W2.4 | 22 Dec | Wait-for graph: detect any circular wait; resolve by step-aside or retreat, else hold with a reason (slide 100) | A forced circular wait is resolved or held within one tick |
+| W2.5 | 22 Dec | Entry only with exit space (TR-08); release only after the whole vehicle and load clear (TR-14, slide 102) | Tests: no grant without exit space; no release at approach |
+| W2.6 | 23 Dec | Final docking approach to the S11 targets (XY ≤ 0.03 m, yaw ≤ 2°) | Dock measurements recorded per vehicle and port |
+| W2.7 | 23 Dec | Retail, bulk, replenishment and trolley journeys live with five vehicles | Each reaches its confirmed outcome; ledger reconciles |
+| W2.8 | 24 Dec | 60-minute five-vehicle run; RTF, VRAM headroom, FMS decision p95, docking accuracy | ≥ 100 legs, zero invariant violations; figures recorded in HANDOVER |
+| W2.9 | 24 Dec | Acceptance evidence pack | Pass, partial or fail stated for every scope row |
 
-## Phase 0b: storefront simulation API (blocker, size unknown) — E0, E5–E13
+## After 24 Dec (reported as partial in W2.9)
 
-The extensions call ~20 `/simulation/*` endpoints (runs + epoch, slots, loads, transports, returns, missions, route
-revisions, reconciliation). The GitHub `storefront-backend` (last push 2026-11-19) has none of them, and `storefront-frontend`
-has no warehouse pages. HANDOVER reports 31/31 API race cases passed, so a newer copy likely exists on the workstation.
-
-| # | Task | Exit check |
-|---|---|---|
-| 0b.1 | ~~Locate the workstation copy~~ not used: built anew (0b.2) | — |
-| 0b.2 | If it does not exist: build the endpoints `warehouse_wms/client.py` calls, contract from `client.py` + `tools/acceptance` | `tools/acceptance` race pack 31/31 |
-| 0b.3 | Frontend: order status view showing the warehouse step (the WMS tab's `fulfillment_steps`) | Customer sees "Packing", "Ready for dispatch" |
-
-## Phase 1: run on the target platform (1 day) — E0, E4
-
-| # | Task | Exit check |
-|---|---|---|
-| 1.1 | ~~Decide the live platform~~ Decided: Windows workstation + Jazzy (2026-12-11) | Done |
-| 1.2 | ~~Linux port of `process.py`~~ Not needed (Windows) | — |
-| 1.3 | Bring up Isaac Sim + ROS 2 Jazzy + Zenoh + storefront on the chosen host; rerun Gate 0 | Gate 0 `verified: true` on that host |
-| 1.4 | AMR stack startup stall: try fewer Nav2 servers (planner + controller + map only) or one composed container per vehicle | All 5 stacks `running` within 60 s of Start |
-| 1.5 | First live run of persistent FMS workers | Each worker reaches `ready` once; a job runs without new discovery |
-
-## Phase 2: fixed optimized AGV paths (3 days) — ROUTING_DESIGN §4
-
-| # | Task | Exit check |
-|---|---|---|
-| 2.1 | Search over (node, heading, gear) with time + turn + junction + gear-change cost (pure function in `route_network.py`) | Unit test: optimal on hand-built graphs; within 1 % of brute force |
-| 2.2 | Radius-based fillets (R ≥ 2.0 m) and port approach straights; Smac Hybrid-A* fallback offline for tight corners | Curvature ≤ 0.5 m⁻¹ at every sample |
-| 2.3 | Loaded rectangular footprint sweep against the distance transform; validation issue names the corner | Validation fails on a known-tight corner, passes on the real draft |
-| 2.4 | Speed profile per sample | Profile respects edge limit, lateral accel, port ramp |
-| 2.5 | Store `{mission, start} → path` table in the revision; FMS looks up, never free-plans AGVs | Revision hash changes with any geometry edit; missing entry blocks assignment with a reason |
-| 2.6 | MPPI Ackermann for forklifts, reverse allowed on validated edges (ROUTING_DESIGN §6) | Live: AGV_01 runs BulkToOutbound with cross-track p95 ≤ 0.10 m |
-
-## Phase 3: dynamic AMR routing (3 days) — ROUTING_DESIGN §5
-
-| # | Task | Exit check |
-|---|---|---|
-| 3.1 | Congestion-aware edge cost from held/queued resources and measured hold times | Unit test: held junction raises cost by the expected wait |
-| 3.2 | k-best routes (Yen, k = 3) and reroute at holding points after a wait threshold | Scripted test: reroute taken when cheaper, wait kept when cheaper |
-| 3.3 | Route ETA for vehicle selection (replace straight-line distance) | Scheduler test picks lower-ETA vehicle |
-| 3.4 | Wait-for graph cycle detection and resolution (reroute, retreat, or hold) | Forced circular wait resolved or held within one tick |
-| 3.5 | Fleet-pose obstacle source per Nav2 stack (other robots' footprints as `PointCloud2`) + obstacle layer | AMR stack sees a parked AGV in its local costmap |
-| 3.6 | Keepout mask from the route revision; MPPI DiffDrive for AMRs with reverse; trolley footprint polygon | AMR avoids a moving obstacle and stays inside its lane corridor |
-
-## Phase 4: journeys live (3 days) — E6–E13
-
-| # | Task | Exit check |
-|---|---|---|
-| 4.1 | Retail order live: both legs, packing, shipping receipt | Order "ready for dispatch"; same carton prim/ID throughout |
-| 4.2 | Bulk: 2 pallets with both AGVs | Both staged at `OUTBOUND_PALLET` |
-| 4.3 | Replenishment from INBOUND and from ASRS | Accepted at `STINGRAY_IN`; abort/accept exclusive |
-| 4.4 | Trolley run | Placed at `TROLLEY_STAGING`, AMR departs |
-| 4.5 | Docking to the S11 targets (XY ≤ 0.03 m, yaw ≤ 2°) with a final-approach controller (Nav2 docking server non-charging dock or graceful controller) | Dock measurements recorded per vehicle/port |
-| 4.6 | Charging: call `fleet_scheduler.charge_orders` from the FMS tick, send low idle vehicles to a free dock, charger handshake in stations | Low-battery idle AMR docks, charges to `charge_to`, leaves |
-
-## Phase 5: robustness and qualification (2 days + run time) — E14, E15
-
-| # | Task | Exit check |
-|---|---|---|
-| 5.1 | Durable FMS queue and grants (persist through the storefront) | Restart resumes from RecoveryHold with grants intact |
-| 5.2 | Lidar: retry with Isaac 6.1 / a different sensor config; or document as Phase 2 | Decision recorded |
-| 5.3 | 60-minute five-vehicle run with the dry-run harness | ≥ 100 vehicle legs, zero invariant violations |
-| 5.4 | RTF, VRAM, FMS decision p95 measurements | Recorded in HANDOVER |
-| 5.5 | Owner sign-off pack | Owner named; evidence attached |
+| # | Task |
+|---|---|
+| L.1 | Charging: low idle vehicles to a free dock, charger handshake (TR-20; `fleet_scheduler.charge_orders`) |
+| L.2 | Durable FMS queue and grants; restart enters RecoveryHold with grants and loads intact (TR-23) |
+| L.3 | Continue a load that was on a vehicle when its job or Isaac stopped |
+| L.4 | Recover an AMR stopped more than 3 m from a lane node |
+| L.5 | Fault runs with vehicles: blocked route, docking failure, lost feedback, full destination (slide 120) |
+| L.6 | Cancellation and returns through Stingray and decanting, driven by vehicles |
+| L.7 | Customer return screen; separate customer and operator login |
+| L.8 | Lidar, once Isaac Sim 6.1 fixes the crash |
+| L.9 | Unbox carton-to-trolley transfer (Phase 2, slide 125) |
 
 ## Risks
 
 | Risk | Effect | Mitigation |
 |---|---|---|
-| ROS discovery slow under load | Workers/stacks time out | Persistent workers (built); fewer Nav2 nodes; Zenoh router checks |
-| Lidar crash in Isaac 6.0.1 | No obstacle sensing | Fleet-pose obstacle source (3.5); retest on 6.1 |
-| Real-time factor ~0.2 | Long test runs; timeouts in wall time | Keep all timers on sim time; budget run time |
-| Storefront `/simulation/*` API not in the GitHub storefront-backend | Nothing runs end to end | Find the workstation copy or build it (Phase 0b) |
-| Estimated loaded radii | Routes may be infeasible or unsafe | Measure envelopes in commissioning; rectangular sweep (2.3) |
-| 13 working days left | Not all phases fit | Phases 0, 1, 2, 4.1–4.2 are the minimum credible demo |
+| Week 2 has four working days, each with unbuilt work | A live fault this week pushes W2.8 past 24 Dec | Fix W1.6–W1.7 faults first; W2.8 may shrink to a shorter run, reported as partial |
+| Real-time factor ~0.2 | One journey takes many real minutes; the 60-minute run costs hours | W1.8 picks the fastest setting; all timers on simulation time |
+| ROS discovery slow or stalled | Stacks or workers hang | Staggered launch, Zenoh router restart before a run (level 3b) |
+| Lidar crash in Isaac 6.0.1 | No obstacle sensing | Fleet-pose obstacle source (W2.2) |
+| Estimated loaded radii | Paths infeasible or unsafe | Commissioning (W1.9); footprint sweep (W2.1) |
+| Physics tests ran outside Isaac | Isaac may behave differently | Every live fault fixed and resumed; nothing accepted on off-Isaac evidence |
 
-## Definition of done for this plan
+## Definition of done
 
-All S01–S11 acceptance criteria that `END_TO_END_FLOW.md` marks 🔴 are either ✅ with evidence or explicitly deferred with an
-owner's agreement.
+Every W1 and W2 exit check has evidence from the workstation, or is reported as partial in the W2.9 pack with its reason. L rows are
+named as open, never marked passed.

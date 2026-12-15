@@ -1,33 +1,44 @@
 # Status (update at the end of every step)
 
-Last update: 2026-12-14. Phase 0 and 0b done on macOS. Next: **run `docs/WINDOWS_TEST.md` levels 1, 3 and 4 on the workstation**, then Phase 1.
+Last update: 2026-12-15. Plan: two weeks to 24 Dec, rows W1.1–W2.9 in `PROJECT_PLAN.md`. Next: **W1.6, the level 4 dry run in Isaac Sim
+on the workstation**.
 
-## Works today (evidence: HANDOVER, tests on macOS 2026-12-10)
+## Works today
 | Extension | Functional |
 |---|---|
 | simulator | Window with 8 tabs (Overview, WMS, FMS, Fleet, Logs, Setup, Loads and stations, Vehicles), scene load, Discover & Validate, commissioning, route author/validate/save, load spawn, run control |
 | wms | Storefront HTTP client for all `/simulation/*` calls, WMS tab, order/fulfillment view |
-| fms | Queue, priority/aging scheduler, destination reservation, capacity-one traffic grants, corridor interlocks, step-aside, persistent ROS workers, battery model |
-| vehicles | Scoped controls, command gate, one Nav2 stack per vehicle (Smac Hybrid + RPP), map export, docking config |
+| fms | Queue, priority/aging scheduler, destination reservation, whole-path traffic grants (capacity-one junctions, corridor cells), longest wait first without overtaking, step-aside, pickup-clear rule, persistent ROS workers, battery model, automatic dispatch |
+| vehicles | Scoped controls, command gate, one Nav2 stack per vehicle (MPPI for all, reversing; Smac Hybrid for forklifts, Smac 2D for AMRs), map export, docking config |
 | stations | Slot and transfer workflow rules |
 | ui | Theme, widgets, tab hub |
-Live: Gate 0 passed on the Windows workstation (API, ROS bridge, AGV_01 wheel motion). 31/31 API race cases.
 
-## Broken or missing
-| # | Item | Phase |
+## Plan progress
+| Row | State | Evidence |
 |---|---|---|
-| 1–4 | ~~Handoff bugs~~ fixed 2026-12-11 (tests in `test_console_queue.py`); 0.5 done | 0 |
-| 5 | ~~Storefront API~~ built; acceptance pack 31/31 ×9 runs and Gate 0 storefront probe PASS on PostgreSQL 16 (macOS). Not yet run on the Windows Postgres | 0b |
-| 6 | AMR Nav2 stacks stall on startup | 1 |
-| 7 | AGV fixed path table (reverse + MPPI Ackermann) | 2 |
-| 8 | AMR dynamic routing (congestion, reroute, deadlock, MPPI DiffDrive) | 3 |
-| 9 | No journey has run end to end in Isaac Sim (all have off Isaac, 2026-12-14); docking accuracy unmeasured | 4 |
-| 11 | ~~`SHIPPING_IN` stays occupied after a receipt~~ fixed 2026-12-14: the FMS dispatches a received load after `dispatchSeconds` (10 simulated s), which frees its port | 4 |
-| 12 | Forklifts cannot follow the authored lanes (corners too sharp): with a route revision active they keep Nav2's own plans and only the AMRs use the lanes. Belongs to rows 2.2–2.6 of the plan | 2 |
-| 13 | ~~A fresh demo database gives the forklifts no work~~ fixed 2026-12-14: it comes with 2 bulk orders and 2 replenishments. Nothing requests a trolley yet, so AMR_03 waits for a manual call (`WINDOWS_TEST.md` level 5) | 4 |
-| 10 | Lidar disabled (Isaac 6.0.1 crash); FMS state not durable; no 60-min run | 5 |
+| W1.1 | Done | Gate 0 on the Windows workstation: API, ROS bridge, AGV_01 wheel motion; 312 input hashes matched (2026-12-15) |
+| W1.2 | Done | Level 3b on the workstation: five stacks answer in 0.0 s, 51 nodes (2026-12-15) |
+| W1.3 | Done off Isaac | All six mission types in the local physics test; not yet in Isaac Sim |
+| W1.4 | Done off Isaac | fms tests 142; the Gazebo run's faults fixed (starvation, grant time limit, parking, forklift swap deadlock) |
+| W1.5 | Done off Isaac | Gazebo, one database: 15 orders dispatched, 5 transports accepted; resumed after each fault, one pose corrected by hand |
+| W1.6 | Next | Workstation dry run not run yet |
+| W1.7–W1.9 | Not started | |
+| W2.1–W2.9 | Not started | |
+| L.1–L.9 | Open after 24 Dec | |
+
+## Known gaps
+| Gap | Row |
+|---|---|
+| Forklifts cannot follow the authored lanes (corners too sharp): with a route revision active they keep Nav2's own plans and only the AMRs use the lanes | W2.1 |
+| No journey has run in Isaac Sim; docking accuracy unmeasured | W1.6, W2.6, W2.7 |
+| Nothing requests a trolley in the demo database, so AMR_03 waits for a manual call (`WINDOWS_TEST.md` level 5) | W2.7 |
+| Lidar disabled (Isaac 6.0.1 crash) | W2.2, L.8 |
+| FMS queue and grants not durable; a load on a vehicle is not continued after a stop or restart | L.2, L.3 |
+| An AMR stopped more than 3 m from a lane node gets no lane job; one left about 0.4 m beside its port can fail the short move back | L.4 |
 
 ## Step log
+Rows before 2026-12-15 use the old plan's phase numbers (Phase 0–5).
+
 | Date | Step | Result |
 |---|---|---|
 | 2026-12-10 | Audit | 4 must-fix bugs found (rows 1–4) |
@@ -59,3 +70,4 @@ Live: Gate 0 passed on the Windows workstation (API, ROS bridge, AGV_01 wheel mo
 | 2026-12-15 | Forklift swap deadlock; stacks stuck on the Windows PC | Gazebo: a loaded forklift at ASRS_OUT and one at the outbound dock with a job from ASRS_OUT stood on each other's goal, and the fleet queued behind them. A job now waits until its pickup is clear; resumed from that state, the parked forklift stepped aside and the pallet was delivered. fms tests 142. Windows: Gate 0 passed (312 hashes, pulse moved 0.33 m). Level 3b FAILED without Isaac: 41 of 51 nodes visible, and only AMR_03 answered on both costmaps; on macOS all answer in 0.0 s, so it is not Isaac's load. That probe launched all five at once; it now launches 6 s apart like Start and prints `last_step`. Rerun pending |
 | 2026-12-15 | Gazebo run finished | Same database, resumed after each fault: all 15 orders dispatched and all 5 transports accepted, the last resume (962 s) without a fault. Not one uninterrupted run: one AMR pose was corrected by hand on the way. Not Isaac Sim |
 | 2026-12-15 | Windows Level 3b passed | After a Zenoh restart and with launches 6 s apart: all five stacks answer in 0.0 s, 51 nodes, `last_step` Activating planner_server. Which of the two changes cured the earlier stall was not separated. Next: Level 4 dry run |
+| 2026-12-15 | Two-week plan | Owner request: plan cut to 14–24 Dec (`PROJECT_PLAN.md`, rows W1.1–W2.9, then L.1–L.9 after 24 Dec), same plan in `Phase1_Project_Plan.docx` (plan only, no progress). Status now tracks those rows |
