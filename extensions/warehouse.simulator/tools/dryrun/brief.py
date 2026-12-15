@@ -1,0 +1,134 @@
+"""The dry run's key evidence on one screen, from DIR/dryrun.jsonl and DIR/isaac.log: timing, stacks, how far each vehicle drove, job
+changes, gate refusals, failures with their last Nav2 lines, the cmd_vel probe and Zenoh/AMR log lines. Plain Python, no Isaac.
+
+    python brief.py C:\\evidence\\dry-01            (run.py also writes it to DIR\\brief.txt after every run)
+"""
+
+import json
+import math
+import sys
+from pathlib import Path
+
+WIDTH = 190
+
+
+def cut(text, width=WIDTH):
+    text = " ".join(str(text).split())
+    return text if len(text) <= width else text[:width - 3] + "..."
+
+
+def brief(folder):
+    folder = Path(folder)
+    if folder.is_file():
+        folder = folder.parent
+    records = []
+    for line in (folder / "dryrun.jsonl").read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            records.append(json.loads(line))
+        except ValueError:
+            pass  # a run stopped mid-write leaves half a line
+    ticks = [r for r in records if r.get("kind") == "tick"]
+    first = {r["kind"]: r["t"] for r in reversed(records)}
+    out = []
+    say = out.append
+
+    summary = next((r for r in reversed(records) if r.get("kind") == "summary"), None)
+    if summary:
+        say(f"RUN {summary['seconds']} s wall | RTF {summary['rtf']} | finished {summary['finished']} | step {summary['max_step']}"
+            f" (drive {summary['drive_step']}) | stall frames {summary['stall_frames']} | slowest frame {summary['slowest_frame']} s"
+            f" | collision risks {summary['collision_risks']}")
+    else:
+        say(f"RUN no summary: the run stopped early; last record at {records[-1]['t'] if records else '?'} s")
+    say("PHASES " + ", ".join(f"{kind} {first[kind]}" for kind in ("stage_loaded", "initialized", "started") if kind in first)
+        + (f", last tick {ticks[-1]['t']} (sim {ticks[-1]['sim_time']})" if ticks else ""))
+    for r in records:
+        if r.get("kind") in ("note", "error", "initialize_retry"):
+            say(f"  {r['kind'].upper()} {r['t']}: " + cut(r.get("message") or r.get("trace") or r.get("error"), 170))
+
+    # stack state changes, per vehicle in one line
+    seen, changes = {}, {}
+    for tick in ticks:
+        for vehicle, state in (tick.get("stacks") or {}).items():
+            if seen.get(vehicle) != state:
+                seen[vehicle] = state
+                changes.setdefault(vehicle, []).append(f"{cut(state, 70)}@{tick['t']}")
+    say("STACKS")
+    for vehicle in sorted(changes):
+        say(f"  {vehicle}: " + " > ".join(changes[vehicle]))
+
+    # distance driven and where each vehicle ended
+    say("VEHICLES (metres driven from ~5 s samples; last job)")
+    vehicles = sorted({v for tick in ticks for v in (tick.get("poses") or {})})
+    for vehicle in vehicles:
+        poses = [tick["poses"][vehicle] for tick in ticks if vehicle in (tick.get("poses") or {})]
+        moved = sum(math.dist(a, b) for a, b in zip(poses, poses[1:]))
+        job = ticks[-1].get("jobs", {}).get(vehicle)
+        drive = [abs(tick["amr_drive"][vehicle][0]) for tick in ticks if vehicle in (tick.get("amr_drive") or {})]
+        twist = f" | max twist received {max(drive):.2f} m/s" if drive else ""
+        say(f"  {vehicle}: {moved:.1f} m  ({poses[0][0]:.1f},{poses[0][1]:.1f}) > ({poses[-1][0]:.1f},{poses[-1][1]:.1f}){twist}"
+            + (f" | {job[0]} {job[1]}: {cut(job[4], 80)}" if job else " | no job"))
+
+    # gate refusals, rejections and timeouts (a forklift whose gate ends disarmed interlocks the fleet)
+    events, armed = {}, {}
+    for tick in ticks:
+        for vehicle, gate in (tick.get("gates") or {}).items():
+            armed[vehicle] = gate[0]
+            for event in gate[2]:
+                if isinstance(event[0], str):
+                    events.setdefault(vehicle, {})[tuple(map(str, event))] = event
+    if events or not all(armed.values()):
+        say("GATES")
+        for vehicle in sorted(armed):
+            kinds = list(events.get(vehicle, {}).values())
+            counts = {k: sum(1 for e in kinds if e[0] == k) for k in ("refused", "rejected", "timeout")}
+            if kinds or not armed[vehicle]:
+                say(f"  {vehicle}: {'armed' if armed[vehicle] else 'DISARMED'} | " + ", ".join(f"{k} {n}" for k, n in counts.items() if n)
+                    + (" | last: " + "; ".join(cut(" ".join(map(str, e)), 70) for e in kinds[-3:]) if kinds else ""))
+
+    jobs = [r for r in records if r.get("kind") == "job"]
+    say(f"JOB CHANGES ({len(jobs)}, last 15)")
+    for r in jobs[-15:]:
+        say(f"  {r['t']} {r['vehicle']} {r['state']} {r['load']}#{r['index']}: {cut(r['detail'], 120)}")
+
+    reasons = set()
+    for r in records:
+        if r.get("kind") == "failure":
+            say(f"FAILURE {r['t']} {r['vehicle']} {r['state']}: {cut(r['detail'], 140)}")
+            if r["detail"] not in reasons:  # one interlock fails every job with the same reason: its Nav2 lines once
+                reasons.add(r["detail"])
+                for line in (r.get("stack_log") or [])[-3:]:
+                    say("    " + cut(line, 180))
+        elif r.get("kind") == "collision_risk":
+            say(f"COLLISION RISK {r['t']}: {r.get('vehicles') or r.get('vehicle')} {r.get('reason', '')}")
+    if summary and summary.get("problems"):
+        say("PROBLEMS " + cut("; ".join(" ".join(map(str, p)) for p in summary["problems"]), 400))
+
+    if ticks:
+        last = ticks[-1]
+        say("END queue " + cut(json.dumps(last.get("queue")), 120) + " | notes " + cut(json.dumps(last.get("notes")), 160))
+        say("    auto: " + cut(last.get("auto", ""), 120) + " | status: " + cut(last.get("status", ""), 140))
+
+    for r in records:
+        if r.get("kind") == "probe":
+            for line in str(r.get("output", "")).splitlines():
+                try:
+                    sample = json.loads(line)
+                except ValueError:
+                    continue
+                if "cmd_vel" in sample:
+                    say(f"PROBE {r['label']} t={sample.get('t')}: cmd_vel [msgs, max gap s, s since last] {json.dumps(sample['cmd_vel'])}"
+                        f" | services ready s {json.dumps(sample.get('services_ready'))}")
+
+    log = folder / "isaac.log"
+    if log.exists():
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+        peers = sum("scouted peer" in line for line in lines)
+        say(f"ISAAC LOG {len(lines)} lines | Zenoh 'scouted peer' warnings {peers}")
+        for line in [line for line in lines if "warehouse look" in line][:5]:
+            say("  " + cut(line, 180))
+    return "\n".join(out)
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]  # the Windows console defaults to a code page
+    print(brief(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).parent))

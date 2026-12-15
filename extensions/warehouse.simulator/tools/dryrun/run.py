@@ -52,7 +52,7 @@ def main():
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     log, heartbeat = args.out / "dryrun.jsonl", args.out / "heartbeat"
-    for stale in (log, heartbeat, args.out / "dryrun-summary.json", args.out / "isaac.log"):
+    for stale in (log, heartbeat, args.out / "dryrun-summary.json", args.out / "isaac.log", args.out / "brief.txt"):
         stale.unlink(missing_ok=True)
     pack, report = load_pack(), {}
     try:
@@ -63,6 +63,14 @@ def main():
         sys.exit(1)
     print("database removed:", report.get("database_removed"))
     print("summary:", (args.out / "dryrun-summary.json").read_text() if (args.out / "dryrun-summary.json").exists() else "none written")
+    if log.exists():
+        try:
+            from brief import brief  # the key evidence on one screen: send this instead of dryrun.jsonl
+            text = brief(args.out)
+        except Exception as error:
+            text = f"brief failed: {error!r}; run python tools\\dryrun\\brief.py {args.out}"
+        (args.out / "brief.txt").write_text(text, encoding="utf-8")
+        print("\n" + text + f"\n\nbrief written to {args.out / 'brief.txt'}")
 
 
 def run(args, pack, report, log, heartbeat):
