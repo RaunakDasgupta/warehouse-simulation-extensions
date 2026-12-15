@@ -28,6 +28,27 @@ import omni.timeline
 import omni.ui as ui
 import omni.usd
 from pxr import Gf, Sdf, Usd, UsdGeom
+
+
+SIM_STEP = 1.0 / 30.0  # simulated seconds per Kit frame
+
+
+def fix_sim_step(dt=SIM_STEP):
+    """Advance simulation time by exactly dt every frame, however long the frame takes, and no faster than real time.
+    Without it a slow frame advanced sim time by up to 2 s at once, past the forklifts' 0.5 s command timeout, and both
+    forklifts interlocked (workstation dry run, 2026-12-15). Same settings Isaac's SimulationContext uses."""
+    try:
+        from omni.kit.loop import _loop
+    except ImportError:  # not inside Isaac Sim (tests, bare Kit)
+        return False
+    settings = carb.settings.get_settings()
+    settings.set_bool("/app/player/useFixedTimeStepping", False)  # the timeline takes the loop's dt
+    settings.set_bool("/app/runLoops/main/rateLimitEnabled", True)
+    settings.set_int("/app/runLoops/main/rateLimitFrequency", round(1.0 / dt))
+    runner = _loop.acquire_loop_interface()
+    runner.set_manual_step_size(dt)
+    runner.set_manual_mode(True)
+    return True
 from forklift_nav2.runtime import VehicleRuntime
 from forklift_nav2.process import RosProcess
 import warehouse_fms
@@ -512,6 +533,8 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         # Simulation time follows the run: it plays only while the run is running.
         state = (self._run or {}).get("state")
         if action == "start" and state == "running":
+            if not fix_sim_step():
+                carb.log_warn("[warehouse.simulator] fixed simulation step unavailable; slow frames can jump simulation time")
             self._timeline.play()
         elif state in ("paused", "recovery_hold", "stopped", None) and self._timeline.is_playing():
             self._timeline.pause()

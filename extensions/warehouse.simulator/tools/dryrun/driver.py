@@ -34,11 +34,19 @@ def log(kind, **values):
         handle.write(json.dumps(row, default=str) + "\n")
 
 
+STEP = {"last": None, "max": 0.0}  # largest simulation-time advance in one frame while playing
+
+
 async def frames(count):
     app = omni.kit.app.get_app()
+    timeline = omni.timeline.get_timeline_interface()
     for _ in range(count):
         await app.next_update_async()
         beat()
+        now = timeline.get_current_time() if timeline.is_playing() else None
+        if now is not None and STEP["last"] is not None:
+            STEP["max"] = max(STEP["max"], now - STEP["last"])
+        STEP["last"] = now
 
 
 async def until(test, seconds, what):
@@ -116,6 +124,7 @@ def snapshot(sim, fms, vehicles, occupancy):
     return {
         "run": (sim._run or {}).get("state"),
         "sim_time": round(omni.timeline.get_timeline_interface().get_current_time(), 2),
+        "max_step": round(STEP["max"], 3),
         "wall": round(time.monotonic() - START, 1),
         "jobs": {v: [j.state, j.load, j.index, j.released, j.detail[:90]] for v, j in fms.ops.jobs.items()},
         "paths": {v: [[round(p[0], 1), round(p[1], 1)] for p in j.points[::20]] + [[round(j.points[-1][0], 1), round(j.points[-1][1], 1)]]
@@ -288,7 +297,7 @@ async def main():
             break
     summary = {"seconds": round(time.monotonic() - START, 1), "problems": problems, "events": sum(1 for e in events if e["kind"] == "job"),
                "collision_risks": sum(1 for e in events if e["kind"] == "collision_risk"), "finished": any(e["kind"] == "finished" for e in events),
-               "render": os.environ.get("DRYRUN_RENDER", "on"),
+               "render": os.environ.get("DRYRUN_RENDER", "on"), "max_step": round(STEP["max"], 3),
                # real-time factor since Start: simulated seconds per wall second (1.0 = real time)
                "rtf": round((timeline.get_current_time() - sim_started) / max(1e-6, time.monotonic() - START - started_at), 3)}
     log("summary", **summary)
