@@ -5,7 +5,7 @@ import math
 from queue import Empty
 import time
 
-from .fleet_traffic import DirectionConflict, FleetTraffic, corridor
+from .fleet_traffic import TRACKING_MARGIN, DirectionConflict, FleetTraffic, corridor
 
 
 @dataclass
@@ -254,6 +254,11 @@ class FleetOperations:
                             break
                 if j.state == "Waiting" and j.index == 1 and not j.released:
                     j.detail = "Awaiting source handoff confirmation"
+                elif (j.state == "Waiting" and j.points and j.vehicle not in self.traffic.grants
+                      and math.dist(field[j.vehicle][0], j.points[0]) > TRACKING_MARGIN):
+                    # A parked Carter creeps with a zero drive command (dry runs 11, 12: ~1 m at AUTOSTORE_OUT). It holds no grant, so plan
+                    # again from where it stands rather than interlock the fleet; one that creeps into a reserved corridor still interlocks.
+                    self.replan(j.vehicle)
                 elif j.state == "Waiting" and not any(k.state == "Interlocked" for k in self.jobs.values()):
                     if j.proposal is not None:
                         first = next((k for k in ahead if self.traffic.conflict(k.proposal, j.proposal)), None)
