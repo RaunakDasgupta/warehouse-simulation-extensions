@@ -55,6 +55,17 @@ def main():
     for stale in (log, heartbeat, args.out / "dryrun-summary.json", args.out / "isaac.log"):
         stale.unlink(missing_ok=True)
     pack, report = load_pack(), {}
+    try:
+        run(args, pack, report, log, heartbeat)
+    except pack.psycopg.OperationalError as error:
+        print(f"POSTGRES: cannot reach PostgreSQL on 127.0.0.1 ({type(error).__name__}: {error}). Start it, then run again:")
+        print(r'  & "$HOME\pgsql\bin\pg_ctl.exe" -D "$HOME\pgdata" -l "$HOME\pg.log" start')
+        sys.exit(1)
+    print("database removed:", report.get("database_removed"))
+    print("summary:", (args.out / "dryrun-summary.json").read_text() if (args.out / "dryrun-summary.json").exists() else "none written")
+
+
+def run(args, pack, report, log, heartbeat):
     with pack.scratch_database(report) as url:
         token = secrets.token_urlsafe(24)
         work = Path(os.environ["TEMP"]) / ("dry_" + secrets.token_hex(4))
@@ -103,11 +114,14 @@ def main():
                 if process is not None:
                     if process.poll() is None:
                         kill_tree(process.pid)
+                    elif not (args.out / "dryrun-summary.json").exists():
+                        tail = (args.out / "isaac.log").read_text(encoding="utf-8", errors="replace").splitlines()[-30:]
+                        print(f"ISAAC EXITED: `pixi run sim` ended by itself with code {process.returncode} after "
+                              f"{time.monotonic() - started:.0f} s and wrote no summary. Last lines of isaac.log:")
+                        print("\n".join("  " + line for line in tail) or "  (empty)")
                     process.wait(timeout=30)
                 server.should_exit = True
                 thread.join(30)
-    print("database removed:", report.get("database_removed"))
-    print("summary:", (args.out / "dryrun-summary.json").read_text() if (args.out / "dryrun-summary.json").exists() else "none written")
 
 
 if __name__ == "__main__":
