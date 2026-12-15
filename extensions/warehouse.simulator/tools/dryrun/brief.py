@@ -77,6 +77,8 @@ def brief(folder):
             command = (b.get("amr_drive") or {}).get(vehicle) or ((b.get("gates") or {}).get(vehicle) or [None, None])[1]
             say(f"    moved {sum(d for d, _, _ in drift):.2f} m while not driving; most {step:.2f} m in {a['t']}-{b['t']}"
                 f" ({(b.get('jobs', {}).get(vehicle) or ['no job'])[0]}), drive command then {command}")
+            if (b.get("amr_spin") or {}).get(vehicle) is not None:  # wheels rolling (~distance / 0.14 m rad) or sliding (~0)
+                say(f"      wheels turned {b['amr_spin'][vehicle]} rad in that step ({step / 0.14:.1f} rad if rolling)")
 
     # gate refusals, rejections and timeouts (a forklift whose gate ends disarmed interlocks the fleet)
     events, armed = {}, {}

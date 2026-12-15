@@ -150,6 +150,36 @@ def floor_under():
     return out
 
 
+SPIN = {}
+
+
+def amr_spin():
+    """Radians each AMR drive wheel turned against its chassis since the last tick. Runs 12-14: parked Carters crept up to 0.3 m between
+    ticks with a zero command. Turning about distance / 0.14 m means the wheels roll (the drive does not hold); about 0 means sliding."""
+    from omni.physx import get_physx_interface
+    from pxr import Gf
+
+    physx = get_physx_interface()
+
+    def rotation(path):
+        r = physx.get_rigidbody_transformation(path)["rotation"]
+        return Gf.Quatd(float(r[3]), Gf.Vec3d(float(r[0]), float(r[1]), float(r[2])))
+    out = {}
+    for vehicle in ("AMR_01", "AMR_02", "AMR_03"):
+        base = f"/World/Fleet/Vehicles/{vehicle}/Robot"
+        try:
+            chassis, turned = rotation(base + "/chassis_link"), []
+            for wheel in ("wheel_left", "wheel_right"):
+                relative = chassis.GetInverse() * rotation(f"{base}/{wheel}")
+                last, SPIN[vehicle, wheel] = SPIN.get((vehicle, wheel)), relative
+                change = (last.GetInverse() * relative).GetNormalized() if last else None
+                turned.append(round(2 * math.acos(min(1.0, abs(change.GetReal()))), 2) if change else None)
+            out[vehicle] = turned
+        except Exception as error:
+            out[vehicle] = f"{type(error).__name__}: {error}"[:80]
+    return out
+
+
 def amr_drive():
     """What each AMR's own drive graph holds: the Twist it last received from Nav2 (linear x, yaw rate) and the wheel speeds its
     differential controller asked for. All zero while Nav2 sends commands means the twist never reaches Isaac; commands with no motion
@@ -206,6 +236,7 @@ def snapshot(sim, fms, vehicles, occupancy):
         "yaw": yaws(stage, sim),
         "gates": gates(),
         "amr_drive": amr_drive(),
+        "amr_spin": amr_spin(),
         "radii": {v: item[1] for v, item in field.items()},
         "loads": {row["id"]: [row.get("state"), row.get("location")] for row in data.get("loads", [])},
         "transports": {row["id"]: row.get("state") for row in data.get("transports", [])},
