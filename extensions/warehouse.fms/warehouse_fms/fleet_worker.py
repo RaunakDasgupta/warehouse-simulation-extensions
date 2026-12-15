@@ -531,17 +531,20 @@ class Navigation:
         def xy(some):
             return [(p.pose.position.x, p.pose.position.y) for p in some.poses]
 
-        granted, replans = xy(path), CUSP_REPLANS if offer else 0
+        granted, replans, replanned = xy(path), CUSP_REPLANS if offer else 0, False
         while True:
             pieces = direction_pieces(xy(path))
-            while len(pieces) > 1 and piece_lengths(xy(path)[pieces[0][0]:pieces[0][1] + 1])[0] < STUB_METRES:
+            # A first stub on the granted path is an overshoot and is skipped. On a plan from the real pose it is the move the next one
+            # starts from (dry run 10: 0.4 m forward before a reverse; skipped, AGV_02 stalled through every replan), so it is driven.
+            stub = len(pieces) > 1 and piece_lengths(xy(path)[pieces[0][0]:pieces[0][1] + 1])[0] < STUB_METRES
+            while not replanned and len(pieces) > 1 and piece_lengths(xy(path)[pieces[0][0]:pieces[0][1] + 1])[0] < STUB_METRES:
                 path = type(path)(header=path.header, poses=path.poses[pieces[0][1]:])
                 pieces = direction_pieces(xy(path))
             first, last = pieces[0]
             request = FollowPath.Goal()
             request.path = path if len(pieces) == 1 else type(path)(header=path.header, poses=path.poses[first:last + 1])
             request.controller_id = "FollowPath"
-            request.goal_checker_id = "goal_checker" if len(pieces) == 1 else "cusp_checker"
+            request.goal_checker_id = "goal_checker" if len(pieces) == 1 or (replanned and stub) else "cusp_checker"  # 0.4 m would end a stub at once
             stalled = None
             (ax, ay), (bx, by) = xy(request.path)[0], xy(request.path)[-1]
             print(f"drive {sum(piece_lengths(xy(request.path))):.1f} m ({ax:.1f}, {ay:.1f}) -> ({bx:.1f}, {by:.1f}), "
@@ -563,7 +566,7 @@ class Navigation:
                         other = self.again(goal, clock)
                         if other and stays_near(xy(other), granted, REPLAN_CORRIDOR_METRES):
                             fresh = other
-                    rest, granted = fresh, xy(fresh)
+                    rest, granted, replanned = fresh, xy(fresh), True
                 elif stalled:
                     raise stalled
             path = rest
