@@ -125,6 +125,25 @@ def yaws(stage, sim):
     return result
 
 
+def amr_drive():
+    """What each AMR's own drive graph holds: the Twist it last received from Nav2 (linear x, yaw rate) and the wheel speeds its
+    differential controller asked for. All zero while Nav2 sends commands means the twist never reaches Isaac; commands with no motion
+    means the wheels or chassis are held."""
+    import omni.graph.core as og
+
+    out = {}
+    for vehicle in ("AMR_01", "AMR_02", "AMR_03"):
+        graph = f"/World/Fleet/Vehicles/{vehicle}/Robot/differential_drive"
+        try:
+            linear = og.Controller.get(og.Controller.attribute(f"{graph}/ros2_subscribe_twist.outputs:linearVelocity"))
+            angular = og.Controller.get(og.Controller.attribute(f"{graph}/ros2_subscribe_twist.outputs:angularVelocity"))
+            wheels = og.Controller.get(og.Controller.attribute(f"{graph}/differential_controller_01.outputs:velocityCommand"))
+            out[vehicle] = [round(float(linear[0]), 3), round(float(angular[2]), 3), [round(float(w), 2) for w in wheels]]
+        except Exception as error:
+            out[vehicle] = f"unreadable: {error}"[:120]
+    return out
+
+
 def gates():
     """What the forklifts' command gates last received from Nav2: [armed, (linear x, yaw rate, sim time)]."""
     from forklift_nav2 import fleet_control
@@ -161,6 +180,7 @@ def snapshot(sim, fms, vehicles, occupancy):
         "poses": poses,
         "yaw": yaws(stage, sim),
         "gates": gates(),
+        "amr_drive": amr_drive(),
         "radii": {v: item[1] for v, item in field.items()},
         "loads": {row["id"]: [row.get("state"), row.get("location")] for row in data.get("loads", [])},
         "transports": {row["id"]: row.get("state") for row in data.get("transports", [])},

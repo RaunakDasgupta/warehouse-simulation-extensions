@@ -178,9 +178,16 @@ def fleet_source(source_file, drive="ackermann"):
     return str(target)
 
 
+def readiness(states):
+    """states: server -> lifecycle label ("active", "inactive", ...) or None when it did not answer. Returns (all active, what is not)."""
+    waiting = {name: state or "no answer" for name, state in states.items() if state != "active"}
+    return not waiting, ", ".join(f"{name}={state}" for name, state in sorted(waiting.items()))
+
+
 def watch_active(vehicle):
     """Print {"event": "active"} once every Nav2 server of this stack is in the lifecycle ACTIVE state. The costmaps wait for the map
-    transform, so this is only true once the simulator is publishing it; the lifecycle manager's own is_active answer comes too early."""
+    transform, so this is only true once the simulator is publishing it; the lifecycle manager's own is_active answer comes too early.
+    Every 30 s until then, print which servers are not active, so a stack stuck in "starting" says why."""
     import rclpy
     from lifecycle_msgs.msg import State
     from lifecycle_msgs.srv import GetState
@@ -193,15 +200,28 @@ def watch_active(vehicle):
     executor = SingleThreadedExecutor(context=context)
     executor.add_node(node)
     clients = {name: node.create_client(GetState, f"{name}/get_state") for _, name in SERVERS}
+    reported = time.monotonic()
     while True:
-        if all(client.wait_for_service(timeout_sec=0.5) for client in clients.values()):
-            futures = [client.call_async(GetState.Request()) for client in clients.values()]
+        states = dict.fromkeys(clients)
+        try:
+            futures = {name: client.call_async(GetState.Request()) for name, client in clients.items()
+                       if client.wait_for_service(timeout_sec=0.5)}
             deadline = time.monotonic() + 5.0
-            while not all(f.done() for f in futures) and time.monotonic() < deadline:
+            while not all(f.done() for f in futures.values()) and time.monotonic() < deadline:
                 executor.spin_once(timeout_sec=0.1)
-            if all(f.done() and f.result().current_state.id == State.PRIMARY_STATE_ACTIVE for f in futures):
-                print(json.dumps({"event": "active"}), flush=True)
-                return
+            for name, future in futures.items():
+                if future.done() and future.exception() is None and future.result() is not None:
+                    state = future.result().current_state
+                    states[name] = "active" if state.id == State.PRIMARY_STATE_ACTIVE else (state.label or str(state.id))
+        except Exception as error:  # one failed call must not end the watch, or the stack stays "starting" for good
+            print(f"[{vehicle}] readiness check failed: {error!r}", flush=True)
+        active, waiting = readiness(states)
+        if active:
+            print(json.dumps({"event": "active"}), flush=True)
+            return
+        if time.monotonic() - reported >= 30.0:
+            reported = time.monotonic()
+            print(f"[{vehicle}] Nav2 not active yet: {waiting}", flush=True)
         time.sleep(2.0)
 
 
