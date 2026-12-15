@@ -1,6 +1,6 @@
 # Testing Phase 0 on the Windows workstation
 
-Five levels (1, 3, 3c, 4, 5), cheapest first. Stop at the first one that fails and send its output (each writes a folder under `C:\evidence`).
+Four levels (1, 3, 4, 5), cheapest first. Stop at the first one that fails and send its output (each writes a folder under `C:\evidence`).
 Level 1 needs no Isaac Sim and takes about a minute. Levels 3–5 are the live checks. The extensions' own unit tests (formerly level 2)
 are not in this repo; they run on the development machine before each push.
 
@@ -8,7 +8,6 @@ are not in this repo; they run on the development machine before each push.
 |---|---|---|---|
 | 1 | Storefront API: unit tests + 31 concurrent race cases + 100 ledger legs on your Postgres | Postgres | 1 min |
 | 3 | Gate 0: API on Postgres, ROS bridge, wheel motion | Isaac closed, Zenoh | 2 min |
-| 3c | cuOpt server in WSL2: reachable from Windows, solves, GPU memory beside Isaac | WSL2, Isaac open | 15 min once, then 1 min |
 | 4 | Dry run: an order goes from checkout to dispatch with Nav2 vehicles, no operator | Isaac, Zenoh, Postgres | 20–25 min |
 | 5 | Manual: you place an order in the shop and watch it in Isaac | everything | as long as you like |
 
@@ -137,55 +136,6 @@ Pass: every costmap says `ready 0.0s, answered 0.0s` and every `last_step` is `A
 That is what macOS gives. `no answer` means that stack is stuck; `last_step` says where. If they are fine here but stall during the
 dry run, the stall is load from Isaac; if they stall here too ("Waiting for service map_server/get_state"), it is ROS discovery:
 the stacks cannot see their own nodes. Check that `pixi run zenoh` is up and that the stacks get `RMW_IMPLEMENTATION=rmw_zenoh_cpp`.
-
-### Level 3c: cuOpt server in WSL2 (plan W1.9)
-
-cuOpt plans the fleet's jobs (`PROJECT_PLAN.md`). It runs only on Linux, so it lives in WSL2 next to Isaac on the same GPU.
-One-time install, about 15 minutes. It downloads cuOpt 26.10 (Apache 2.0) from PyPI, about 1–2 GB with its CUDA libraries.
-
-1. WSL2 with Ubuntu 24.04 (skip if `wsl -l -v` already lists it), in an administrator PowerShell, then restart if asked:
-
-   ```powershell
-   wsl --install -d Ubuntu-24.04
-   wsl --update
-   ```
-
-2. Check the GPU from inside WSL. Do not install a Linux NVIDIA driver in WSL; the Windows driver provides it.
-
-   ```powershell
-   wsl -d Ubuntu-24.04 nvidia-smi
-   ```
-
-   It must list your GPU. Note "CUDA Version" in the top right: 13.x means use the `cu13` lines below, 12.x the `cu12` lines.
-
-3. Install the server in a Python environment inside WSL (`wsl -d Ubuntu-24.04` opens a shell there):
-
-   ```bash
-   sudo apt update && sudo apt install -y python3-venv
-   python3 -m venv ~/cuopt
-   ~/cuopt/bin/pip install --upgrade pip
-   ~/cuopt/bin/pip install "cuopt-server-cu13==26.10.*"
-   ```
-
-   For CUDA 12 replace the last line with `~/cuopt/bin/pip install "cuopt-server-cu12==26.10.*" "nvidia-cuda-runtime-cu12==12.9.*"`.
-
-4. Start it (every session; leave this window open):
-
-   ```bash
-   ~/cuopt/bin/python -m cuopt_server.cuopt_service --ip 127.0.0.1 --port 5000
-   ```
-
-5. With Isaac open on the warehouse scene (so the memory figure covers both), run the check from Windows PowerShell:
-
-   ```powershell
-   cd C:\warehouse-simulation-extensions\extensions\warehouse.simulator\tools\cuopt
-   C:\storefront\backend\venv\Scripts\python.exe -B check.py --out C:\evidence\cuopt-01
-   ```
-
-Pass (`C:\evidence\cuopt-01\cuopt-check.json`): `"problems": []` and `"solve"` has `"status": 0`. Send the file: `round_trip_s` is
-the solve time and `gpu_memory` is the GPU memory used with Isaac and cuOpt both running. If the health call fails, check the WSL window
-says the server is listening; if it is and Windows still cannot reach it, restart it with `--ip 0.0.0.0` (WSL2 keeps it off your
-network). If the install or start fails, send the last 20 lines of the WSL window.
 
 ### Before trusting a forklift leg in Isaac
 
