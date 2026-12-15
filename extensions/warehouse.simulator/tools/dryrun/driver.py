@@ -271,8 +271,8 @@ async def main():
         for vehicle, job in shot["jobs"].items():
             if last_jobs.get(vehicle) != job[:4]:
                 log("job", vehicle=vehicle, state=job[0], load=job[1], index=job[2], released=job[3], detail=job[4])
-            if job[0] in ("Interlocked", "Stopped") and (vehicle, job[0]) not in problems:
-                problems.append((vehicle, job[0]))
+            if job[0] in ("Interlocked", "Stopped") and not any(p[:2] == [vehicle, job[0]] for p in problems):
+                problems.append([vehicle, job[0], str(job[4])[:300]])  # the reason, so the summary alone says what went wrong
                 log("failure", vehicle=vehicle, state=job[0], detail=job[4],
                     stack_log=getattr(getattr(vehicles, "_fleet_stacks", None), "recent_logs", lambda v: [])(vehicle))
         last_jobs = {v: j[:4] for v, j in shot["jobs"].items()}
