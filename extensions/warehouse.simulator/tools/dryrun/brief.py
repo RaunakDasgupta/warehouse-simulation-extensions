@@ -41,6 +41,9 @@ def brief(folder):
         say(f"RUN no summary: the run stopped early; last record at {records[-1]['t'] if records else '?'} s")
         if (folder / "stopped.txt").exists():
             say("  run.py: " + cut((folder / "stopped.txt").read_text(encoding="utf-8", errors="replace"), 180))
+    if (folder / "power.txt").exists():  # written by run.py when Windows ran on battery
+        for line in (folder / "power.txt").read_text(encoding="utf-8", errors="replace").splitlines():
+            say("  " + cut(line, 180))
     say("PHASES " + ", ".join(f"{kind} {first[kind]}" for kind in ("stage_loaded", "initialized", "started") if kind in first)
         + (f", last tick {ticks[-1]['t']} (sim {ticks[-1]['sim_time']})" if ticks else ""))
     for r in records:

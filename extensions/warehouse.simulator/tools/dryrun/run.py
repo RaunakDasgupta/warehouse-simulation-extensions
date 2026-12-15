@@ -33,6 +33,28 @@ def load_pack():
     return module
 
 
+def on_battery():
+    """True when Windows runs on battery: it then throttles CPU and GPU, and dry run 16 ran at half speed (RTF 0.13). None if unknown."""
+    try:
+        import ctypes
+
+        class Status(ctypes.Structure):
+            _fields_ = [("ac", ctypes.c_byte), ("flag", ctypes.c_byte), ("percent", ctypes.c_byte), ("system", ctypes.c_byte),
+                        ("life", ctypes.c_ulong), ("full", ctypes.c_ulong)]
+        status = Status()
+        return status.ac == 0 if ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status)) else None
+    except (AttributeError, OSError):
+        return None  # not Windows
+
+
+def power(args, when):
+    if on_battery():
+        text = f"ON BATTERY {when}: Windows throttles CPU and GPU, so expect about half the real-time factor. Plug the PC in."
+        print(text)
+        with (args.out / "power.txt").open("a", encoding="utf-8") as out:
+            out.write(text + "\n")
+
+
 def kill_tree(pid):
     subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
 
@@ -55,6 +77,8 @@ def main():
     log, heartbeat = args.out / "dryrun.jsonl", args.out / "heartbeat"
     for stale in (log, heartbeat, args.out / "dryrun-summary.json", args.out / "isaac.log", args.out / "brief.txt", args.out / "stopped.txt"):
         stale.unlink(missing_ok=True)
+    (args.out / "power.txt").unlink(missing_ok=True)
+    power(args, "at the start")
     pack, report = load_pack(), {}
     try:
         run(args, pack, report, log, heartbeat)
@@ -62,6 +86,7 @@ def main():
         print(f"POSTGRES: cannot reach PostgreSQL on 127.0.0.1 ({type(error).__name__}: {error}). Start it, then run again:")
         print(r'  & "$HOME\pgsql\bin\pg_ctl.exe" -D "$HOME\pgdata" -l "$HOME\pg.log" start')
         sys.exit(1)
+    power(args, "at the end")
     print("database removed:", report.get("database_removed"))
     print("summary:", (args.out / "dryrun-summary.json").read_text() if (args.out / "dryrun-summary.json").exists() else "none written")
     if log.exists():
