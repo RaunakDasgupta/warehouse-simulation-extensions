@@ -74,6 +74,11 @@ class _ProcessJob:
             self.handle = None
 
 
+# Every ROS process a client of the local router: on the workstation some direct peer links never formed ("Unable to connect to any
+# locator of scouted peer"), and that pair alone went silent (AGV_01's cmd_vel in dry run 6, AGV_02's planner in run 7).
+ZENOH_CLIENT = 'mode="client";connect/endpoints=["tcp/localhost:7447"]'
+
+
 class RosProcess:
     def __init__(self, script, arguments=(), messages=False, *, environment_overrides=None):
         manifest = Path(os.environ.get("FORKLIFT_NAV2_PIXI_WORKSPACE", r"C:\IsaacSim-ros_workspaces\jazzy_ws")) / "pixi.toml"
@@ -83,6 +88,7 @@ class RosProcess:
         self.events = queue.Queue()
         environment = dict(os.environ, RCUTILS_LOGGING_USE_STDOUT="0", PYTHONUNBUFFERED="1",
                            PYTHONIOENCODING="utf-8")
+        environment.setdefault("ZENOH_CONFIG_OVERRIDE", ZENOH_CLIENT)  # an operator's own setting wins
         if environment_overrides:
             environment.update(environment_overrides)
         for name in ("PYTHONPATH", "PYTHONHOME", "PYTHONEXE"):

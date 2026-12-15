@@ -95,6 +95,8 @@ def run(args, pack, report, log, heartbeat):
                            "--exec", str(HERE / "driver.py")] + (["--no-window"] if args.render == "headless" else [])
                 env = dict(os.environ, DRYRUN_OUT=str(log), DRYRUN_SECONDS=str(args.minutes * 60), SHOT_HEARTBEAT=str(heartbeat),
                            WAREHOUSE_MISSION_TOKEN=token, DRYRUN_PIXI=str(PIXI), DRYRUN_RENDER=args.render)
+                # Isaac's ROS bridge too, like every process Isaac starts: all through the router (process.py ZENOH_CLIENT)
+                env.setdefault("ZENOH_CONFIG_OVERRIDE", 'mode="client";connect/endpoints=["tcp/localhost:7447"]')
                 with (args.out / "isaac.log").open("w", encoding="utf-8", errors="replace") as out:
                     process = subprocess.Popen(command, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=0x00000200)  # new process group
                     started = time.monotonic()
