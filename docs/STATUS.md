@@ -1,6 +1,6 @@
 # Status (update at the end of every step)
 
-Last update: 2026-12-15. Plan: two weeks to 24 Dec, rows W1.1–W2.9 in `PROJECT_PLAN.md` (cuOpt plans the jobs). Next: **W1.7, the level 4 dry run, and W1.9, level 3c (cuOpt) in Isaac Sim
+Last update: 2026-12-15. Plan: two weeks to 24 Dec, rows W1.1–W2.9 in `PROJECT_PLAN.md` (cuOpt plans the jobs). Next: **W1.7, the level 4 dry run in Isaac Sim, and W1.9, level 3c (cuOpt)
 on the workstation**.
 
 ## Works today
