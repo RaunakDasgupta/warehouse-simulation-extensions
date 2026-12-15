@@ -67,6 +67,16 @@ def brief(folder):
         twist = f" | max twist received {max(drive):.2f} m/s" if drive else ""
         say(f"  {vehicle}: {moved:.1f} m  ({poses[0][0]:.1f},{poses[0][1]:.1f}) > ({poses[-1][0]:.1f},{poses[-1][1]:.1f}){twist}"
             + (f" | {job[0]} {job[1]}: {cut(job[4], 80)}" if job else " | no job"))
+        # Run 11: AMR_01 moved 0.7 m while it waited, and the grant check interlocked the fleet. Moving outside a granted drive means a
+        # stale drive command (shown here) or physics pushing the chassis.
+        still = [(a, b) for a, b in zip(ticks, ticks[1:]) if vehicle in a.get("poses", {}) and vehicle in b.get("poses", {})
+                 and (a.get("jobs", {}).get(vehicle) or ["none"])[0] != "Moving" and (b.get("jobs", {}).get(vehicle) or ["none"])[0] != "Moving"]
+        drift = [(math.dist(a["poses"][vehicle], b["poses"][vehicle]), a, b) for a, b in still]
+        if sum(d for d, _, _ in drift) > 0.2:
+            step, a, b = max(drift, key=lambda item: item[0])
+            command = (b.get("amr_drive") or {}).get(vehicle) or ((b.get("gates") or {}).get(vehicle) or [None, None])[1]
+            say(f"    moved {sum(d for d, _, _ in drift):.2f} m while not driving; most {step:.2f} m in {a['t']}-{b['t']}"
+                f" ({(b.get('jobs', {}).get(vehicle) or ['no job'])[0]}), drive command then {command}")
 
     # gate refusals, rejections and timeouts (a forklift whose gate ends disarmed interlocks the fleet)
     events, armed = {}, {}
