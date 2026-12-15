@@ -1,6 +1,6 @@
 # Status (update at the end of every step)
 
-Last update: 2026-12-15. Plan: two weeks to 24 Dec, rows W1.1–W2.9 in `PROJECT_PLAN.md`. Next: **W1.6, the level 4 dry run in Isaac Sim
+Last update: 2026-12-15. Plan: two weeks to 24 Dec, rows W1.1–W2.8 in `PROJECT_PLAN.md`. Next: **W1.7, the level 4 dry run in Isaac Sim
 on the workstation**.
 
 ## Works today
@@ -19,22 +19,23 @@ on the workstation**.
 | W1.1 | Done | Gate 0 on the Windows workstation: API, ROS bridge, AGV_01 wheel motion; 312 input hashes matched (2026-12-15) |
 | W1.2 | Done | Level 3b on the workstation: five stacks answer in 0.0 s, 51 nodes (2026-12-15) |
 | W1.3 | Done off Isaac | All six mission types in the local physics test; not yet in Isaac Sim |
-| W1.4 | Done off Isaac | fms tests 142; the Gazebo run's faults fixed (starvation, grant time limit, parking, forklift swap deadlock) |
-| W1.5 | Done off Isaac | Gazebo, one database: 15 orders dispatched, 5 transports accepted; resumed after each fault, one pose corrected by hand |
-| W1.6 | Next | Workstation dry run not run yet |
-| W1.7–W1.9 | Not started | |
-| W2.1–W2.9 | Not started | |
-| L.1–L.9 | Open after 24 Dec | |
+| W1.4 | Done off Isaac | fms tests 142; Gazebo faults fixed: starvation, grant time limit, AMR parking |
+| W1.5 | Done off Isaac | Step-aside and pickup-clear rule; the Gazebo forklift swap deadlock cleared |
+| W1.6 | Done off Isaac | Gazebo, one database: 15 orders dispatched, 5 transports accepted; resumed after each fault, one pose corrected by hand |
+| W1.7 | Next | Workstation dry run not run yet |
+| W1.8 | Not started | |
+| W2.1–W2.8 | Not started | |
+| L.1–L.6 | Open after 24 Dec | |
 
 ## Known gaps
 | Gap | Row |
 |---|---|
 | Forklifts cannot follow the authored lanes (corners too sharp): with a route revision active they keep Nav2's own plans and only the AMRs use the lanes | W2.1 |
-| No journey has run in Isaac Sim; docking accuracy unmeasured | W1.6, W2.6, W2.7 |
-| Nothing requests a trolley in the demo database, so AMR_03 waits for a manual call (`WINDOWS_TEST.md` level 5) | W2.7 |
-| Lidar disabled (Isaac 6.0.1 crash) | W2.2, L.8 |
+| No journey has run in Isaac Sim; docking accuracy unmeasured | W1.7, W2.5, W2.6 |
+| Nothing requests a trolley in the demo database, so AMR_03 waits for a manual call (`WINDOWS_TEST.md` level 5) | W2.6 |
+| Lidar disabled (Isaac 6.0.1 crash) | W2.2, L.6 |
 | FMS queue and grants not durable; a load on a vehicle is not continued after a stop or restart | L.2, L.3 |
-| An AMR stopped more than 3 m from a lane node gets no lane job; one left about 0.4 m beside its port can fail the short move back | L.4 |
+| An AMR stopped more than 3 m from a lane node gets no lane job; one left about 0.4 m beside its port can fail the short move back | Not in the plan |
 
 ## Step log
 Rows before 2026-12-15 use the old plan's phase numbers (Phase 0–5).
@@ -70,4 +71,4 @@ Rows before 2026-12-15 use the old plan's phase numbers (Phase 0–5).
 | 2026-12-15 | Forklift swap deadlock; stacks stuck on the Windows PC | Gazebo: a loaded forklift at ASRS_OUT and one at the outbound dock with a job from ASRS_OUT stood on each other's goal, and the fleet queued behind them. A job now waits until its pickup is clear; resumed from that state, the parked forklift stepped aside and the pallet was delivered. fms tests 142. Windows: Gate 0 passed (312 hashes, pulse moved 0.33 m). Level 3b FAILED without Isaac: 41 of 51 nodes visible, and only AMR_03 answered on both costmaps; on macOS all answer in 0.0 s, so it is not Isaac's load. That probe launched all five at once; it now launches 6 s apart like Start and prints `last_step`. Rerun pending |
 | 2026-12-15 | Gazebo run finished | Same database, resumed after each fault: all 15 orders dispatched and all 5 transports accepted, the last resume (962 s) without a fault. Not one uninterrupted run: one AMR pose was corrected by hand on the way. Not Isaac Sim |
 | 2026-12-15 | Windows Level 3b passed | After a Zenoh restart and with launches 6 s apart: all five stacks answer in 0.0 s, 51 nodes, `last_step` Activating planner_server. Which of the two changes cured the earlier stall was not separated. Next: Level 4 dry run |
-| 2026-12-15 | Two-week plan | Owner request: plan cut to 14–24 Dec (`PROJECT_PLAN.md`, rows W1.1–W2.9, then L.1–L.9 after 24 Dec), same plan in `Phase1_Project_Plan.docx` (plan only, no progress). Status now tracks those rows |
+| 2026-12-15 | Two-week plan | Owner request: plan cut to 14–24 Dec (`PROJECT_PLAN.md`, rows W1.1–W2.9, then L.1–L.9 after 24 Dec; condensed the same day to W1.1–W2.8 and L.1–L.6), same plan in `Phase1_Project_Plan.docx` (plan only, no progress). Status now tracks those rows |
