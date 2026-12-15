@@ -181,6 +181,23 @@ async def main():
     except Exception as error:
         log("note", message=f"no occupancy check: {error}")
     log("scene_ready", vehicles=sorted(fms.vehicle_ids))
+
+    def loaded():
+        message, done, total = omni.usd.get_context().get_stage_loading_status()
+        loaded.last = {"message": message, "done": done, "total": total}
+        if time.monotonic() - getattr(loaded, "logged", 0) > 30:
+            loaded.logged = time.monotonic()
+            log("stage_loading", **loaded.last)
+        return total == 0
+
+    # Wait with the viewport still drawing: with it off, textures and materials may never finish streaming.
+    try:
+        await until(loaded, 420, "the stage to finish loading")
+        await frames(600)  # let the robot assets and physics settle
+        log("stage_loaded")
+    except TimeoutError:
+        # Render-side loading (textures, materials) does not block the run; the robot asset check below is the real gate.
+        log("note", message=f"stage still loading after 420 s ({loaded.last}); continuing")
     if os.environ.get("DRYRUN_RENDER", "on") != "on":  # nothing reads the viewport image; drawing it is the main per-frame cost
         try:
             from omni.kit.viewport.utility import get_active_viewport
@@ -192,12 +209,6 @@ async def main():
         except Exception as error:
             log("note", message=f"viewport left on: {error}")
 
-    def loaded():
-        _, done, total = omni.usd.get_context().get_stage_loading_status()
-        return total == 0
-    await until(loaded, 420, "the stage to finish loading")
-    await frames(600)  # let the robot assets and physics settle
-    log("stage_loaded")
     from forklift_nav2.fleet_roster import roster
 
     def all_loaded():
