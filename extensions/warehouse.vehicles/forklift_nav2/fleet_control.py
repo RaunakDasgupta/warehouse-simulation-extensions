@@ -177,11 +177,35 @@ def _carter(robot, ns):
     velocity = actuator.GetAttribute("inputs:velocityCommand").GetConnections()
     if len(velocity) != 1 or velocity[0].GetPrimPath() != drive_graph.GetChild("differential_controller_01").GetPath():
         raise ValueError("Carter wheel command is not connected to its differential controller")
+    if stripped := _visual_only(robot.GetChild("chassis_link").GetChild("WarehouseCarter")):
+        carb.log_warn(f"{robot.GetPath()}: removed physics from {stripped} prims of its warehouse look for this run")
     limit = drive_graph.GetChild("differential_controller_01").GetAttribute("inputs:maxLinearSpeed")
     if limit and limit.Get():
         speed = carb.settings.get_settings().get_as_float("/exts/warehouse.vehicles/cruiseSpeed") or 1.5
         if limit.Get() < speed:
             limit.Set(speed)  # session layer, like the rest of commissioning
+
+
+def _visual_only(look):
+    """The warehouse look rides on chassis_link as a whole second Nova Carter. Its rigid bodies, colliders and joints would act inside
+    the real robot, which then never moves (no AMR has driven in Isaac; dry run 7 sent AMR_03 wheel commands and it stayed put). Keep
+    its meshes, drop its physics, in the session layer like the rest of commissioning."""
+    if not look:
+        return 0
+    stripped = 0
+    while instances := [p for p in Usd.PrimRange(look) if p.IsInstance()]:  # nested ones appear as outer ones open
+        for prim in instances:
+            prim.SetInstanceable(False)  # an instance proxy cannot be edited
+    for prim in list(Usd.PrimRange(look)):
+        if prim.IsA(UsdPhysics.Joint):
+            prim.SetActive(False)
+            stripped += 1
+            continue
+        physics = [s for s in prim.GetAppliedSchemas() if s.startswith(("Physics", "Physx"))]
+        if physics:
+            prim.SetMetadata("apiSchemas", Sdf.TokenListOp.Create(deletedItems=physics))
+            stripped += 1
+    return stripped
 
 
 class _Commissioning:

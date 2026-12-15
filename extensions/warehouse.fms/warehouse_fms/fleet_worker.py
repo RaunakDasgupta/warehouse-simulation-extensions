@@ -24,6 +24,7 @@ to_pose = runpy.run_path(str(Path(__file__).resolve().parents[1] / "warehouse_fm
 GRANT_TIMEOUT = math.inf
 # A new ROS process takes tens of seconds to discover the Nav2 services and the TF stream while the (slow) simulation is running.
 DISCOVERY_SECONDS, CALL_SECONDS = 90, 30
+MOTION_ACTIONS = {"follow_path"}  # the actions whose goal moves the vehicle
 XY_TOLERANCE, YAW_TOLERANCE = 0.25, 0.35
 LINE_UP_METRES, SHORT_PIECE_METRES = 3.0, 2.0  # forklifts back straight out of a port and line up 3 m before the next one
 RUN_IN_METRES = (6.0, 5.0, 7.0, 4.0, 8.0)  # straight run into a port, best first: a forklift needs about three look-aheads to settle
@@ -363,7 +364,9 @@ class Navigation:
                 try:
                     self.cancel(action, name, goal_id, sent, handle, result)
                 except Exception as exc:
-                    raise GoalShutdownError(f"{name} shutdown unconfirmed: {exc}") from exc
+                    # Only a goal that drives must hold the corridor; an unconfirmed plan fails just this job (dry run 7).
+                    error = GoalShutdownError if name in MOTION_ACTIONS else RuntimeError
+                    raise error(f"{name} shutdown unconfirmed: {exc}") from exc
 
     def plan(self, goal):
         from nav2_msgs.action import ComputePathToPose
