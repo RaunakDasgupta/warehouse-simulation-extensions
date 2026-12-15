@@ -142,6 +142,12 @@ def brief(folder):
         say(f"ISAAC LOG {len(lines)} lines | Zenoh 'scouted peer' warnings {peers}")
         for line in [line for line in lines if "warehouse look" in line][:5]:
             say("  " + cut(line, 180))
+        if not summary:  # the run stopped early: Isaac's own last errors and any crash report say why (run 13 crashed at 394 s)
+            crash = [line for line in lines if any(k in line for k in ("crash", "Crash", "Fatal", "fatal", "access violation",
+                                                                       "Segmentation", "Unhandled exception", "[Error]"))]
+            say(f"  last {min(8, len(crash))} of {len(crash)} error/crash lines:" if crash else "  no error or crash lines; last lines:")
+            for line in (crash or lines)[-8:]:
+                say("    " + cut(line, 200))
     return "\n".join(out)
 
 
