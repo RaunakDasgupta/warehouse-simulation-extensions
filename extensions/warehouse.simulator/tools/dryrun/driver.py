@@ -203,7 +203,7 @@ def finished(shot):
     return done and not shot["jobs"] or (done and all(j[0] in ("Delivered to approach", "Cleared", "Stopped") for j in shot["jobs"].values()))
 
 
-async def probe(label):
+async def probe(label, seconds=45):
     """Start a fresh ROS 2 process and record how fast it discovers the Nav2 stacks while Isaac is running (nothing is changed)."""
     prefix = os.environ.get("CONDA_PREFIX")
     script = Path(__file__).with_name("graph_probe.py")
@@ -212,8 +212,8 @@ async def probe(label):
     try:
         environment = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME", "PYTHONEXE")}  # as RosProcess runs ROS tools
         process = await asyncio.create_subprocess_exec(
-            str(Path(prefix) / "python.exe"), "-u", str(script), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=environment)
-        out, _ = await asyncio.wait_for(process.communicate(), 120)
+            str(Path(prefix) / "python.exe"), "-u", str(script), str(seconds), str(OUT.with_name("probe.jsonl")), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=environment)
+        out, _ = await asyncio.wait_for(process.communicate(), seconds + 75)
         text = "\n".join(line for line in out.decode("utf-8", "replace").splitlines() if line.startswith("{"))
     except Exception as error:
         text = f"probe failed: {error!r}"
@@ -307,12 +307,12 @@ async def main():
     log("started", notice=getattr(sim._run_notice, "label", ""), message=getattr(sim, "_run_message", ""),
         roster=[[r.name, r.ready, r.valid_binding, r.control, r.physical] for r in roster(sim._stage)])
     last_jobs, problems = {}, []
-    probes = [70, 200]  # seconds after Start at which a fresh ROS process samples the graph
+    probes = [0, 200]  # seconds after Start at which a fresh ROS process samples the graph (and the forklifts' cmd_vel) for 150 s
     ticks = 0
     while time.monotonic() - START < LIMIT:
         await frames(60)
         if probes and sim._run and (sim._run.get("state") == "running") and time.monotonic() - START > started_at + probes[0]:
-            asyncio.ensure_future(probe(f"{probes.pop(0)}s after start"))
+            asyncio.ensure_future(probe(f"{probes.pop(0)}s after start", 150))
         shot = snapshot(sim, fms, vehicles, occupancy)
         ticks += 1
         if ticks % 20 == 0:  # why a Nav2 stack is slow to become active: the last lines it printed
