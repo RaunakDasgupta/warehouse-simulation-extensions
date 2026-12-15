@@ -1,6 +1,6 @@
 # Status (update at the end of every step)
 
-Last update: 2026-12-15. Plan: two weeks to 24 Dec, rows W1.1–W2.8 in `PROJECT_PLAN.md`. Next: **W1.7, the level 4 dry run in Isaac Sim
+Last update: 2026-12-15. Plan: two weeks to 24 Dec, rows W1.1–W2.9 in `PROJECT_PLAN.md` (cuOpt plans the jobs). Next: **W1.7, the level 4 dry run in Isaac Sim
 on the workstation**.
 
 ## Works today
@@ -24,8 +24,9 @@ on the workstation**.
 | W1.6 | Done off Isaac | Gazebo, one database: 15 orders dispatched, 5 transports accepted; resumed after each fault, one pose corrected by hand |
 | W1.7 | Next | Workstation dry run not run yet |
 | W1.8 | Not started | |
-| W2.1–W2.8 | Not started | |
-| L.1–L.6 | Open after 24 Dec | |
+| W1.9–W1.12 | Not started | cuOpt server, graphs, planner, replay; the owner installs cuOpt in WSL2 on the workstation (W1.9) |
+| W2.1–W2.9 | Not started | |
+| L.1–L.9 | Open after 24 Dec | |
 
 ## Known gaps
 | Gap | Row |
@@ -34,6 +35,7 @@ on the workstation**.
 | No journey has run in Isaac Sim; docking accuracy unmeasured | W1.7, W2.5, W2.6 |
 | Nothing requests a trolley in the demo database, so AMR_03 waits for a manual call (`WINDOWS_TEST.md` level 5) | W2.6 |
 | Lidar disabled (Isaac 6.0.1 crash) | W2.2, L.6 |
+| Job assignment is greedy on straight-line distance (`fleet_scheduler.plan_assignments`) | W1.10, W1.11 |
 | FMS queue and grants not durable; a load on a vehicle is not continued after a stop or restart | L.2, L.3 |
 | An AMR stopped more than 3 m from a lane node gets no lane job; one left about 0.4 m beside its port can fail the short move back | Not in the plan |
 
@@ -72,3 +74,4 @@ Rows before 2026-12-15 use the old plan's phase numbers (Phase 0–5).
 | 2026-12-15 | Gazebo run finished | Same database, resumed after each fault: all 15 orders dispatched and all 5 transports accepted, the last resume (962 s) without a fault. Not one uninterrupted run: one AMR pose was corrected by hand on the way. Not Isaac Sim |
 | 2026-12-15 | Windows Level 3b passed | After a Zenoh restart and with launches 6 s apart: all five stacks answer in 0.0 s, 51 nodes, `last_step` Activating planner_server. Which of the two changes cured the earlier stall was not separated. Next: Level 4 dry run |
 | 2026-12-15 | Two-week plan | Owner request: plan cut to 14–24 Dec (`PROJECT_PLAN.md`, rows W1.1–W2.9, then L.1–L.9 after 24 Dec; condensed the same day to W1.1–W2.8 and L.1–L.6), same plan in `Phase1_Project_Plan.docx` (plan only, no progress). Status now tracks those rows |
+| 2026-12-15 | cuOpt plan | Owner request: plan revised to make the most of cuOpt. cuOpt plans job assignment and order (W1.9–W1.12), replans on busy or closed lanes (W2.3), runs the fleet-sizing study (W2.8) and later charging (L.1); Nav2 and the traffic rules stay. Other NVIDIA tools placed after 24 Dec (L.6–L.9) |
