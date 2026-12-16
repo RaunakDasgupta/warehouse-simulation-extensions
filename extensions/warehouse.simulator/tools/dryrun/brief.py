@@ -149,6 +149,8 @@ def brief(folder):
         if r.get("kind") == "floor":  # chassis height and the colliders under each vehicle
             say(f"FLOOR {r['label']}: " + cut("; ".join(f"{v} {json.dumps(x)}" for v, x in r["vehicles"].items()), 600))
 
+    if summary and summary.get("amr_frame_jump"):  # above 0.067 m in one frame no AMR drives: a teleport or solver kick
+        say("AMR largest one-frame move [m, at t]: " + json.dumps(summary["amr_frame_jump"]))
     for r in records:  # why parked AMRs slide: wheel gaps to the floor (mm), and for the first AMR the friction, drives and masses
         if r.get("kind") == "amr_physics":
             rows = r["vehicles"]

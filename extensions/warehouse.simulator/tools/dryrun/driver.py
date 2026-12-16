@@ -40,6 +40,25 @@ STEP = {"last": None, "max": 0.0, "drive": None, "drive_max": 0.0, "stall": 0, "
         "wall_at": None}
 
 
+JUMP = {}
+
+
+def jumps():
+    """Largest one-frame move of each AMR chassis (PhysX pose). Driving moves at most 2 m/s x 1/30 s = 0.067 m a frame, so a bigger
+    one is a teleport or a solver kick, not the slow slide of a parked AMR (dry runs after WS.5)."""
+    from omni.physx import get_physx_interface
+
+    for vehicle in ("AMR_01", "AMR_02", "AMR_03"):
+        try:
+            x, y, _ = get_physx_interface().get_rigidbody_transformation(f"/World/Fleet/Vehicles/{vehicle}/Robot/chassis_link")["position"]
+        except Exception:
+            continue
+        last = JUMP.get(vehicle)
+        step = math.dist((x, y), last[0]) if last else 0.0
+        best = last[1] if last else [0.0, None]
+        JUMP[vehicle] = ((x, y), [round(step, 3), round(time.monotonic() - START, 1)] if step > best[0] else best)
+
+
 def drive_clock():
     """The simulation time a forklift's drive graph last read (its command-timeout clock), or None."""
     try:
@@ -74,6 +93,8 @@ async def frames(count):
                 if jump > 0.3:  # past most of the 0.5 s command timeout in one frame
                     log("clock_jump", drive=round(drive, 3), drive_step=round(jump, 3), timeline_step=round(now - STEP["last"], 3),
                         wall_step=round(wall - STEP["wall"], 2), timeline=round(now, 3))
+        if now is not None:
+            jumps()
         STEP["last"], STEP["wall"] = now, wall
         if drive is not None:
             STEP["drive"] = drive
@@ -186,8 +207,10 @@ def amr_physics():
                 prim = stage.GetPrimAtPath(f"{base}/{wheel}")
                 if not prim:
                     continue
-                box = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default", "proxy", "guide"]).ComputeUntransformedBound(prim).GetRange()
-                radius = (box.GetMax()[2] - box.GetMin()[2]) / 2 if not box.IsEmpty() else None
+                # the colliders sit under instanceable "Colliders" prims, and the caster cylinder's authored extent is +-50 m (Nova Carter
+                # asset, Isaac 6.0): the radius comes from the collider cylinders themselves
+                colliders = [part for part in Usd.PrimRange(prim, Usd.TraverseInstanceProxies()) if part.HasAPI(UsdPhysics.CollisionAPI)]
+                radius = max((UsdGeom.Cylinder(part).GetRadiusAttr().Get() or 0 for part in colliders if part.IsA(UsdGeom.Cylinder)), default=None)
                 x, y, z = physx.get_rigidbody_transformation(f"{base}/{wheel}")["position"]
                 floor = []
 
@@ -199,15 +222,11 @@ def amr_physics():
                 query.raycast_all((x, y, z + 0.5), (0, 0, -1), 2.0, report)
                 floor = [max(floor)] if floor else []
                 materials = set()
-                for part in Usd.PrimRange(prim):
-                    if part.HasAPI(UsdPhysics.CollisionAPI):
-                        bound = UsdShade.MaterialBindingAPI(part).ComputeBoundMaterial("physics")[0]
-                        if bound:
-                            m = bound.GetPrim()
-                            materials.add((m.GetName(), m.GetAttribute("physics:staticFriction").Get(), m.GetAttribute("physics:dynamicFriction").Get(),
-                                           m.GetAttribute("physxMaterial:frictionCombineMode").Get()))
-                        else:
-                            materials.add(("default",))
+                for part in colliders:
+                    bound = UsdShade.MaterialBindingAPI(part).ComputeBoundMaterial("physics")[0]
+                    m = bound.GetPrim() if bound else None
+                    materials.add((m.GetName(), m.GetAttribute("physics:staticFriction").Get(), m.GetAttribute("physics:dynamicFriction").Get(),
+                                   m.GetAttribute("physxMaterial:frictionCombineMode").Get()) if m else ("default",))
                 gap = round((z - radius - floor[0]) * 1000, 1) if floor and radius else None
                 row["wheels"][wheel] = [gap, round(radius or 0, 3), sorted(materials)]
             out[vehicle] = row
@@ -517,6 +536,7 @@ async def main():
                "collision_risks": sum(1 for e in events if e["kind"] == "collision_risk"), "finished": any(e["kind"] == "finished" for e in events),
                "render": os.environ.get("DRYRUN_RENDER", "on"), "max_step": round(STEP["max"], 3), "drive_step": round(STEP["drive_max"], 3),
                "stall_frames": STEP["stall_max"], "slowest_frame": round(STEP["wall_max"], 2), "slowest_frame_at": STEP["wall_at"],
+               "amr_frame_jump": {v: item[1] for v, item in JUMP.items()},  # [largest one-frame move m, when]
                # real-time factor since Start: simulated seconds per wall second (1.0 = real time)
                "rtf": round((timeline.get_current_time() - sim_started) / max(1e-6, time.monotonic() - START - started_at), 3)}
     log("floor", label="at the end", vehicles=floor_under())
