@@ -17,10 +17,8 @@ extensions/warehouse.vehicles/scenes/Final_Assembly.usd
 extensions/warehouse.*/Warehouse_Simulator_Architecture_and_Runtime.pptx
 extensions/warehouse.*/Phase1_Warehouse_Simulator_Scope.xlsx
 
-# graphify intermediates (the graph outputs themselves are committed)
-graphify-out/*.html
-graphify-out/cache/
-graphify-out/.graphify_*
+# graphify's code graph: built from CLAUDE.md among others, a Claude Code aid kept on the development machine
+/graphify-out/
 
 # Tests and test environments stay on the development machine; this repo holds only what runs in Isaac Sim
 /extensions/warehouse.*/tests/
@@ -28,7 +26,11 @@ graphify-out/.graphify_*
 /extensions/warehouse.simulator/tools/dryrun/leg_test.py
 /extensions/warehouse.simulator/tools/dryrun/*_world.py
 
-# Local Claude settings and session copies of the original archive
-.claude/settings.local.json
+# Claude Code files stay on the development machine, never in the repo (owner, 2026-12-16), at any depth
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+
+# Session copies of the original archive
 /download/
 /exts/
