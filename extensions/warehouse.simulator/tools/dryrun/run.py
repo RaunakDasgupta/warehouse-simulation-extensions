@@ -71,7 +71,8 @@ def kill_tree(pid):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--out", type=Path, default=Path(r"C:\evidence") / time.strftime("dry-%Y%m%d-%H%M"),
+                        help="evidence folder (default: a new C:\\evidence\\dry-<date>-<time>)")
     parser.add_argument("--retail", type=int, default=2)
     parser.add_argument("--bulk", type=int, default=1)
     parser.add_argument("--replenish", type=int, default=2, help="pallet moves to Stingray, from ASRS and inbound in turn")

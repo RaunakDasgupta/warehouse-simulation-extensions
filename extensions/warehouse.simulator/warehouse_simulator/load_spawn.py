@@ -5,7 +5,7 @@ import json
 import re
 from dataclasses import dataclass
 
-from pxr import Gf, Sdf, Usd, UsdGeom
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
 FLEET = "/World/Fleet"
 LOADS = "/World/Loads"
@@ -74,7 +74,21 @@ def spawn_load(stage: Usd.Stage, port_name: str, load_id: str, contents: list[di
     prim.CreateAttribute("warehouse:port", STRING).Set(port_name)
     prim.CreateAttribute("warehouse:templateKind", STRING).Set(str(_attribute(template, "templateKind") or ""))
     prim.CreateAttribute("warehouse:contents", STRING).Set(json.dumps(contents, sort_keys=True))
+    _no_collisions(prim)
     return path
+
+
+def _no_collisions(prim: Usd.Prim) -> None:
+    """The templates copy the warehouse's own art, colliders included. A load rides on its vehicle by having its transform set, so a
+    collider would shove that vehicle: switch them off on this copy (in the edit target; the scene's own boxes keep theirs)."""
+    while instances := [p for p in Usd.PrimRange(prim) if p.IsInstance()]:  # nested ones appear as outer ones open
+        with Sdf.ChangeBlock():
+            for part in instances:
+                part.SetInstanceable(False)  # an instance proxy cannot be edited
+    colliders = [p for p in Usd.PrimRange(prim) if p.HasAPI(UsdPhysics.CollisionAPI)]
+    with Sdf.ChangeBlock():
+        for part in colliders:
+            UsdPhysics.CollisionAPI(part).CreateCollisionEnabledAttr(False)
 
 
 def _carriers(stage: Usd.Stage):

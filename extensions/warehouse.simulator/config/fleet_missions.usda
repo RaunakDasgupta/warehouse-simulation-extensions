@@ -227,64 +227,69 @@ over "World"
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
             }
         }
-        # Reusable load objects. The geometry is a dimensioned placeholder box (not final art); WMS decides the contents and
-        # the Simulator creates one instance per load ID at its source port.
+        # Reusable load objects: copies of the warehouse's own art (Final_Assembly.usd), re-placed so each sits centred on its origin with
+        # its base at z = 0. The source meshes are in centimetres, so a template sets its own scale. WMS decides the contents; the
+        # Simulator makes one instance per load ID at its source port and switches the copy's colliders off (load_spawn.spawn_load).
         def Scope "LoadTemplates"
         {
             def Xform "SkuPallet"
             {
                 custom token warehouse:templateKind = "sku_pallet"
                 custom token warehouse:role = "pallet"
-                custom bool warehouse:placeholderGeometry = true
-                custom double3 warehouse:sizeMeters = (1.2, 0.8, 1.5)
-                def Cube "Geometry"
+                custom bool warehouse:placeholderGeometry = false
+                custom double3 warehouse:sizeMeters = (1.21, 1.04, 1.15)
+                # a pallet stacked with cartons, as in the outbound piles
+                def Xform "Geometry" (prepend references = </World/Inbound_outboundarea_final/OutBound_Area/WarehousePiles_06/WarehousePile_A6_10>)
                 {
-                    double size = 1
-                    double3 xformOp:translate = (0, 0, 0.75)
-                    double3 xformOp:scale = (1.2, 0.8, 1.5)
-                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                    double3 xformOp:translate = (0, 0, 0)
+                    float3 xformOp:rotateXYZ = (0, 0, 0)
+                    float3 xformOp:scale = (0.01, 0.01, 0.01)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
                 }
             }
             def Xform "OpenCarton"
             {
                 custom token warehouse:templateKind = "open_carton"
                 custom token warehouse:role = "carton"
-                custom bool warehouse:placeholderGeometry = true
-                custom double3 warehouse:sizeMeters = (0.6, 0.4, 0.4)
-                def Cube "Geometry"
+                custom bool warehouse:placeholderGeometry = false
+                custom double3 warehouse:sizeMeters = (0.84, 0.6, 0.5)
+                # an AutoStore tote, long side forwards on the AMR
+                def Xform "Geometry" (prepend references = </World/AutoStore_SubAssembly/AutoStore_Totebox>)
                 {
-                    double size = 1
-                    double3 xformOp:translate = (0, 0, 0.2)
-                    double3 xformOp:scale = (0.6, 0.4, 0.4)
-                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                    double3 xformOp:translate = (-0.741, -1.047, -19.369)
+                    float3 xformOp:rotateXYZ = (0, 0, 90)
+                    float3 xformOp:scale = (1, 1, 1)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
                 }
             }
             def Xform "ClosedCarton"
             {
                 custom token warehouse:templateKind = "closed_carton"
                 custom token warehouse:role = "carton"
-                custom bool warehouse:placeholderGeometry = true
-                custom double3 warehouse:sizeMeters = (0.6, 0.4, 0.4)
-                def Cube "Geometry"
+                custom bool warehouse:placeholderGeometry = false
+                custom double3 warehouse:sizeMeters = (0.7, 0.51, 0.52)
+                # a shipping carton, as on the warehouse piles
+                def Xform "Geometry" (prepend references = </World/Inbound_outboundarea_final/OutBound_Area/WarehousePiles_06/WarehousePile_A6_10/Cardbox_A2>)
                 {
-                    double size = 1
-                    double3 xformOp:translate = (0, 0, 0.2)
-                    double3 xformOp:scale = (0.6, 0.4, 0.4)
-                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                    double3 xformOp:translate = (0, 0, 0)
+                    float3 xformOp:rotateXYZ = (0, 0, 0)
+                    float3 xformOp:scale = (0.01, 0.01, 0.01)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
                 }
             }
             def Xform "CarriedTrolley"
             {
                 custom token warehouse:templateKind = "carried_trolley"
                 custom token warehouse:role = "trolley"
-                custom bool warehouse:placeholderGeometry = true
-                custom double3 warehouse:sizeMeters = (0.8, 0.7, 1.6)
-                def Cube "Geometry"
+                custom bool warehouse:placeholderGeometry = false
+                custom double3 warehouse:sizeMeters = (1.57, 1.88, 1.8)
+                # one of the warehouse's steel carts, loaded with cartons
+                def Xform "Geometry" (prepend references = </World/steel_cart_final/Trolley_Boxes/Trolley_Boxes>)
                 {
-                    double size = 1
-                    double3 xformOp:translate = (0, 0, 0.8)
-                    double3 xformOp:scale = (0.8, 0.7, 1.6)
-                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                    double3 xformOp:translate = (0.0285, 0.075, 0)
+                    float3 xformOp:rotateXYZ = (0, 0, 0)
+                    float3 xformOp:scale = (1, 1, 1)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
                 }
             }
         }

@@ -170,9 +170,11 @@ driver, `psycopg[binary]` 3.3.9, into its own Python once).
 Terminal B:
 
 ```powershell
-cd C:\warehouse-simulation-extensions\extensions\warehouse.simulator
-C:\warehouse-simulation-extensions\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\evidence\dry-01
+C:\warehouse-simulation-extensions\extensions\warehouse.simulator\tools\dryrun\dryrun.cmd
 ```
+
+That one line pulls the newest `main`, runs the default scenario below and writes to a new `C:\evidence\dry-<date>-<time>`. Use it
+rather than an older `run.py --retail 1 ...` line from the terminal history: those runs give two of the five vehicles no work.
 
 The defaults are the shortest run that gives all five vehicles work and drives every kind of journey once: 2 retail orders (cartons
 for AMR_01 and AMR_02, AutoStore → packing → shipping), 1 bulk order (a pallet, ASRS → outbound), 2 replenishments (ASRS → Stingray and
@@ -182,7 +184,7 @@ inbound → Stingray) and 1 trolley with the two retail orders (AMR_03, sorting 
 **What it does**
 
 1. Makes a scratch database on your PostgreSQL and points the extensions at it (`WAREHOUSE_LEDGER_URL`). It is dropped at the end.
-2. Writes `C:\evidence\dry-01\scenario.json`: `--retail` carton orders (`ORD_9001`...) and `--bulk` pallet orders (`ORD_9101`...), all at
+2. Writes `scenario.json` in the evidence folder: `--retail` carton orders (`ORD_9001`...) and `--bulk` pallet orders (`ORD_9101`...), all at
    simulated second 0, and the bay stock they need (`R-1` in AutoStore, `B-1` in ASRS and Inbound).
 3. Starts Isaac through your pixi workspace with the warehouse extensions, the order source set to `scenario`, and the dry-run driver,
    which presses Initialize Run and Start and then only watches.
@@ -200,14 +202,14 @@ The Python is the backend's only because it has `psycopg` and reads the database
 itself is not started. Vehicles cruise at 2.0 m/s (`--speed`; the scene default is 1.5, the forklift gate limit 2.25). It takes
 about 30–40 minutes: the forklifts have three pallet moves between them, and the scene runs at about 0.3× real time. `--minutes 45` is only the give-up limit.
 
-**What it writes** in `C:\evidence\dry-01`: `brief.txt` (the one screen to send), `dryrun.jsonl` (every ~5 s: poses, jobs, gates, stacks,
+**What it writes** in the evidence folder: `brief.txt` (the one screen to send), `dryrun.jsonl` (every ~5 s: poses, jobs, gates, stacks,
 AMR drive and wheel spin; failures with their Nav2 and worker lines), `dryrun-summary.json`, `isaac.log`, `scenario.json`, `probe.jsonl`,
 and `stopped.txt` or `power.txt` when the watchdog stopped Isaac or the PC was on battery.
 
 **Pass** (`dryrun-summary.json`): `"finished": true` and `"problems": []`. Finished means every load reached `at_shipping` and every
 transport left `requested`.
 
-**If it does not finish,** send `brief.txt` (a photo is enough). For an older run: `python tools\dryrun\brief.py C:\evidence\dry-01`.
+**If it does not finish,** send `brief.txt` (a photo is enough). For an older run: `python tools\dryrun\brief.py C:\evidence\<folder>`.
 
 | In the brief or PowerShell | Meaning | Do |
 |---|---|---|
