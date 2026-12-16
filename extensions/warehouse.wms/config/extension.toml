@@ -5,12 +5,18 @@ description = "Connects the simulator to the existing warehouse storefront API"
 category = "Simulation"
 
 [dependencies]
+"omni.kit.pipapi" = {}
 "omni.kit.uiapp" = {}
 "omni.usd" = {}
 "warehouse.ui" = {}
 
 [[python.module]]
 name = "warehouse_wms"
+
+# The warehouse ledger's PostgreSQL driver (ledger.py; WAREHOUSE_LEDGER_URL). Kit's pip installs it on first start (needs internet once).
+[python.pipapi]
+requirements = ["psycopg[binary]==3.3.10"]
+use_online_index = true
 
 [settings]
 exts."warehouse.wms".apiUrl = "http://localhost:8001/api/v1"

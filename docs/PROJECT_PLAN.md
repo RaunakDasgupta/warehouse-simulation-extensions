@@ -67,19 +67,19 @@ compare-and-set). Once accepted, a cancel makes it `cancelling`. The warehouse t
 `commit` and the shop refuses the cancel.
 
 **In the extensions.** A Kit-free `warehouse_wms/ledger.py` holds the moved logic. It keeps the same methods `WmsClient` has
-today, so callers barely change. It stores state in a local SQLite file per scene, so it survives an Isaac crash. Calls go through
+today, so callers barely change. It stores state in its own PostgreSQL database on the workstation (`warehouse_ledger` on the same server as the shop, never the shop's database; `WAREHOUSE_LEDGER_URL`), so it survives an Isaac crash. Kit's pip installs the driver (`psycopg[binary]`). Calls go through
 the executor, never the Kit thread. Bay stock starts from the inventory CSV.
 
 | # | Task | Exit check |
 |---|---|---|
 | WS.1 | Thin order API in storefront-backend, beside the old routes | Backend tests for each call, the accept/commit/cancel races and idempotent retries |
-| WS.2 | `ledger.py`: slots, loads, missions, runs and epochs, routes, transports, returns handling, bay stock, journeys, effects | The backend's warehouse tests ported and passing against SQLite |
+| WS.2 | `ledger.py`: slots, loads, missions, runs and epochs, routes, transports, returns handling, bay stock, journeys, effects | The backend's warehouse tests ported and passing against PostgreSQL |
 | WS.3 | Order sync in `warehouse.wms` behind one order source, chosen by `/exts/warehouse.wms/orderSource`: `storefront` (the thin API) or `scenario` (a local orders file with timed cancellations and returns, replacing the shop's demo seeding). The source creates loads and missions; cancellations and returns flow both ways | Checkout to discard and checkout to `commit` pass off-Isaac with both sources |
-| WS.4 | FMS, Stations and Simulator use the ledger. The dry run uses the `scenario` source: `run.py` no longer needs PostgreSQL, a scratch database or the storefront API, and runs from the pixi Python | fms, stations, simulator suites pass; a dry run on the workstation with Isaac, Zenoh and the extensions only |
+| WS.4 | FMS, Stations and Simulator use the ledger. The dry run uses the `scenario` source: `run.py` creates a scratch ledger database on the workstation's PostgreSQL (as it does a scratch shop database today) but no longer needs the storefront database or API, and runs from the pixi Python | fms, stations, simulator suites pass; a dry run on the workstation with Isaac, Zenoh, PostgreSQL and the extensions only (no storefront) |
 | WS.5 | Remove the old warehouse routes, tables and checkout rows from the shop; CLAUDE.md rule: storefront owns orders, extensions own warehouse state | Shop suite passes; no `/simulation` call outside the thin API |
 
 Estimate: three to four working days. W1.7 dry runs continue meanwhile on the current launcher: their faults are in vehicles and Nav2,
-not in the ledger. From WS.4, W1.7's level 4 dry run takes its orders from the extension (`scenario`) and needs no backend. The brief,
+not in the ledger. From WS.4, W1.7's level 4 dry run takes its orders from the extension (`scenario`) and needs no storefront backend (PostgreSQL stays, for the ledger). The brief,
 logs and exit check (`"finished": true`, `"problems": []`) stay the same. Level 5, the live run, uses the `storefront` source, so the
 thin API is proved end to end.
 Decision for the owner: start WS now and accept a later W2 schedule, or after W1.7 passes.
