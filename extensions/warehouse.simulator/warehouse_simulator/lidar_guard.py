@@ -23,16 +23,18 @@ def suspend_lidar(stage: Usd.Stage, vehicles_root: str = "/World/Fleet/Vehicles"
         sensors = [p for p in Usd.PrimRange(record) if p.GetName() == SENSOR_NAME]
         for graph in (p for p in Usd.PrimRange(record) if p.GetName() == GRAPH_NAME and p.GetTypeName() == "OmniGraph"):
             parent = graph.GetParent()
+            mount = graph.GetChild("MountPose")
+            relation = mount.GetRelationship("inputs:targetPrims") if mount else None
+            if relation and parent:
+                # A node keeps evaluating even when switched off, so it must not point at the prim that is going away. Retarget it
+                # while it is still live: OmniGraph stops following a switched-off node's prim, and a later change never reached it
+                # (both AGVs warned "FleetScan/Rays not found on stage", 2026-12-16).
+                relation.SetTargets([parent.GetPath()])
             for name in LIDAR_NODES:
                 node = graph.GetChild(name)
                 if node:
                     node.SetActive(False)
                     off.append(str(node.GetPath()))
-            mount = graph.GetChild("MountPose")
-            relation = mount.GetRelationship("inputs:targetPrims") if mount else None
-            if relation and parent:
-                # A node keeps evaluating even when switched off, so it must not point at the prim that is going away.
-                relation.SetTargets([parent.GetPath()])
         for sensor in sensors:
             sensor.SetActive(False)
             off.append(str(sensor.GetPath()))
