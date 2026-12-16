@@ -546,7 +546,10 @@ class Navigation:
             # A first stub on the granted path is an overshoot and is skipped. On a plan from the real pose it is the move the next one
             # starts from (dry run 10: 0.4 m forward before a reverse; skipped, AGV_02 stalled through every replan), so it is driven.
             stub = len(pieces) > 1 and piece_lengths(xy(path)[pieces[0][0]:pieces[0][1] + 1])[0] < STUB_METRES
-            while not replanned and len(pieces) > 1 and piece_lengths(xy(path)[pieces[0][0]:pieces[0][1] + 1])[0] < STUB_METRES:
+            # On a plan from the real pose, a stub the vehicle already stands within (start tolerance) would be "reached" at once and change
+            # nothing; driving it made the next replan give the same stub, and four replans went in a second (Mac fleet run 2026-12-17).
+            while len(pieces) > 1 and (length := piece_lengths(xy(path)[pieces[0][0]:pieces[0][1] + 1])[0]) < STUB_METRES and (
+                    not replanned or length <= XY_TOLERANCE):
                 path = type(path)(header=path.header, poses=path.poses[pieces[0][1]:])
                 pieces = direction_pieces(xy(path))
             first, last = pieces[0]
