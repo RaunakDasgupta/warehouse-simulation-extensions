@@ -436,7 +436,8 @@ def cancel(db: Session, code: str, user) -> Order:
     missions = list(db.scalars(select(Mission).where(Mission.order_id == order.id).with_for_update()))
     if any(l.state == "at_shipping" for l in loads):
         raise ApiError(409, "This order is already with the warehouse and can no longer be cancelled.")
-    started = any(m.status != "pending" and m.status not in FAILED for m in missions) or any(l.state in ("placed", "in_transit") for l in loads)
+    started = (order.accepted_at is not None  # the warehouse took it (thin order API): it confirms the discard
+               or any(m.status != "pending" and m.status not in FAILED for m in missions) or any(l.state in ("placed", "in_transit") for l in loads))
     if started:
         order.commitment = "cancelling"
     else:

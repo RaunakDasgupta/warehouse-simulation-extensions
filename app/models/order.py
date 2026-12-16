@@ -1,8 +1,8 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Identity, Integer, Numeric, String, func
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Identity, Integer, Numeric, String, event, func
+from sqlalchemy.orm import Mapped, mapped_column, object_session, relationship
 
 from app.db.base import Base
 
@@ -24,6 +24,11 @@ class Order(Base):
     # open: can be cancelled; committed: the warehouse has it (picked, on a trolley, or received); cancelling: waits for the
     # warehouse to remove its load; cancelled: stock is back
     commitment: Mapped[str] = mapped_column(String(12), default="open", server_default="open")
+    # the warehouse took the order (thin order API): from then on a cancel waits for it to discard the load
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # every change bumps version and changed_at, so the warehouse's order feed can read only what changed since its cursor
+    version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     # what the checkout asked for, so a retried checkout with the same payment gets the same orders back
     request_hash: Mapped[str | None] = mapped_column(String(64))
     total: Mapped[Decimal] = mapped_column(Numeric(12, 2))
@@ -75,3 +80,15 @@ class OrderItem(Base):
     order: Mapped[Order] = relationship(back_populates="items")
 
     __table_args__ = (CheckConstraint("qty >= 1", name="qty_positive"),)
+
+
+@event.listens_for(Order, "before_insert")
+def _created(mapper, connection, order: Order) -> None:
+    order.changed_at = datetime.now(timezone.utc)
+
+
+@event.listens_for(Order, "before_update")
+def _changed(mapper, connection, order: Order) -> None:
+    if object_session(order).is_modified(order, include_collections=False):
+        order.version = (order.version or 0) + 1
+        order.changed_at = datetime.now(timezone.utc)

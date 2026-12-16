@@ -127,6 +127,12 @@ The ledger lives in the same database: `sim_runs`, `loads`, `missions`, `slots`,
 | Checks | `GET /stock`, `GET /reconciliation` |
 | Route network | `GET /routes/revisions`, `GET /routes/active`, `POST /routes/revisions`, `.../{n}/validation`, `.../{n}/activate` |
 | Demo | `POST /demo/seed` |
+| Thin order API (plan WS) | `GET /orders?since=` (feed: lines, commitment, step, returns, `version`, next `cursor`), `POST /orders/{id}/{accept,commit,cancelled}`, `POST /orders/{id}/progress` (`step` 1-3, only up), `POST /returns/{id}/outcome`, `POST /stock/receipts` (once per `receiptId`) |
+
+The thin order API is what stays when the extensions take over the warehouse ledger (warehouse-simulation-extensions
+`docs/PROJECT_PLAN.md`, steps WS). Every call is retry-safe. An order the warehouse has not accepted is cancelled at once; after
+`accept` a cancel waits (`cancelling`) until the warehouse confirms `cancelled`, or loses to `commit` at pickup (409). Orders gained
+`accepted_at`, `version` and `changed_at`; existing databases get them on start.
 
 A message with an older run's `epoch` is refused (409). Rows two requests can race on are locked (`SELECT ... FOR UPDATE`), so on
 PostgreSQL a cancel, a pickup and a receipt for one order run one after the other. SQLite does not lock rows: use it only for tests.

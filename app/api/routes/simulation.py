@@ -10,7 +10,7 @@ from app.core.config import get_settings
 from app.core.errors import ApiError
 from app.db.session import get_db
 from app.schemas.common import CamelModel
-from app.services import warehouse as wh
+from app.services import order_api, warehouse as wh
 
 
 def worker(authorization: str | None = Header(None, include_in_schema=False)) -> None:
@@ -329,3 +329,57 @@ def activate_route(number: int, data: Activate, db: Session = Depends(get_db)):
 @router.post("/demo/seed", summary="Place demo orders and replenishments so a run has work")
 def seed_demo(data: Seed, db: Session = Depends(get_db)):
     return wh.seed_demo(db, data.retail, data.bulk, data.replenishments)
+
+
+# ---- thin order API (plan WS): the shop's side once the extensions run the warehouse ------------------------------------------
+
+class Progress(CamelModel):
+    step: int = Field(ge=1, le=3)  # Preparing, Packed, Ready for dispatch
+
+
+class Outcome(CamelModel):
+    outcome: Literal["accepted", "rejected", "uncertain"]
+    reason: str | None = Field(None, max_length=200)
+
+
+class Receipt(CamelModel):
+    receipt_id: str = Field(min_length=1, max_length=40)
+    sku: str = Field(min_length=1, max_length=60)
+    qty: int = Field(ge=1, le=100_000)
+
+
+@router.get("/orders", summary="Orders changed since a cursor",
+            description="New and changed orders with lines, commitment, step and return requests, oldest change first. Pass the "
+                        "previous `cursor` as `since`; changes just behind it are read again (compare `version`).")
+def order_feed(since: str | None = None, db: Session = Depends(get_db)):
+    return order_api.feed(db, since)
+
+
+@router.post("/orders/{code}/accept", summary="The warehouse takes the order (409 once cancelled)")
+def accept_order(code: str, db: Session = Depends(get_db)):
+    return order_api.accept(db, code)
+
+
+@router.post("/orders/{code}/commit", summary="At pickup: the order can no longer be cancelled (409 while a cancel waits)")
+def commit_order(code: str, db: Session = Depends(get_db)):
+    return order_api.commit(db, code)
+
+
+@router.post("/orders/{code}/progress", summary="Move the customer-facing step up (never down)")
+def order_progress(code: str, body: Progress, db: Session = Depends(get_db)):
+    return order_api.progress(db, code, body.step)
+
+
+@router.post("/orders/{code}/cancelled", summary="The warehouse discarded a cancelling order's load: cancel it and restock")
+def order_cancelled(code: str, db: Session = Depends(get_db)):
+    return order_api.cancelled(db, code)
+
+
+@router.post("/returns/{code}/outcome", summary="A return's inspection outcome (the same outcome again is a retry)")
+def return_outcome(code: str, body: Outcome, db: Session = Depends(get_db)):
+    return order_api.return_outcome(db, code, body.outcome, body.reason)
+
+
+@router.post("/stock/receipts", summary="Units that became sellable in the warehouse (counted once per receipt id)")
+def stock_receipt(body: Receipt, db: Session = Depends(get_db)):
+    return order_api.stock_receipt(db, body.receipt_id, body.sku, body.qty)
