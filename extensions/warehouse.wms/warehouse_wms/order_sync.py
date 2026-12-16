@@ -1,6 +1,6 @@
 """Orders between the shop and the warehouse ledger (plan WS.3). One order source, chosen by /exts/warehouse.wms/orderSource:
 
-- `storefront`: the shop's thin order API (storefront-backend WS.1), for real use and the live run;
+- `storefront`: the shop's thin order API (storefront/backend, plan WS.1), for real use and the live run;
 - `scenario`: a local JSON file of timed orders, cancellations and returns that applies the shop's rules itself, for the dry run.
 
 `OrderSync.step(now)` reads what changed into the ledger and delivers the ledger's outbox. `OrderSync.commit(code)` asks the shop first,

@@ -17,24 +17,35 @@ All commands are PowerShell. Paths below are the defaults every tool uses; if yo
 
 Expected layout:
 
+One repo holds everything (the shop's backend and frontend joined it on 2026-12-16):
+
 ```
-C:\storefront\backend                  storefront-backend repo (its venv in C:\storefront\backend\venv)
-C:\storefront\frontend                 storefront-frontend repo
-C:\warehouse-simulation-extensions     this repo (its `extensions` folder is the Kit extension folder)
-C:\IsaacSim-ros_workspaces\jazzy_ws    your Jazzy pixi workspace (tasks: sim, zenoh)
-C:\isaacsim                            Isaac Sim 6.0.1
+C:\warehouse-simulation-extensions                       this repo
+C:\warehouse-simulation-extensions\extensions            the Kit extension folder (the six warehouse extensions)
+C:\warehouse-simulation-extensions\storefront\backend    the shop's API (its venv in storefront\backend\venv, its settings in .env)
+C:\warehouse-simulation-extensions\storefront\frontend   the shop's web pages
+C:\IsaacSim-ros_workspaces\jazzy_ws                      your Jazzy pixi workspace (tasks: sim, zenoh)
+C:\isaacsim                                              Isaac Sim 6.0.1
 ```
 
-1. Get the code. If `C:\storefront\backend` already exists (the old workstation copy), rename it first: `Rename-Item C:\storefront\backend backend.old`
-   (same for `frontend`).
+1. Get the code:
 
    ```powershell
-   git clone https://github.com/RaunakDasgupta/storefront-backend.git C:\storefront\backend
-   git clone https://github.com/RaunakDasgupta/storefront-frontend.git C:\storefront\frontend
    git clone https://github.com/RaunakDasgupta/warehouse-simulation-extensions.git C:\warehouse-simulation-extensions
    ```
 
-   Already cloned: `git -C <folder> pull` in each of the three.
+   Already cloned: `git -C C:\warehouse-simulation-extensions pull`.
+
+   **Moving from the old three-repo layout** (`C:\storefront\backend` and `C:\storefront\frontend` as their own clones), once, after the
+   pull: keep your settings, then make the backend's venv and the frontend's packages again in the new folders (steps 4 and 5; a venv
+   cannot be moved):
+
+   ```powershell
+   copy C:\storefront\backend\.env C:\warehouse-simulation-extensions\storefront\backend\.env
+   copy C:\storefront\frontend\.env.local C:\warehouse-simulation-extensions\storefront\frontend\.env.local
+   ```
+
+   Then `C:\storefront` is no longer used; delete it when everything below works.
 
 2. The 767 MB scene is not in git. From `exts.zip`, copy `warehouse.vehicles\scenes\Final_Assembly.usd` to
    `C:\warehouse-simulation-extensions\extensions\warehouse.vehicles\scenes\Final_Assembly.usd`.
@@ -56,7 +67,7 @@ C:\isaacsim                            Isaac Sim 6.0.1
 4. Backend venv (Python 3.11 or 3.12) and settings:
 
    ```powershell
-   cd C:\storefront\backend
+   cd C:\warehouse-simulation-extensions\storefront\backend
    py -3.12 -m venv venv
    venv\Scripts\python.exe -m pip install -r requirements-dev.txt
    copy .env.example .env
@@ -77,7 +88,7 @@ C:\isaacsim                            Isaac Sim 6.0.1
 5. Frontend packages (Node 22.18 or newer; Gate 0 and the shop pages both need them):
 
    ```powershell
-   cd C:\storefront\frontend
+   cd C:\warehouse-simulation-extensions\storefront\frontend
    npm.cmd ci
    ```
 
@@ -86,10 +97,10 @@ C:\isaacsim                            Isaac Sim 6.0.1
 ## Level 1: storefront API (no Isaac)
 
 ```powershell
-cd C:\storefront\backend
+cd C:\warehouse-simulation-extensions\storefront\backend
 venv\Scripts\python.exe -m pytest -q
 cd C:\warehouse-simulation-extensions\extensions\warehouse.simulator
-C:\storefront\backend\venv\Scripts\python.exe -B tools\acceptance\run_pack.py --output C:\evidence\pack-01
+C:\warehouse-simulation-extensions\storefront\backend\venv\Scripts\python.exe -B tools\acceptance\run_pack.py --output C:\evidence\pack-01
 ```
 
 Pass:
@@ -150,14 +161,14 @@ The extensions run the whole warehouse on their own: the warehouse ledger lives 
 scenario file, and no storefront runs. Nobody touches Isaac; the FMS does every job.
 
 **Needs:** Isaac closed; the Zenoh router running in terminal A (level 3); PostgreSQL running, with the user and password from
-`C:\storefront\backend\.env` (`DATABASE_URL`); the PC plugged in; internet the first time (Isaac downloads the ledger's PostgreSQL
+`C:\warehouse-simulation-extensions\storefront\backend\.env` (`DATABASE_URL`); the PC plugged in; internet the first time (Isaac downloads the ledger's PostgreSQL
 driver, `psycopg[binary]` 3.3.9, into its own Python once).
 
 Terminal B:
 
 ```powershell
 cd C:\warehouse-simulation-extensions\extensions\warehouse.simulator
-C:\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\evidence\dry-01 --retail 1 --bulk 1 --replenish 1 --minutes 30
+C:\warehouse-simulation-extensions\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\evidence\dry-01 --retail 1 --bulk 1 --replenish 1 --minutes 30
 ```
 
 **What it does**
@@ -200,9 +211,9 @@ transport left `requested`.
 three ways and compare `"rtf"` (simulated seconds per real second) in each `dryrun-summary.json`:
 
 ```powershell
-C:\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\evidence\dry-on --render on
-C:\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\evidence\dry-off --render off
-C:\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\evidence\dry-headless --render headless
+C:\warehouse-simulation-extensions\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\evidence\dry-on --render on
+C:\warehouse-simulation-extensions\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\evidence\dry-off --render off
+C:\warehouse-simulation-extensions\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\evidence\dry-headless --render headless
 ```
 
 `headless` starts Isaac with no window at all. If it fails before `scene_ready` in `dryrun.jsonl`, the warehouse panels need a window;
@@ -218,7 +229,7 @@ Use one copy of the extensions only: if you copied the folder into `C:\isaacsim\
 **0. Update.** Section 0 must be done once. Then, before every test, close Isaac and get the latest code:
 
 ```powershell
-git -C C:\storefront\backend pull
+git -C C:\warehouse-simulation-extensions\storefront\backend pull
 git -C C:\warehouse-simulation-extensions pull
 & "$HOME\pgsql\bin\pg_ctl.exe" -D "$HOME\pgdata" -l "$HOME\pg.log" start
 Test-Path C:\warehouse-simulation-extensions\extensions\warehouse.vehicles\scenes\Final_Assembly.usd
@@ -233,7 +244,7 @@ orders and 2 replenishments for the forklifts. A database that already has produ
 & "$HOME\pgsql\bin\psql.exe" -U postgres -h localhost -c "CREATE DATABASE storefront_live ENCODING 'UTF8' TEMPLATE template0;"
 ```
 
-In `C:\storefront\backend\.env` end `DATABASE_URL` with `/storefront_live`. For more work later, add orders to
+In `C:\warehouse-simulation-extensions\storefront\backend\.env` end `DATABASE_URL` with `/storefront_live`. For more work later, add orders to
 this same database (step 10).
 
 **2. Terminal A, ROS router** (leave it running):
@@ -246,14 +257,14 @@ pixi run zenoh
 **3. Terminal C, shop API** on port 8001 (8000 is taken on this PC). http://localhost:8001/docs must open.
 
 ```powershell
-cd C:\storefront\backend
+cd C:\warehouse-simulation-extensions\storefront\backend
 venv\Scripts\fastapi.exe run --port 8001
 ```
 
 **4. Terminal B, Isaac Sim**, with the same token as the backend:
 
 ```powershell
-$env:WAREHOUSE_MISSION_TOKEN = ((Get-Content C:\storefront\backend\.env | Select-String '^WAREHOUSE_MISSION_TOKEN=').Line -split '=', 2)[1].Trim()
+$env:WAREHOUSE_MISSION_TOKEN = ((Get-Content C:\warehouse-simulation-extensions\storefront\backend\.env | Select-String '^WAREHOUSE_MISSION_TOKEN=').Line -split '=', 2)[1].Trim()
 cd C:\IsaacSim-ros_workspaces\jazzy_ws
 pixi run sim --ext-folder C:\warehouse-simulation-extensions\extensions --enable warehouse.simulator
 ```
@@ -270,7 +281,7 @@ the lanes have corners they cannot drive yet.
 **7. Trolley AMR.** Nothing in the shop asks for a trolley yet, so AMR_03 waits until you do. Terminal D, after Start:
 
 ```powershell
-$token = ((Get-Content C:\storefront\backend\.env | Select-String '^WAREHOUSE_MISSION_TOKEN=').Line -split '=', 2)[1].Trim()
+$token = ((Get-Content C:\warehouse-simulation-extensions\storefront\backend\.env | Select-String '^WAREHOUSE_MISSION_TOKEN=').Line -split '=', 2)[1].Trim()
 Invoke-RestMethod -Method Post -Uri http://localhost:8001/api/v1/simulation/transports/trolley -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body '{"orderIds":["ORD_1007","ORD_1008"]}'
 ```
 
@@ -290,7 +301,7 @@ both forklifts and AMR_02 moved at once, AMR_03 after about 4 simulated minutes 
 **9. Place your own order** (optional). Terminal E, then http://localhost:5173; card 4242 4242 4242 4242, any future expiry and code:
 
 ```powershell
-cd C:\storefront\frontend
+cd C:\warehouse-simulation-extensions\storefront\frontend
 "VITE_API_URL=http://localhost:8001/api/v1" | Out-File -Encoding ascii .env.local
 npm run dev
 ```
@@ -331,7 +342,7 @@ If it fails:
 
 | Different… | Do this |
 |---|---|
-| backend folder | `$env:STOREFRONT_BACKEND = "D:\path\backend"` before the pack and dry run; Gate 0 always uses `C:\storefront\backend\venv` |
+| backend folder | Only if the backend is not this repo's `storefront\backend`: `$env:STOREFRONT_BACKEND = "D:\path\backend"` before the pack, Gate 0 and the dry run |
 | Jazzy workspace | `$env:FORKLIFT_NAV2_PIXI_WORKSPACE = "D:\path\jazzy_ws"` before the dry run |
 | Postgres port | put it in `DATABASE_URL` in the backend `.env` |
 | API port | `--/exts/warehouse.wms/apiUrl=http://localhost:PORT/api/v1` on the `pixi run sim` line |

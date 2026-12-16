@@ -1,6 +1,6 @@
-# storefront-backend
+# Storefront backend
 
-The API behind **Everyday Market**, for the storefront-frontend customer storefront and admin portal. FastAPI, SQLAlchemy and Postgres.
+The API behind **Everyday Market**, for the customer storefront and admin portal in `../frontend`. FastAPI, SQLAlchemy and Postgres.
 
 - Swagger UI at `/docs` (ReDoc at `/redoc`) documents every route. The page loads its script from a CDN, so the browser needs internet; the API does not.
 - SQLAlchemy creates and updates the tables on start. There is no migration tool.
@@ -13,7 +13,7 @@ You need Python 3.11 or newer and an **empty** Postgres database with **UTF8 enc
 macOS / Linux:
 
 ```bash
-cd storefront-backend                  # the folder with this README
+cd storefront/backend                  # the folder with this README (in the repo root)
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
@@ -24,7 +24,7 @@ fastapi run                            # serves on http://0.0.0.0:8000 (add --po
 Windows (PowerShell):
 
 ```powershell
-cd storefront-backend
+cd storefront/backend
 py -m venv .venv
 .venv\Scripts\Activate.ps1            # if scripts are blocked: Set-ExecutionPolicy -Scope Process Bypass
 pip install -r requirements.txt
@@ -53,10 +53,10 @@ Open **http://localhost:8000/docs**. On the first start the API creates the tabl
 
 ## Connect the frontend
 
-The frontend (storefront-frontend) is a separate program started in its own terminal. It only needs this API's address:
+The frontend (`storefront/frontend` in this repo) is a separate program started in its own terminal. It only needs this API's address:
 
 ```bash
-cd storefront-frontend
+cd storefront/frontend
 npm install
 cp .env.example .env.local             # set VITE_API_URL=http://localhost:8000/api/v1
 npm run dev                            # storefront on :5173, admin on /admin
@@ -112,7 +112,7 @@ All routes are under `/api/v1`. Errors are always `{ "message": "..." }`.
 
 ### Warehouse simulation (`/simulation`)
 
-The Isaac Sim extensions (`warehouse.wms` client in warehouse-simulation-extensions) run the warehouse against this API: they poll
+The Isaac Sim extensions (`warehouse.wms` client in this repo's `extensions/`) run the warehouse against this API: they poll
 `/simulation/missions/next` for work and report each step back. Every route needs `Authorization: Bearer <WAREHOUSE_MISSION_TOKEN>`.
 The ledger lives in the same database: `sim_runs`, `loads`, `missions`, `slots`, `transports`, `returns`, `sim_effects`,
 `route_revisions`, `journey_events`, plus `orders.commitment` (open, committed, cancelling, cancelled) and `products.quarantined`.
@@ -129,7 +129,7 @@ The ledger lives in the same database: `sim_runs`, `loads`, `missions`, `slots`,
 | Demo | `POST /demo/seed` |
 | Thin order API (plan WS) | `GET /orders?since=` (feed: lines, commitment, step, returns, `version`, next `cursor`), `POST /orders/{id}/{accept,commit,cancelled}`, `POST /orders/{id}/progress` (`step` 1-3, only up), `POST /returns/{id}/outcome`, `POST /stock/receipts` (once per `receiptId`) |
 
-The thin order API is what stays when the extensions take over the warehouse ledger (warehouse-simulation-extensions
+The thin order API is what stays when the extensions take over the warehouse ledger (this repo's
 `docs/PROJECT_PLAN.md`, steps WS). Every call is retry-safe. An order the warehouse has not accepted is cancelled at once; after
 `accept` a cancel waits (`cancelling`) until the warehouse confirms `cancelled`, or loses to `commit` at pickup (409). Orders gained
 `accepted_at`, `version` and `changed_at`; existing databases get them on start.

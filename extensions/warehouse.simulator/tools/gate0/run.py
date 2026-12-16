@@ -1,5 +1,6 @@
 """Reproduce the two isolated Gate 0 checks against one immutable input manifest."""
 
+import os
 import argparse
 from datetime import datetime, timezone
 import hashlib
@@ -28,7 +29,8 @@ def main():
               "technicalResult": "not passed", "ownerSignoff": "pending", "checks": {}}
     checks = [
         ("inputsBefore", verify, None, ()),
-        ("storefront", [r"C:\storefront\backend\venv\Scripts\python.exe", "-B", tools / "storefront_probe.py",
+        ("storefront", [str(Path(os.environ.get("STOREFRONT_BACKEND") or tools.parents[3] / "storefront" / "backend") / "venv" / "Scripts" / "python.exe"),
+                        "-B", tools / "storefront_probe.py",
                         "--evidence", api], api, ("passed", "database_absent", "listener_closed", "workdir_absent")),
         ("bridgeAndWheel", [sys.executable, "-B", tools / "wheel_guard.py", wheel], wheel, ("verified",)),
         ("inputsAfter", verify, None, ()),

@@ -150,7 +150,7 @@ def serve(backend, url, worker, report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--backend", type=Path, default=Path(r"C:\storefront\backend"))
+    parser.add_argument("--backend", type=Path, default=Path(os.environ.get("STOREFRONT_BACKEND") or Path(__file__).resolve().parents[4] / "storefront" / "backend"))
     parser.add_argument("--evidence", required=True, type=Path)
     args = parser.parse_args()
     backend = args.backend.resolve()

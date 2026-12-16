@@ -72,7 +72,7 @@ the executor, never the Kit thread. Bay stock starts from the inventory CSV.
 
 | # | Task | Exit check |
 |---|---|---|
-| WS.1 | Thin order API in storefront-backend, beside the old routes | Backend tests for each call, the accept/commit/cancel races and idempotent retries |
+| WS.1 | Thin order API in `storefront/backend`, beside the old routes | Backend tests for each call, the accept/commit/cancel races and idempotent retries |
 | WS.2 | `ledger.py`: slots, loads, missions, runs and epochs, routes, transports, returns handling, bay stock, journeys, effects | The backend's warehouse tests ported and passing against PostgreSQL |
 | WS.3 | Order sync in `warehouse.wms` behind one order source, chosen by `/exts/warehouse.wms/orderSource`: `storefront` (the thin API) or `scenario` (a local orders file with timed cancellations and returns, replacing the shop's demo seeding). The source creates loads and missions; cancellations and returns flow both ways | Checkout to discard and checkout to `commit` pass off-Isaac with both sources |
 | WS.4 | FMS, Stations and Simulator use the ledger. The dry run uses the `scenario` source: `run.py` creates a scratch ledger database on the workstation's PostgreSQL (as it does a scratch shop database today) but no longer needs the storefront database or API (it still runs from the backend's Python, for the Postgres credentials in its `.env`) | fms, stations, simulator suites pass; a dry run on the workstation with Isaac, Zenoh, PostgreSQL and the extensions only (no storefront) |

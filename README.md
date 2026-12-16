@@ -21,5 +21,14 @@ Driving the vehicles also needs ROS 2 Jazzy with Nav2, the storefront API and it
 
 ## Layout
 
+| Folder | What it is |
+|---|---|
+| `extensions/` | The Isaac Sim extensions (this is the folder Isaac Sim loads) |
+| `storefront/backend/` | The shop's API (FastAPI, PostgreSQL): orders, cancellations, returns, and the thin order API the warehouse reads |
+| `storefront/frontend/` | The shop's web pages (React, Vite) |
+| `docs/` | Plan, status, design, Windows test guide |
+
+The shop joined this repo with its history on 2026-12-16; each `storefront/*` folder has its own README and settings.
+
 `extensions/extension.toml` and `extensions/warehouse_pack/` make the folder one extension. Each `extensions/warehouse.*` is a normal
 extension with its own `config/extension.toml`. Keep the six next to each other: they read each other's files.

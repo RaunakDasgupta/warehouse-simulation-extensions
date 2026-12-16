@@ -63,7 +63,7 @@ run. The per-extension READMEs cover the details; the last-run status and what i
 
 ### Before you start (once per session)
 
-1. **Storefront API on port 8001** with PostgreSQL running: from `C:\storefront\backend`, `fastapi run --port 8001` (port 8000 is held by
+1. **Storefront API on port 8001** with PostgreSQL running: from `C:\warehouse-simulation-extensions\storefront\backend`, `fastapi run --port 8001` (port 8000 is held by
    other software on some PCs and answers with an HTTPS redirect, which shows up as an SSL error). Set `DATABASE_URL` in the backend
    `.env` and a strong `WAREHOUSE_MISSION_TOKEN`; without a token every simulation route is disabled.
 2. **The same `WAREHOUSE_MISSION_TOKEN` in the environment Isaac Sim starts from.** The WMS client reads it. If the storefront needs login

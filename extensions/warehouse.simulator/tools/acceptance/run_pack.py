@@ -34,7 +34,7 @@ from sqlalchemy.engine import make_url
 
 HERE = Path(__file__).resolve().parent
 EXTS = HERE.parents[2]
-BACKEND = Path(os.environ.get("STOREFRONT_BACKEND") or r"C:\storefront\backend")  # the storefront-backend checkout
+BACKEND = Path(os.environ.get("STOREFRONT_BACKEND") or HERE.parents[3] / "storefront" / "backend")  # the shop's backend in this repo
 API = "/api/v1"
 ADDRESS = {"fullName": "Pat Lee", "phone": "98765 43210", "line1": "12 MG Road", "line2": "", "city": "Pune", "state": "Maharashtra", "pin": "411001"}
 CARD = {"number": "4242 4242 4242 4242", "name": "Pat", "expiry": "12/39", "cvc": "123"}

@@ -100,7 +100,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--capture", type=Path, help="Create a new baseline; never overwrites")
     mode.add_argument("--verify", type=Path, help="Compare installed inputs with a saved baseline")
-    parser.add_argument("--storefront", type=Path, default=Path(r"C:\storefront"))
+    parser.add_argument("--storefront", type=Path, default=ROOT.parent / "storefront")  # backend and frontend, in this repo
     parser.add_argument("--ros", type=Path, default=Path(r"C:\IsaacSim-ros_workspaces\jazzy_ws"))
     parser.add_argument("--isaac", type=Path, default=Path(r"C:\isaacsim"))
     args = parser.parse_args()

@@ -7,7 +7,7 @@ Nothing below is a sign-off.
 ## Running the system
 
 1. PostgreSQL (the local no-admin server does not start by itself): `~\pgsql\bin\pg_ctl.exe -D ~\pgdata -l ~\pg.log start`.
-2. Storefront API: `C:\storefront\backend` (see its README), on **port 8001** (`fastapi run --port 8001`; port 8000 is taken by `momsmartclnt` on this PC and answers with an HTTPS redirect). Set `WAREHOUSE_MISSION_TOKEN`; `/simulation` routes are closed without it.
+2. Storefront API: `C:\warehouse-simulation-extensions\storefront\backend` (see its README), on **port 8001** (`fastapi run --port 8001`; port 8000 is taken by `momsmartclnt` on this PC and answers with an HTTPS redirect). Set `WAREHOUSE_MISSION_TOKEN`; `/simulation` routes are closed without it.
    For an existing PostgreSQL database built before Step 7, run `docs\warehouse-load-states-upgrade.sql` once.
 3. ROS: from `C:\IsaacSim-ros_workspaces\jazzy_ws`, `pixi run zenoh` (router) and `pixi run sim` (Isaac Sim with the ROS 2 bridge).
 4. Enable the extensions in this folder: Simulator, WMS, FMS, Stations, Vehicles. Open `Final_Assembly.usd`.
@@ -24,7 +24,7 @@ The full operating guide (who does what, the WMS and FMS usage, settings and tro
 | Input hashes | `python -B tools\gate0\baseline.py --capture FILE` / `--verify FILE` | 368 inputs, 19 version identifiers. |
 | Gate 0 (hashes, PostgreSQL API, live wheel + odom/TF) | `python -B tools\gate0\run.py --baseline FILE --output NEWDIR` | Needs Isaac closed (6 GiB commit guard). About 100 s. |
 | Wheel probe alone | `python -B tools\gate0\wheel_guard.py DIR\gate0-wheel.json` | Exit 0 and `verified: true` together. |
-| Acceptance pack | `C:\storefront\backend\venv\Scripts\python.exe -B tools\acceptance\run_pack.py --output NEWDIR --baseline FILE` | Disposable UTF-8 PostgreSQL, real loopback HTTP. About 20 s. |
+| Acceptance pack | `C:\warehouse-simulation-extensions\storefront\backend\venv\Scripts\python.exe -B tools\acceptance\run_pack.py --output NEWDIR --baseline FILE` | Disposable UTF-8 PostgreSQL, real loopback HTTP. About 20 s. |
 | Loaded envelopes from geometry | `python -B tools\commissioning\envelopes.py` | Estimates only; see below. |
 | Route draft | `python -B tools\routes\generate.py [--write]` | Regenerate when ports change. |
 | UI screenshot (the one Simulator window, all eight tabs) | `python -B ..\warehouse.ui\tools\shoot.py tools\ui\sim_window.py OUT.png --enable omni.pip.compute` | Private Kit with a heartbeat watchdog (`--idle 25`, `--startup 60`). The harness uses sample WMS/FMS data. `shoot_live.py` (backend venv python, PostgreSQL running) shows the real WMS page against the real API. |
