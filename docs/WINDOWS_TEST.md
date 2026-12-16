@@ -199,7 +199,7 @@ inbound → Stingray) and 1 trolley with the two retail orders (AMR_03, sorting 
    summary, instead of running on to the time limit.
 
 The Python is the backend's only because it has `psycopg` and reads the database password from the backend's `.env`; the storefront app
-itself is not started. Vehicles cruise at 2.0 m/s (`--speed`; the scene default is 1.5, the forklift gate limit 2.25). It takes
+itself is not started. AMRs cruise at 3.0 m/s (`--speed`) and forklifts at 2.5 m/s (`--forklift-speed`; their command gate allows 3.0); reversing stays at 0.5 m/s. It takes
 about 50 minutes on the workstation (2026-12-17: one carton was still short of shipping at 45 min): the forklifts have three pallet moves between them, and the scene runs at about 0.3× real time. `--minutes 75` is only the give-up limit; a run that finishes stops at once.
 
 **What it writes** in the evidence folder: `brief.txt` (the one screen to send), `dryrun.jsonl` (every ~5 s: poses, jobs, gates, stacks,

@@ -10,6 +10,8 @@ from .fleet_traffic import TRACKING_MARGIN, DirectionConflict, FleetTraffic, cor
 # The worker refuses a grant whose path starts further than this from the robot (fleet_worker XY_TOLERANCE), and that refusal
 # interlocks the fleet. A waiting vehicle that slid further (parked Carters slide, dry runs 11, 12 and after WS.5) is planned again.
 GRANT_START_TOLERANCE = 0.25
+TRIM_METRES = 3.0  # how far a vehicle drives between cutting its grant down to what lies ahead
+TRIM_WINDOW = 400  # path points searched ahead of the last position for the vehicle's progress (Nav2 paths: about 5 cm apart)
 
 
 @dataclass
@@ -25,6 +27,8 @@ class Movement:
     points: list | None = None
     proposal: tuple | None = None
     granted: list | None = None  # the path the current grant was given for; a path planned again on the way replaces `points` first
+    passed: int = 0  # how far along `granted` the vehicle has come (an index, never back)
+    trimmed_at: tuple | None = None  # where the grant was last cut down to what lies ahead
     released: bool = False
     placed: bool = False  # the ledger accepted the placement at the destination
     retry_at: float = 0
@@ -218,6 +222,25 @@ class FleetOperations:
         else:
             raise ValueError(f"Unexpected worker event {kind!r} in {j.state}")
 
+    def _trim(self, j, field, zones):
+        """Give back the corridor the vehicle has already driven: every TRIM_METRES its grant is cut down to the cells of the granted path
+        still ahead plus its own body, and the zones those touch. A grant only shrinks. A whole trip used to stay reserved until arrival
+        (Mac fleet runs 2026-12-17: 604 vehicle-seconds of 584 s spent waiting for another vehicle's corridor)."""
+        xy = field[j.vehicle][0]
+        if j.trimmed_at is not None and math.dist(xy, j.trimmed_at) < TRIM_METRES:
+            return
+        window = j.granted[j.passed:j.passed + TRIM_WINDOW]  # forward only: a path that comes back past here keeps its later part
+        j.passed += min(range(len(window)), key=lambda i: math.dist(window[i], xy))
+        j.trimmed_at = xy
+        try:
+            ahead, touched = self.traffic.proposal(j.granted[j.passed:], j.radius, zones)
+        except (DirectionConflict, ValueError):
+            return  # keep the grant as it is
+        granted, held = self.traffic.grants[j.vehicle]
+        body = corridor([xy], j.radius)
+        here = {z.name for z in zones if z.intersects(xy, xy, j.radius)}
+        self.traffic.grants[j.vehicle] = granted & (ahead | body), {z for z in held if z in touched or z in here}
+
     def _in_the_way(self, j, field, zones):
         cells, touched = j.proposal
         return self.traffic.standing_on(j.vehicle, cells, field, [z for z in zones if z.name in touched], j.points)
@@ -258,6 +281,8 @@ class FleetOperations:
                         break
                 if not j.worker or not field:
                     continue
+                if j.vehicle in self.traffic.grants and j.state == "Moving" and j.granted:
+                    self._trim(j, field, zones)
                 if j.vehicle in self.traffic.grants and j.state in ("Planning", "Waiting", "Moving"):
                     occupied = corridor([field[j.vehicle][0]], j.radius)
                     granted, held = self.traffic.grants[j.vehicle]
@@ -286,7 +311,7 @@ class FleetOperations:
                                     else self.traffic.reserve(j.vehicle, j.points, field, zones, j.proposal))
                     if j.proposal is not None and not j.detail:
                         j.worker.send("grant")
-                        j.granted = j.points
+                        j.granted, j.passed, j.trimmed_at = j.points, 0, tuple(j.points[0])  # first trim after TRIM_METRES
                         j.state = "Moving"
                         j.detail = "Following granted path to " + ("source" if j.index == 0 else "destination")
                     elif j.attempts < 3 and self.clock() >= j.retry_at:

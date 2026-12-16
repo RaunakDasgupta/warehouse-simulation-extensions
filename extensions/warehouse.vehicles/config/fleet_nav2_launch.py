@@ -245,8 +245,8 @@ def main():
     folder = Path(__file__).parent
     if not VEHICLE.fullmatch(args.vehicle):
         parser.error("--vehicle must be a lowercase ROS namespace such as agv_01")
-    if not 0.2 <= args.speed <= 2.25:
-        parser.error("--speed must be 0.2-2.25 m/s (the forklift command gate rejects more)")
+    if not 0.2 <= args.speed <= 3.0:
+        parser.error("--speed must be 0.2-3.0 m/s (AMRs; the forklift command gate rejects more than 3.0)")
     if not Path(args.map).is_file() or not 0 < args.radius < 10:
         parser.error("Provide an existing map.yaml and a positive vehicle radius below 10 m")
     namespace = "/" + args.vehicle

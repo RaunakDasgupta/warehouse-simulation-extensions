@@ -5,6 +5,9 @@ import math
 
 from .shared import load
 
+
+FORKLIFT_LIMIT = 3.0  # m/s; forklifts cruise at 2.5 (2026-12-17), the rest is room for the controller's overshoot
+
 physics = load("physics")
 REAR_RADIUS, WHEELBASE, MAX_STEERING = physics.REAR_RADIUS, physics.WHEELBASE, physics.MAX_STEERING
 wheel_command = physics.rear_drive
@@ -27,8 +30,8 @@ class CommandGate:
                 raise ValueError("ROS velocity commands must be finite")
             if any(abs(v) > 1e-8 for v in (*linear[1:], *angular[:2])):
                 raise ValueError("Forklift commands support only linear.x and angular.z")
-            if abs(linear[0]) > 2.25:
-                raise ValueError("ROS command exceeds the 2.25 m/s forklift limit")
+            if abs(linear[0]) > FORKLIFT_LIMIT:
+                raise ValueError(f"ROS command exceeds the {FORKLIFT_LIMIT} m/s forklift limit")
             velocity, yaw_rate = linear[0], angular[2]
             if abs(velocity) < 0.03 and abs(yaw_rate) < 0.03:
                 velocity, yaw_rate = 0.0, 0.0

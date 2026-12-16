@@ -28,6 +28,17 @@ def _map_path(stage):
     return str(path)
 
 
+FORKLIFT_LIMIT = 3.0  # m/s, as the forklift command gate (control.FORKLIFT_LIMIT)
+
+
+def speed_for(role, cruise, forklift):
+    """A vehicle's Nav2 cruise speed: forklifts their own (else the AMRs', capped at what their command gate accepts), the rest `cruise`."""
+    cruise = cruise or 1.5
+    if role != "pallet":
+        return cruise
+    return min(forklift or cruise, FORKLIFT_LIMIT)
+
+
 def spec_for(stage, vehicle_id):
     record = stage.GetPrimAtPath(f"{ROOT}/{vehicle_id}")
     if not record:

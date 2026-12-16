@@ -1,6 +1,6 @@
 """Dry run launcher: a full order-to-dispatch run in the real Isaac Sim app, with Nav2 and ROS 2, against a disposable database.
 
-    C:\\storefront\\backend\\venv\\Scripts\\python.exe -B tools\\dryrun\\run.py --out DIR [--retail 2 --bulk 1 --replenish 2 --trolley 2] [--minutes 75] [--speed 2.0] [--render off]
+    C:\\storefront\\backend\\venv\\Scripts\\python.exe -B tools\\dryrun\\run.py --out DIR [--retail 2 --bulk 1 --replenish 2 --trolley 2] [--minutes 75] [--speed 3.0 --forklift-speed 2.5] [--render off]
 
 Needs: PostgreSQL running, the Zenoh router running (pixi run zenoh), Isaac Sim closed. Makes a scratch UTF-8 database on the local
 PostgreSQL (credentials from the storefront backend's .env); the extensions run the warehouse ledger in it (WAREHOUSE_LEDGER_URL) and
@@ -82,7 +82,8 @@ def main():
     parser.add_argument("--probe", action="store_true", help="sample Nav2 discovery and cmd_vel from a fresh ROS process after Start")
     parser.add_argument("--render", choices=("on", "off", "headless"), default="off",
                         help="on: normal viewport; off: window and panels, viewport not drawn; headless: no window at all")
-    parser.add_argument("--speed", type=float, default=2.0, help="fleet cruise speed, m/s (scene default 1.5, gate limit 2.25)")
+    parser.add_argument("--speed", type=float, default=3.0, help="AMR cruise speed, m/s (scene default 1.5)")
+    parser.add_argument("--forklift-speed", type=float, default=2.5, help="forklift cruise speed, m/s (command gate limit 3.0)")
     # 900: a laptop was still loading the scene's materials 386 s after launch and was stopped at 480 s (2026-12-17)
     parser.add_argument("--startup", type=int, default=900, help="seconds Isaac may take before the driver reports in")
     # 300: commissioning three Carters blocks Isaac's main thread (no heartbeat) for 90-115 s on the workstation (dry run 15)
@@ -147,7 +148,7 @@ def launch(args, settings, extra_env, log, heartbeat):
                "--ext-folder", str(EXTS), "--enable", "omni.pip.compute", "--enable", "warehouse.simulator", *settings,
                # the FMS seeds its demo replenishments only if the ledger has no work yet: here the driver asks for them at Start
                "--/exts/warehouse.fms/demoReplenish=0",
-               f"--/exts/warehouse.vehicles/cruiseSpeed={args.speed}",
+               f"--/exts/warehouse.vehicles/cruiseSpeed={args.speed}", f"--/exts/warehouse.vehicles/forkliftSpeed={args.forklift_speed}",
                "--exec", str(HERE / "driver.py")] + (["--no-window"] if args.render == "headless" else [])
     env = dict(os.environ, DRYRUN_OUT=str(log), DRYRUN_SECONDS=str(args.minutes * 60), SHOT_HEARTBEAT=str(heartbeat),
                DRYRUN_PIXI=str(PIXI), DRYRUN_RENDER=args.render, DRYRUN_REPLENISH=str(args.replenish), DRYRUN_PROBE="1" if args.probe else "",

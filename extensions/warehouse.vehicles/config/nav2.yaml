@@ -62,7 +62,8 @@ controller_server:
       stateful: true
     cusp_checker:  # where the FMS worker changes direction mid-path: position only, the next piece is planned from the real heading
       plugin: nav2_controller::SimpleGoalChecker
-      xy_goal_tolerance: 0.4
+      # within the worker's start tolerance (0.25 m): at 0.4 a forklift stopped 0.46 m short and drove the next piece off its corridor
+      xy_goal_tolerance: 0.2
       yaw_goal_tolerance: 3.15
       stateful: true
     progress_checker:

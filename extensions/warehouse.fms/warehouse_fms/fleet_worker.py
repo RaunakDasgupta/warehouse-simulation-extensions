@@ -553,7 +553,7 @@ class Navigation:
             request = FollowPath.Goal()
             request.path = path if len(pieces) == 1 else type(path)(header=path.header, poses=path.poses[first:last + 1])
             request.controller_id = "FollowPath"
-            request.goal_checker_id = "goal_checker" if len(pieces) == 1 or (replanned and stub) else "cusp_checker"  # 0.4 m would end a stub at once
+            request.goal_checker_id = "goal_checker" if len(pieces) == 1 or (replanned and stub) else "cusp_checker"  # the cusp tolerance could end a stub at once
             stalled = None
             (ax, ay), (bx, by) = xy(request.path)[0], xy(request.path)[-1]
             print(f"drive {sum(piece_lengths(xy(request.path))):.1f} m ({ax:.1f}, {ay:.1f}) -> ({bx:.1f}, {by:.1f}), "
