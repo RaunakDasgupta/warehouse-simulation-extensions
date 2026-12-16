@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS bays (sku TEXT NOT NULL, system_id TEXT NOT NULL, loc
 CREATE TABLE IF NOT EXISTS items (sku TEXT PRIMARY KEY, name TEXT, channel TEXT, quarantined INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS outbox (id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, kind TEXT NOT NULL, code TEXT NOT NULL,
     body JSONB, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), sent_at TIMESTAMPTZ);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE INDEX IF NOT EXISTS journey_code ON journey (code);
 CREATE INDEX IF NOT EXISTS missions_load ON missions (load_id);
 CREATE INDEX IF NOT EXISTS loads_order ON loads (order_code);
@@ -216,8 +217,8 @@ class Ledger:
                 for line in lines:
                     self._db.execute("INSERT INTO items (sku, name, channel) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
                                      (line["sku"], line["name"], row.get("channel", "retail")))
-                if commitment == "open":
-                    self._plan(self._order(code))
+                if commitment == "open" and not int(row.get("step") or 0):  # an order already under way before the ledger knew it
+                    self._plan(self._order(code))                            # (history from the shop) gets no new work
             else:
                 if int(row.get("version") or 0) < order["version"]:
                     return self._order_out(order)
@@ -271,6 +272,30 @@ class Ledger:
     def sent(self, outbox_id: int) -> None:
         with self._tx():
             self._set("outbox", "id", outbox_id, sent_at=_now())
+
+    def mark_committed(self, code: str) -> dict:
+        """The shop accepted the commit (the order sync asked it first): no longer cancellable, nothing left to tell."""
+        with self._tx():
+            order = self._order(code)
+            if order["commitment"] in ("cancelling", "cancelled"):
+                raise ConflictError(f"{order['code']} is {order['commitment']}: do not pick it up.")
+            self._set("orders", "code", order["code"], commitment="committed")
+            self._db.execute("UPDATE outbox SET sent_at = %s WHERE kind = 'commit' AND code = %s AND sent_at IS NULL", (_now(), order["code"]))
+            return self._order_out(self._order(code))
+
+    def note(self, code: str, event: str, **detail) -> None:
+        """A line in the journey (for example the shop refusing a message)."""
+        with self._tx():
+            self._log(code, event, **detail)
+
+    def get_meta(self, key: str) -> str | None:
+        with self._tx():
+            row = self._one("SELECT value FROM meta WHERE key = %s", key)
+            return row["value"] if row else None
+
+    def set_meta(self, key: str, value: str | None) -> None:
+        with self._tx():
+            self._db.execute("INSERT INTO meta VALUES (%s, %s) ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, value))
 
     def load_inventory(self, rows: list[dict]) -> int:
         """Bay stock from the inventory file: sku, name, systemId, locationId, quantity, status. Replaces what was there."""
