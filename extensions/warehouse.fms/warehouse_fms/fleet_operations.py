@@ -5,7 +5,7 @@ import math
 from queue import Empty
 import time
 
-from .fleet_traffic import DirectionConflict, FleetTraffic, corridor
+from .fleet_traffic import TRACKING_MARGIN, DirectionConflict, FleetTraffic, corridor, leaves, started_in
 
 # The worker refuses a grant whose path starts further than this from the robot (fleet_worker XY_TOLERANCE), and that refusal
 # interlocks the fleet. A waiting vehicle that slid further (parked Carters slide, dry runs 11, 12 and after WS.5) is planned again.
@@ -24,6 +24,7 @@ class Movement:
     detail: str = ""
     points: list | None = None
     proposal: tuple | None = None
+    granted: list | None = None  # the path the current grant was given for; a path planned again on the way replaces `points` first
     released: bool = False
     placed: bool = False  # the ledger accepted the placement at the destination
     retry_at: float = 0
@@ -219,7 +220,7 @@ class FleetOperations:
 
     def _in_the_way(self, j, field, zones):
         cells, touched = j.proposal
-        return self.traffic.standing_on(j.vehicle, cells, field, [z for z in zones if z.name in touched])
+        return self.traffic.standing_on(j.vehicle, cells, field, [z for z in zones if z.name in touched], j.points)
 
     def _turns(self, field, zones):
         """The order in which jobs get their path: first those already on their way, then the longest wait. A vehicle standing in another
@@ -265,8 +266,10 @@ class FleetOperations:
                         self.interlock(j, f"Chassis left the granted corridor: {_off_path(xy, j.points):.2f} m from its path at "
                                           f"({xy[0]:.2f}, {xy[1]:.2f})")
                     for peer, (xy, size) in field.items():
-                        if peer != j.vehicle and (not granted.isdisjoint(corridor([xy], size))
-                                                  or any(z.name in held and z.intersects(xy, xy, size) for z in zones)):
+                        if peer != j.vehicle and not (j.granted and leaves(j.granted, j.radius + TRACKING_MARGIN, xy, size)) and (
+                                not granted.isdisjoint(corridor([xy], size))
+                                                  or any(z.name in held and z.intersects(xy, xy, size) and not started_in(z, j.granted, j.radius)
+                                                         for z in zones)):
                             self.interlock(j, f"{peer} entered the reserved corridor or junction")
                             break
                 if j.state == "Waiting" and j.index == 1 and not j.released:
@@ -283,6 +286,7 @@ class FleetOperations:
                                     else self.traffic.reserve(j.vehicle, j.points, field, zones, j.proposal))
                     if j.proposal is not None and not j.detail:
                         j.worker.send("grant")
+                        j.granted = j.points
                         j.state = "Moving"
                         j.detail = "Following granted path to " + ("source" if j.index == 0 else "destination")
                     elif j.attempts < 3 and self.clock() >= j.retry_at:

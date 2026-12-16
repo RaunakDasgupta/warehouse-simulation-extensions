@@ -41,6 +41,24 @@ def chassis_position(record):
     return x, y
 
 
+def chassis_heading(stage, vehicle):
+    """The chassis' heading in radians from PhysX (the frame its odometry publishes as base_link), or None when it cannot be read."""
+    from omni.physx import get_physx_interface
+
+    record = stage.GetPrimAtPath(f"{VEHICLES}/{vehicle}") if stage else None
+    targets = record.GetRelationship("warehouse:robot").GetTargets() if record else []
+    if len(targets) != 1:
+        return None
+    chassis = targets[0].AppendChild("Chassis" if VEHICLE_ROLES[vehicle] == "pallet" else "chassis_link")
+    pose = get_physx_interface().get_rigidbody_transformation(str(chassis))
+    rotation = pose.get("rotation") if pose and pose.get("ret_val") else None
+    if rotation is None or len(rotation) != 4:
+        return None
+    x, y, z, w = (float(v) for v in rotation)
+    heading = math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+    return heading if math.isfinite(heading) else None
+
+
 def live_field(stage):
     from pxr import UsdGeom
     scale = UsdGeom.GetStageMetersPerUnit(stage)

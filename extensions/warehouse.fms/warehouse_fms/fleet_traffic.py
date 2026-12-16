@@ -7,6 +7,10 @@ import math
 
 CELL = 0.5
 TRACKING_MARGIN = 0.6
+# A grant keeps this much more room from other vehicles than the intrusion check that interlocks (fleet_operations.poll): a parked
+# vehicle that creeps (Nova Carters slide with a zero command) must move this far before it trips a grant (Mac fleet run 2026-12-17)
+CREEP_MARGIN = CELL
+ESCAPE_METRES = 2.0  # a path may start next to a parked vehicle if, this far along, it has left it without coming any closer
 
 
 class DirectionConflict(ValueError):
@@ -48,6 +52,35 @@ def corridor(points, radius):
             cells.add((math.floor((previous[0]+dx*i/count)/CELL), math.floor((previous[1]+dy*i/count)/CELL)))
         previous = current
     return {(x+i, y+j) for x, y in cells for i, j in offsets}
+
+
+def leaves(points, padded, xy, size):
+    """True when a path starting next to a vehicle only moves away from it: every point within reach of the vehicle is no closer to it
+    than the start and lies in the path's first ESCAPE_METRES. Two vehicles parked closer than their padded envelopes otherwise block
+    every path either plans, at its very first cells (Mac fleet run 2026-12-16: AMR_01 and AMR_02 1.8 m apart, neither ever granted)."""
+    reach = padded + size + 2 * CELL
+    start = math.dist(points[0], xy)
+    if start >= reach:
+        return False  # not next to the start: the ordinary test applies
+    travelled, previous = 0.0, points[0]
+    for current in points:
+        distance = math.dist(previous, current)
+        count = max(1, math.ceil(distance / (CELL / 2)))
+        for i in range(1, count + 1):  # between sparse samples too
+            p = (previous[0] + (current[0] - previous[0]) * i / count, previous[1] + (current[1] - previous[1]) * i / count)
+            along = travelled + distance * i / count
+            gap = math.dist(p, xy)
+            if gap < reach and (gap < start - 0.05 or along > ESCAPE_METRES):
+                return False
+        travelled += distance
+        previous = current
+    return True
+
+
+def started_in(zone, points, radius):
+    """The path starts inside this zone: another vehicle already in it does not keep this one from leaving (Mac fleet run 2026-12-17:
+    AGV_02 and AMR_01 both in OutboundThroat, each waiting for the other to clear it). The zone stops vehicles entering it."""
+    return bool(points) and zone.intersects(points[0], points[0], radius)
 
 
 @dataclass(frozen=True)
@@ -110,19 +143,25 @@ class FleetTraffic:
                 return f"Waiting for {other}'s travel corridor"
         for other, (xy, size) in field.items():
             if other != robot:
-                if not cells.isdisjoint(corridor([xy], size)):
+                if leaves(points, radius + TRACKING_MARGIN, xy, size):
+                    continue  # this one drives away from it; the poll's corridor check applies the same rule
+                if not cells.isdisjoint(corridor([xy], size + CREEP_MARGIN)):
                     return f"Waiting for {other} to clear the path"
                 for zone in zones:
-                    if zone.name in touched and zone.intersects(xy, xy, size):
+                    if zone.name in touched and zone.intersects(xy, xy, size) and not started_in(zone, points, radius):
                         return f"Waiting for {other} to clear {zone.name}"
         self.grants[robot] = cells, touched
         return ""
 
     @staticmethod
-    def standing_on(robot, cells, field, zones=()):
-        """The other vehicles whose body is on these cells (or in these zones) now, whatever else holds the path."""
-        return [other for other, (xy, size) in field.items() if other != robot and (
-            not cells.isdisjoint(corridor([xy], size)) or any(z.intersects(xy, xy, size) for z in zones))]
+    def standing_on(robot, cells, field, zones=(), points=None):
+        """The other vehicles whose body is on these cells (or in these zones) now, whatever else holds the path. With the path's points,
+        a vehicle the path only drives away from does not count (as in `reserve`)."""
+        padded = field[robot][1] + TRACKING_MARGIN if points and robot in field else None
+        zones = [z for z in zones if not (padded is not None and started_in(z, points, field[robot][1]))]
+        return [other for other, (xy, size) in field.items() if other != robot
+                and not (padded is not None and leaves(points, padded, xy, size)) and (
+                    not cells.isdisjoint(corridor([xy], size + CREEP_MARGIN)) or any(z.intersects(xy, xy, size) for z in zones))]
 
     @staticmethod
     def conflict(one, other):

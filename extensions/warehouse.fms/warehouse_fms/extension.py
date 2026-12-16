@@ -15,7 +15,7 @@ from . import route_network as rn
 from . import auto_dispatch, load_carry, yield_spot
 from .battery import BatteryBank
 from .fleet_operations import FleetOperations
-from .fleet_scene import RouteMap, chassis_position, live_field, traffic_zones
+from .fleet_scene import RouteMap, chassis_heading, chassis_position, live_field, traffic_zones
 from .fleet_traffic import Zone
 from .route_preflight import FLEET, MISSIONS, ROUTES, VEHICLES, VEHICLE_ROLES, preflight_route
 
@@ -639,15 +639,28 @@ class WarehouseFmsExtension(omni.ext.IExt):
             xy, radius = field[blocker]
             avoid = [(other.points, other.radius) for other in self.ops.active if other.points]
             others = [(position, size) for vehicle, (position, size) in field.items() if vehicle != blocker]
-            last = self.ops.jobs.get(blocker)  # where it parked, so which way it faces
-            q = last.plan["goals"][-1]["orientation"] if last and VEHICLE_ROLES[blocker] == "pallet" else None
-            spot = yield_spot.aside_spot(xy, radius, avoid, others, space, steer=2 * math.atan2(q[2], q[3]) if q else None)
+            spot = yield_spot.aside_spot(xy, radius, avoid, others, space, steer=self._step_aside_heading(blocker))
             if spot is None:
                 self.auto_note = f"{blocker} blocks {job.vehicle} but no free place was found to step aside to"
                 return
             self.ops.start(blocker, YIELD + blocker, self._yield_plan(blocker, spot), field)
             self.auto_note = f"{blocker} steps aside for {job.vehicle}"
             return
+
+    def _step_aside_heading(self, vehicle):
+        """Which way a forklift (it cannot turn on the spot) really faces, for a step-aside it reaches in one arc. From PhysX; failing
+        that, its last goal if it got there. A job handed back or stopped never reached its goal (Mac fleet run 2026-12-17: AGV_01 was
+        sent the wrong way, looped and stalled). None for vehicles that turn on the spot, or when it is not known."""
+        if VEHICLE_ROLES.get(vehicle) != "pallet":
+            return None
+        heading = chassis_heading(self.stage, vehicle)
+        if heading is not None:
+            return heading
+        last = self.ops.jobs.get(vehicle)
+        if last is None or last.state not in ("Delivered to approach", "Finishing", "At destination"):
+            return None
+        q = last.plan["goals"][-1]["orientation"]
+        return 2 * math.atan2(q[2], q[3])
 
     def _hand_back(self, now, field):
         """Two waiting vehicles, each parked on the other's path, would wait for each other for good (dry run 2026-12-16): the one whose
