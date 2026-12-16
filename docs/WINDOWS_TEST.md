@@ -209,7 +209,7 @@ and `stopped.txt` or `power.txt` when the watchdog stopped Isaac or the PC was o
 **Pass** (`dryrun-summary.json`): `"finished": true` and `"problems": []`. Finished means every load reached `at_shipping` and every
 transport left `requested`.
 
-**If it does not finish,** send `brief.txt` (a photo is enough). For an older run: `python tools\dryrun\brief.py C:\evidence\<folder>`.
+**Send `brief.txt` after every run, one photo per page.** It is laid out for photos: each page starts with `===== page n/N`, fits one screen and no line runs off the right. Page 1 opens with the VERDICT (pass or fail, the first problem, where every load ended and what each vehicle did); if that page says PASS, the photo of page 1 is enough. For an older run: `python tools\dryrun\brief.py C:\evidence\<folder>`.
 
 | In the brief or PowerShell | Meaning | Do |
 |---|---|---|

@@ -7,9 +7,11 @@ changes, gate refusals, failures with their last Nav2 lines, the cmd_vel probe a
 import json
 import math
 import sys
+import textwrap
 from pathlib import Path
 
 WIDTH = 190
+PAGE_WIDTH, PAGE_LINES = 160, 45  # photographed from the workstation screen: one page per photo, nothing cut off at the right
 
 
 def cut(text, width=WIDTH):
@@ -127,7 +129,7 @@ def brief(folder):
         elif r.get("kind") == "collision_risk":
             say(f"COLLISION RISK {r['t']}: {r.get('vehicles') or r.get('vehicle')} {r.get('reason', '')}")
     if summary and summary.get("problems"):
-        say("PROBLEMS " + cut("; ".join(" ".join(map(str, p)) for p in summary["problems"]), 400))
+        say("PROBLEMS " + "; ".join(" ".join(map(str, p)) for p in summary["problems"]))
 
     if ticks:
         last = ticks[-1]
@@ -145,9 +147,15 @@ def brief(folder):
                     say(f"PROBE {r['label']} t={sample.get('t')}: cmd_vel [msgs, max gap s, s since last] {json.dumps(sample['cmd_vel'])}"
                         f" | services ready s {json.dumps(sample.get('services_ready'))}")
 
-    for r in records:
-        if r.get("kind") == "floor":  # chassis height and the colliders under each vehicle
-            say(f"FLOOR {r['label']}: " + cut("; ".join(f"{v} {json.dumps(x)}" for v, x in r["vehicles"].items()), 600))
+    floors = [r for r in records if r.get("kind") == "floor"]
+    def on_floor(x):
+        return isinstance(x, list) and isinstance(x[1], list) and x[1] and "Refrence_plane" in str(x[1][0]) and abs(x[0] - x[1][0][1]) < 0.05
+    odd = [(r["label"], {v: x for v, x in r["vehicles"].items() if not on_floor(x)}) for r in floors]
+    if floors and not any(rows for _, rows in odd):  # chassis height and the colliders under each vehicle: one line when all is well
+        say("FLOOR ok: every vehicle on /World/Refrence_plane at Start and at the end")
+    for label, rows in odd:
+        if rows:
+            say(f"FLOOR {label}: " + "; ".join(f"{v} {json.dumps(x)}" for v, x in rows.items()))
 
     if summary and summary.get("amr_frame_jump"):  # above 0.067 m in one frame no AMR drives: a teleport or solver kick
         say("AMR largest one-frame move [m, at t]: " + json.dumps(summary["amr_frame_jump"]))
@@ -159,9 +167,9 @@ def brief(folder):
                            if isinstance(x, dict) else str(x)) for v, x in rows.items()), 400))
             first = next((x for x in rows.values() if isinstance(x, dict)), None)
             if first and r["label"] == "after Start":
-                say("  friction " + cut(json.dumps({w: g[2] for w, g in first["wheels"].items()}), 300))
-                say("  joints [type, stiffness, damping, max force, joint friction] " + cut(json.dumps(first["joints"]), 300))
-                say("  mass kg " + cut(json.dumps(first["mass"]), 200))
+                say("  friction " + json.dumps({w: g[2] for w, g in first["wheels"].items()}))
+                say("  joints [type, stiffness, damping, max force, joint friction] " + json.dumps(first["joints"]))
+                say("  mass kg " + json.dumps(first["mass"]))
 
     log = folder / "isaac.log"
     if log.exists():
@@ -176,6 +184,43 @@ def brief(folder):
             say(f"  last {min(8, len(crash))} of {len(crash)} error/crash lines:" if crash else "  no error or crash lines; last lines:")
             for line in (crash or lines)[-8:]:
                 say("    " + cut(line, 200))
+    return paged(verdict(records, ticks, summary) + out)
+
+
+def verdict(records, ticks, summary):
+    """The first page in brief: pass or fail, the first problem, where every load ended and what each vehicle did."""
+    problems = (summary or {}).get("problems") or [[r["vehicle"], r["state"], r.get("detail", "")] for r in records if r.get("kind") == "failure"]
+    lines = ["VERDICT " + ("PASS" if summary and summary.get("finished") and not problems else "FAIL")
+             + ("" if summary else " (run stopped early, no summary)")
+             + (" | first problem: " + " ".join(map(str, problems[0])) if problems else "")]
+    last = ticks[-1] if ticks else {}
+    loads = "; ".join(f"{k} {v[0]}" + (f" at {v[1]}" if v[1] else "") for k, v in (last.get("loads") or {}).items())
+    moves = "; ".join(f"{k} {v}" for k, v in (last.get("transports") or {}).items())
+    lines.append(f"  loads: {loads or 'none'} | transports: {moves or 'none'}")
+    jobs = [r for r in records if r.get("kind") == "job"]
+    for vehicle in sorted({v for t in ticks for v in (t.get("poses") or {})}):
+        mine = [r for r in jobs if r["vehicle"] == vehicle]
+        done = sorted({r["load"] for r in mine if r["state"] == "Delivered to approach" and not str(r["load"]).startswith("YIELD_")})
+        poses = [t["poses"][vehicle] for t in ticks if vehicle in (t.get("poses") or {})]
+        metres = sum(math.dist(a, b) for a, b in zip(poses, poses[1:]))
+        end = (last.get("jobs") or {}).get(vehicle)
+        work = {r["load"] for r in mine if not str(r["load"]).startswith("YIELD_")}
+        aside = sum(1 for r in mine if str(r["load"]).startswith("YIELD_") and r["state"] == "Delivered to approach")
+        lines.append(f"  {vehicle}: {len(work)} jobs, done {', '.join(done) or 'none'}" + (f", stepped aside {aside}x" if aside else "")
+                     + f" | {metres:.0f} m | last: " + (f"{end[0]} {end[1]}" if end else "no job"))
+    return lines + [""]
+
+
+def paged(lines):
+    """Wrap long lines (indented continuation) and number the pages, so each photo of the screen holds one whole page."""
+    wrapped = []
+    for line in lines:
+        indent = " " * min(len(line) - len(line.lstrip()) + 4, 20)
+        wrapped += textwrap.wrap(line, PAGE_WIDTH, subsequent_indent=indent, break_on_hyphens=False, drop_whitespace=False) or [""]
+    pages = [wrapped[k:k + PAGE_LINES] for k in range(0, len(wrapped), PAGE_LINES)] or [[]]
+    out = []
+    for number, page in enumerate(pages, 1):
+        out += [f"===== page {number}/{len(pages)} " + "=" * 40] + page
     return "\n".join(out)
 
 
