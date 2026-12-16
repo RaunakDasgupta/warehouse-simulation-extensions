@@ -94,7 +94,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.missions, self.mission_sent, self.mission_future, self.mission_key = {}, set(), None, None
         self.slot_context = None
         self.stack_seen, self.pinned, self.waking = {}, None, {}
-        self.blocked_since, self.free_space = {}, None
+        self.blocked_since, self.free_space, self.hand_back_since = {}, None, {}
         self.worker_at = 0.0
         from warehouse_ui import hub
 
@@ -617,6 +617,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
                    for other in self.ops._in_the_way(job, field, self.zones) if other not in busy}  # its cells and the areas it crosses
         self.blocked_since = {key: self.blocked_since.get(key, now) for key in waiting}
         if not waiting or not field or not self._auto_live() or any(self._is_yield(j) for j in self.ops.active):
+            self._hand_back(now, field)
             return
         from forklift_nav2.fleet_control import commissioned_fleet_ids
 
@@ -645,6 +646,34 @@ class WarehouseFmsExtension(omni.ext.IExt):
             self.ops.start(blocker, YIELD + blocker, self._yield_plan(blocker, spot), field)
             self.auto_note = f"{blocker} steps aside for {job.vehicle}"
             return
+
+    def _hand_back(self, now, field):
+        """Two waiting vehicles, each parked on the other's path, would wait for each other for good (dry run 2026-12-16): the one whose
+        turn comes later gives its job back while it is still on the way to its source with no grant, so it is idle and steps aside; the
+        dispatcher sends the load again after the cooldown."""
+        if not field or not self._auto_live() or sum(j.state == "Waiting" and bool(j.proposal) for j in self.ops.active) < 2:
+            self.hand_back_since = {}
+            return
+        order = self.ops._turns(field, self.zones)
+        jobs = {j.vehicle: j for j in order}
+        pairs = {}  # (first, later): the later job, which stands on the first one's path while the first stands on its own
+        for rank, job in enumerate(order):
+            if job.state != "Waiting" or not job.proposal or self._is_yield(job):
+                continue
+            for blocker in self.ops._in_the_way(job, field, self.zones):
+                other = jobs.get(blocker)
+                if (other is not None and order.index(other) > rank and other.state == "Waiting" and other.index == 0 and other.proposal
+                        and not self._is_yield(other) and blocker not in self.ops.traffic.grants
+                        and job.vehicle in self.ops._in_the_way(other, field, self.zones)):
+                    pairs[(job.vehicle, blocker)] = other
+        self.hand_back_since = {key: self.hand_back_since.get(key, now) for key in pairs}
+        for (first, blocker), other in pairs.items():
+            if now - self.hand_back_since[(first, blocker)] >= YIELD_AFTER_SECONDS:
+                for kind in ("dispatch", "dispatch_transport"):
+                    self._hold((kind, other.load), now, YIELD_COOLDOWN_SECONDS)
+                self.ops.cancel(blocker)
+                self.auto_note = f"{blocker} gives {other.load} back to step aside for {first}"
+                return
 
     def _carry_loads(self):
         """Every frame a picked-up load rides on its vehicle; the ledger and the scene object keep the same load ID."""

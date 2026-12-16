@@ -165,7 +165,7 @@ class FleetOperations:
             j.worker = None
             if j.state == "Finishing" and e.get("code") == 0:
                 j.state = "Delivered to approach"
-            elif j.state not in ("Stopped", "Interlocked"):
+            elif j.state not in ("Stopped", "Interlocked", "Cancelled"):
                 self.interlock(j, f"Unexpected ROS worker exit {e.get('code')}: {j.detail}")
             return
         if j.state == "Interlocked":
@@ -174,6 +174,8 @@ class FleetOperations:
             message = str(e.get("message", "Unknown ROS failure"))
             if j.vehicle in self.traffic.grants:
                 self.interlock(j, message)
+            elif j.state == "Canceling":  # asked for, before any grant: the vehicle never moved for this job, so not a fault
+                j.state, j.detail = "Cancelled", message
             else:
                 j.state, j.detail = "Stopped", message
                 self._tell(j, message, "error")

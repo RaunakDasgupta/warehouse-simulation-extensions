@@ -36,7 +36,8 @@ def brief(folder):
     if summary:
         say(f"RUN {summary['seconds']} s wall | RTF {summary['rtf']} | finished {summary['finished']} | step {summary['max_step']}"
             f" (drive {summary['drive_step']}) | stall frames {summary['stall_frames']} | slowest frame {summary['slowest_frame']} s"
-            f" | collision risks {summary['collision_risks']}")
+            + (f" at {summary['slowest_frame_at']}" if summary.get("slowest_frame_at") is not None else "")
+            + f" | collision risks {summary['collision_risks']}")
     else:
         say(f"RUN no summary: the run stopped early; last record at {records[-1]['t'] if records else '?'} s")
         if (folder / "stopped.txt").exists():

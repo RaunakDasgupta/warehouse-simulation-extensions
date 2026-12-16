@@ -192,7 +192,8 @@ inbound → Stingray) and 1 trolley with the two retail orders (AMR_03, sorting 
    committed, as it would be with the shop.
 5. At Start the driver asks the ledger for the replenishments and the trolley, as an operator would with `ledger_cli.py`: they are the
    warehouse's own work, not the shop's, so the scenario file cannot ask for them.
-6. If a vehicle waits and nothing in the fleet moves for 4 minutes, the run stops with the problem `Stalled` and the waits in the
+6. Keeps Windows from sleeping until it ends (the screen may still turn off): a sleeping PC pauses Isaac.
+7. If a vehicle waits and nothing in the fleet moves for 4 minutes, the run stops with the problem `Stalled` and the waits in the
    summary, instead of running on to the time limit.
 
 The Python is the backend's only because it has `psycopg` and reads the database password from the backend's `.env`; the storefront app

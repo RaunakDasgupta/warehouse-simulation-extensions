@@ -36,7 +36,8 @@ def log(kind, **values):
         handle.write(json.dumps(row, default=str) + "\n")
 
 
-STEP = {"last": None, "max": 0.0, "drive": None, "drive_max": 0.0, "stall": 0, "stall_max": 0, "wall": None, "wall_max": 0.0}
+STEP = {"last": None, "max": 0.0, "drive": None, "drive_max": 0.0, "stall": 0, "stall_max": 0, "wall": None, "wall_max": 0.0,
+        "wall_at": None}
 
 
 def drive_clock():
@@ -63,7 +64,8 @@ async def frames(count):
         drive = drive_clock() if now is not None else None
         if now is not None and STEP["last"] is not None:
             STEP["max"] = max(STEP["max"], now - STEP["last"])
-            STEP["wall_max"] = max(STEP["wall_max"], wall - STEP["wall"])
+            if wall - STEP["wall"] > STEP["wall_max"]:  # when, so a long frame can be matched with the log (or the PC sleeping)
+                STEP["wall_max"], STEP["wall_at"] = wall - STEP["wall"], round(wall - START, 1)
             if drive is not None and STEP["drive"] is not None:
                 jump = drive - STEP["drive"]
                 STEP["stall"] = STEP["stall"] + 1 if jump == 0 else 0
@@ -258,7 +260,7 @@ def finished(shot):
     if not loads and not transports:
         return False
     done = all(state[0] == "at_shipping" for state in loads.values()) and all(s != "requested" for s in transports.values())
-    return done and not shot["jobs"] or (done and all(j[0] in ("Delivered to approach", "Cleared", "Stopped") for j in shot["jobs"].values()))
+    return done and not shot["jobs"] or (done and all(j[0] in ("Delivered to approach", "Cleared", "Stopped", "Cancelled") for j in shot["jobs"].values()))
 
 
 async def probe(label, seconds=45):
@@ -449,7 +451,7 @@ async def main():
     summary = {"seconds": round(time.monotonic() - START, 1), "problems": problems, "events": sum(1 for e in events if e["kind"] == "job"),
                "collision_risks": sum(1 for e in events if e["kind"] == "collision_risk"), "finished": any(e["kind"] == "finished" for e in events),
                "render": os.environ.get("DRYRUN_RENDER", "on"), "max_step": round(STEP["max"], 3), "drive_step": round(STEP["drive_max"], 3),
-               "stall_frames": STEP["stall_max"], "slowest_frame": round(STEP["wall_max"], 2),
+               "stall_frames": STEP["stall_max"], "slowest_frame": round(STEP["wall_max"], 2), "slowest_frame_at": STEP["wall_at"],
                # real-time factor since Start: simulated seconds per wall second (1.0 = real time)
                "rtf": round((timeline.get_current_time() - sim_started) / max(1e-6, time.monotonic() - START - started_at), 3)}
     log("floor", label="at the end", vehicles=floor_under())

@@ -54,6 +54,17 @@ def power(args, when):
             out.write(text + "\n")
 
 
+def keep_awake():
+    """Windows must not sleep during a run: a sleeping PC pauses Isaac and the watchdog alike (a 444 s frame, 2026-12-16). Holds until
+    this process exits; the screen may still turn off."""
+    try:
+        import ctypes
+
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    except (AttributeError, OSError):
+        pass  # not Windows
+
+
 def kill_tree(pid):
     subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
 
@@ -80,6 +91,7 @@ def main():
         stale.unlink(missing_ok=True)
     (args.out / "power.txt").unlink(missing_ok=True)
     power(args, "at the start")
+    keep_awake()
     pack, report = load_pack(), {}
     try:
         run(args, pack, report, log, heartbeat)
