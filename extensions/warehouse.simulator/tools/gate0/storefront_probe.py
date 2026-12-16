@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+from urllib.parse import urlencode
 import uuid
 
 import httpx
@@ -89,12 +90,12 @@ def probe_http(client, worker, report):
         require(response.status_code == status)
         return response.json() if response.content else None
 
-    sim_path = "/simulation/status"
+    sim_path = "/simulation/orders"  # the thin order API: the only /simulation routes the shop keeps (WS.5)
     report["health"] = request("GET", "/health", 200)
     require(report["health"] == {"status": "ok", "database": "up"})
     request("GET", sim_path, 401)
     request("GET", sim_path, 401, secrets.token_urlsafe(24))
-    request("GET", sim_path, 204, worker)
+    require(request("GET", sim_path, 200, worker)["orders"] == [])
     customer = request("POST", "/auth/register", 201, body={
         "name": "Gate Probe", "email": "gate@example.test", "password": secrets.token_urlsafe(24)})["token"]
     product = request("POST", "/products", 201, body={
@@ -106,14 +107,14 @@ def probe_http(client, worker, report):
         "paymentRef": ref, "shipping": {"fullName": "Gate Probe", "phone": "9876543210", "line1": "1 Test Road",
                                         "city": "Pune", "state": "Maharashtra", "pin": "411001"},
         "groups": [{"channel": "retail", "items": [{"id": product["id"], "qty": 1}]}]})
-    pending = request("GET", sim_path, 200, worker)
-    require(len(orders) == 1 and pending["orderId"] == orders[0]["id"] and pending["status"] == "pending")
-    claimed = request("GET", "/simulation/missions/next", 200, worker)
-    require(claimed == {**pending, "status": "mission_claimed"} and claimed["cartonId"])
-    read = request("GET", f"/simulation/missions/{claimed['missionId']}", 200, worker)
-    require(read == claimed)
-    request("GET", "/simulation/missions/next", 204, worker)
-    report["readback"] = {key: read[key] for key in ("orderId", "missionId", "cartonId", "status")}
+    feed = request("GET", sim_path, 200, worker)
+    require(len(orders) == 1 and [o["code"] for o in feed["orders"]] == [orders[0]["id"]] and not feed["orders"][0]["accepted"])
+    require(feed["orders"][0]["lines"] == [{"sku": "GATE-0", "name": "Probe", "qty": 1}])
+    accepted = request("POST", f"/simulation/orders/{orders[0]['id']}/accept", 200, worker)
+    require(accepted["accepted"] and accepted["commitment"] == "open")
+    again = request("GET", sim_path + "?" + urlencode({"since": feed["cursor"]}), 200, worker)["orders"]
+    require([o["code"] for o in again] == [orders[0]["id"]] and again[0]["accepted"] and again[0]["version"] > feed["orders"][0]["version"])
+    report["readback"] = {key: again[0][key] for key in ("code", "accepted", "commitment", "version")}
 
 
 def serve(backend, url, worker, report):

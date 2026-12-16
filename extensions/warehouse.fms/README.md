@@ -106,13 +106,12 @@ connection exists to confirm.
 ## Automatic operation
 
 With **Run the journeys automatically** ticked (default) and the run running with the timeline playing, the FMS runs the journeys itself.
-Every warehouse call goes, off the Kit thread, to the extensions' own ledger (warehouse.wms `service.py`, when `WAREHOUSE_LEDGER_URL` is
-set) or else to the storefront's `/simulation` API through the WMS client; the calls are the same either way:
+Every warehouse call goes, off the Kit thread, to the extensions' own ledger (warehouse.wms `service.py`; `WAREHOUSE_LEDGER_URL` must be
+set, or the FMS shows "The warehouse ledger is not set up"):
 
 - Once per run, if the run has no work, demo work is seeded (counts: `exts."warehouse.fms".demoRetail`, `demoBulk`, `demoReplenish`;
-  default 2, 1, 2). With the extensions' ledger only the replenishment pallets are made: orders come from the order source (the shop or
-  a scenario file). With the storefront, `POST /simulation/demo/seed` places the demo orders too.
-- Every 2 s it reads loads, slots and transports. A retail load whose mission is not claimed is claimed (`GET /simulation/missions/next?order=`),
+  default 2, 1, 2). Only the replenishment pallets are made: orders come from the order source (the shop or a scenario file).
+- Every 2 s it reads loads, slots and transports. A retail load whose mission is not claimed is claimed (the ledger's `claim_order`),
   the Simulator is asked to create the load at its source port, and the leg is queued (`auto_dispatch.plan_actions`, a pure function: spawn,
   dispatch, packing start and end, receipt, shipping dispatch, transport dispatch).
 - Handoffs: pickup is recorded when the vehicle is at the source port per the live chassis and the ledger holds that load there; placement
@@ -188,71 +187,14 @@ On `ValueError`, stop and correct the stage; do not use an earlier plan or
 fallback coordinates. Re-run after scene edits and before using a candidate.
 Candidates indicate role compatibility only, **not** availability, allocation,
 path feasibility, transfer, or arrival. Preflight sends no ROS goals, changes
-no mission state, and never starts the separate Carter worker.
+no mission state, and starts no ROS worker.
 
-## Single-mission Carter operator (ROS 2 Jazzy)
+## Single-mission Carter operator (retired)
 
-The worker is `warehouse.fms\warehouse_fms\carter_worker.py`. Run it as a
-**separate process**, not a Kit module. Start the Carter bridge and play the
-simulator timeline so it publishes `/clock`, TF and sensor data. In a separate
-Jazzy pixi shell with the Carter workspace overlay sourced, bring up Nav2
-against the **collected map of this scene**, not the default warehouse map:
-
-```text
-ros2 launch carter_navigation carter_navigation.launch.xml map:=<provided collected-map yaml>
-```
-
-Replace the placeholder with the absolute YAML path (quote the whole `map:=...`
-argument if needed). The simulator, worker and Nav2 must share a ROS domain.
-Use one worker per mission and exclusive control of this Carter; do not send
-concurrent RViz or other operator goals.
-
-Have the launcher set `WAREHOUSE_MISSION_TOKEN` and `WAREHOUSE_API_URL` in the
-child's environment (URL default: `http://localhost:8001/api/v1`). Do not put
-the bearer token on the command line. From the ROS environment:
-
-```text
-python -u "<absolute path to carter_worker.py>" <mission-id> "<absolute mission JSON path>"
-```
-
-Equivalently: `RosProcess(script_path, arguments=[str(mission_id), str(config_path)])`.
-Use an absolute script path; no extension installation or Kit `PYTHONPATH` is
-needed. Pass the absolute path to `warehouse.simulator\config\fulfillment_mission.json`
-for the supplied start and goal.
-Coordinates are map metres; `robot_start_yaw` and `nav2_goal_yaw` are radians.
-
-The worker polls **only** the named mission (180 s maximum). Once WMS returns
-`carton_ready`, it waits for Nav2, a seed subscriber and simulation time (60 s),
-publishes the configured start on `/initialpose`, and checks localization (45 s).
-It sends one `/navigate_to_pose` goal (10 s acceptance, 300 s execution). Only
-a successful action with no Nav2 error and fresh post-result `map -> base_link`
-TF (5 s) can publish `nav2_arrived`. Limits are 0.25 m planar distance,
-0.25 m height error and 0.25 rad wrapped yaw error. The single arrival PATCH sends
-`robotPose` as an object with `x`, `y`, and `z` keys: measured map X/Y and world Z
-(USD start Z plus the measured TF height change), never yaw.
-
-All deadlines use wall time even when simulation is paused. Failure after
-handoff reports `nav2_failed`; an interrupt or timeout with a pending goal
-requests cancellation of **that goal only** and waits for Nav2 to confirm it
-is terminal, not merely canceling. No goal or status is sent for a
-different mission. Exit codes: `0` confirmed arrival, `130` interrupted,
-`2` unconfirmed goal shutdown (inspect Nav2 before restarting; also used for CLI usage errors),
-otherwise nonzero. A transport failure is not proof a PATCH was rejected;
-inspect the durable mission before retrying.
-
-**Isaac shutdown protocol:** keep the child's stdin pipe open during navigation.
-Call `worker.send("cancel")` (`RosProcess` writes `{"command":"cancel"}` followed
-by a newline and flushes), write and flush a plain `cancel` line, or close the
-write end to signal EOF. Then **wait for the worker process to exit before
-calling `RosProcess.close()`**; keep the simulation clock and Nav2 running
-during cancellation. Ctrl-C works in an interactive console. Killing the job
-or losing communication with Nav2 cannot guarantee server-side cancellation.
-
-**Isolated tests:** from the extensions root, run `python -m pytest warehouse.fms\tests`.
-In the Jazzy pixi shell set `$env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'` first if
-the installed `launch_testing` plugin conflicts with pytest. ROS-specific tests
-use installed Jazzy message types and mocked graph/action endpoints; no live
-goals, ROS nodes or WMS writes are needed.
+The single-Carter Nav2 handoff (`carter_worker.py`) was retired in WS.5 (2026-12-16): it read and reported its mission over the
+storefront's old `/simulation` mission routes, which are gone: missions live in the extensions' own ledger. Nova Carters drive through Nav2 as fleet
+vehicles (AMR_01..03, `fleet_worker.py`). The Simulator's single-Carter demo still animates its mission inside Isaac; at the handoff it
+closes the mission as `mission_failed` with the reason.
 
 ## Converting a preflight pose in ROS (no action client)
 

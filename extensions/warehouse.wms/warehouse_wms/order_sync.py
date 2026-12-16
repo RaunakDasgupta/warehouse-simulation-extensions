@@ -33,6 +33,14 @@ class StorefrontOrders:
             raise RuntimeError("Storefront API URL is not configured")
         return page["orders"], page["cursor"]
 
+    @property
+    def inventory(self) -> list[dict]:
+        """The catalog's stock locations, read when a new ledger needs its bays (Warehouse.step seeds them once)."""
+        rows = self._request("GET", "/simulation/stock/locations")
+        if rows is None:
+            raise RuntimeError("Storefront API URL is not configured")
+        return rows
+
     def tell(self, kind: str, code: str, **body) -> Any:
         if kind == "stock_receipt":
             return self._request("POST", "/simulation/stock/receipts", {"receiptId": code, **body})

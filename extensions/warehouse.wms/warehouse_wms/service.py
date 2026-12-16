@@ -1,6 +1,6 @@
-"""One warehouse service per Kit process (plan WS.4): the ledger on PostgreSQL and the order sync. It is on when WAREHOUSE_LEDGER_URL
-is set; then the FMS, the Simulator, the station flow and the WMS views call it instead of the storefront's /simulation routes. Without
-it they keep calling the storefront as before. Kit-free apart from reading three settings when it is first needed.
+"""One warehouse service per Kit process (plan WS): the ledger on PostgreSQL and the order sync. The FMS, the Simulator, the station
+flow and the WMS views call it; WAREHOUSE_LEDGER_URL names the ledger's database. Without it there is no warehouse: `require` hands out
+a stand-in whose every call says what to set. Kit-free apart from reading two settings when it is first needed.
 
 Callers keep their WmsClient habits: a method the ledger has goes to the ledger, anything else (the shop's product and order lists,
 the inventory-sheet check) to the storefront client. One more rule lives here: a load leaves its source port only after the shop has
@@ -34,6 +34,14 @@ class Warehouse:
             self.sync.commit(order["code"])  # ConflictError when the customer's cancel came first: the load stays
         return self.ledger.slot_departure(port, load_id, vehicle, epoch)
 
+    def accept_transport(self, code: str, location: str):
+        """A trolley leaves only after the shop has committed every order on it (all or none), so a customer's cancel cannot slip in."""
+        transport = next((t for t in self.ledger.transports() if t["id"] == str(code).strip().upper()), None)
+        if transport is not None and transport["kind"] == "trolley" and transport["state"] == "requested":
+            for order_code in transport["orderIds"]:
+                self.sync.commit(order_code)  # ConflictError if a cancel came first: the trolley stays requested
+        return self.ledger.accept_transport(code, location)
+
     def step(self, now: float) -> dict:
         """One order-sync pass (worker thread). The first one also gives a new ledger the scenario's stock."""
         if not self._seeded:
@@ -64,6 +72,21 @@ def get(base_url: Callable[[], str]) -> Warehouse | None:
             ledger = Ledger(os.environ["WAREHOUSE_LEDGER_URL"])
             _service = Warehouse(ledger, OrderSync(ledger, source), client)
         return _service
+
+
+class Missing:
+    """The warehouse when WAREHOUSE_LEDGER_URL is not set: every call raises a RuntimeError naming it (callers already show those)."""
+
+    def __getattr__(self, name):
+        def unavailable(*_, **__):
+            raise RuntimeError("The warehouse ledger is not set up: set WAREHOUSE_LEDGER_URL to its PostgreSQL database "
+                               "(see docs/WINDOWS_TEST.md) and restart Isaac Sim")
+        return unavailable
+
+
+def require(base_url: Callable[[], str]) -> Warehouse | Missing:
+    """The warehouse service, or a stand-in that explains what is missing."""
+    return get(base_url) or Missing()
 
 
 def current() -> Warehouse | None:

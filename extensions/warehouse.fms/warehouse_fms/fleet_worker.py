@@ -13,9 +13,18 @@ import threading
 import time
 import uuid
 
-from carter_worker import GoalShutdownError, near_pose
 from authored_route import densify, poses, validate_routes
 from route_preflight import VEHICLE_ROLES
+
+
+class GoalShutdownError(RuntimeError):
+    """The server could not confirm that our goal is no longer active."""
+
+
+def near_pose(measured, target, distance, angle):
+    x, y, _, yaw = measured
+    return (math.hypot(x - target[0], y - target[1]) <= distance
+            and abs(math.remainder(yaw - target[3], math.tau)) <= angle)
 
 
 to_pose = runpy.run_path(str(Path(__file__).resolve().parents[1] / "warehouse_fms_ros.py"))[

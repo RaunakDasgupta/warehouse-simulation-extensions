@@ -35,7 +35,7 @@ Live faults are fixed one at a time: stop, fix, resume from there.
 | W2.7 | 24 Dec | 60-minute five-vehicle run with performance measurements | ≥ 100 legs, zero violations; RTF, VRAM, FMS p95 recorded |
 | W2.8 | 24 Dec | Acceptance evidence for sign-off | Pass, partial or fail for every scope row |
 
-## Warehouse state moves into the extensions (WS, owner 2026-12-16; not started)
+## Warehouse state moves into the extensions (WS, owner 2026-12-16; WS.1–WS.5 built, the WS.4 dry run not yet run)
 
 The storefront keeps orders, what the customer sees, cancellation, returns and sellable stock. Everything the warehouse does moves
 into the extensions. Today the shop's `/simulation` API (about 30 endpoints, `app/services/warehouse.py`, 811 lines, in the shop's

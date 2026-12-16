@@ -21,7 +21,6 @@ from app.models.user import User
 from app.schemas.order import Address, OrderCreate, OrderGroupIn, OrderLineIn
 from app.services import orders as order_service
 from app.services import products as product_service
-from app.services import warehouse
 from app.services.catalog_sheet import parse_sheet
 from app.services.readers import read_upload
 
@@ -110,6 +109,21 @@ def _place_demo_orders(db: Session, customers: list[User]) -> int:
     return placed
 
 
+def _place_bulk_demo_orders(db: Session, customer: User, count: int) -> int:
+    """One-unit orders of the best-stocked bulk product (a pallet each). Replenishments are the warehouse's own work now (its ledger)."""
+    product = db.scalar(select(Product).where(Product.channel == "bulk", Product.deleted_at.is_(None), Product.stock >= count)
+                        .order_by(Product.stock.desc(), Product.sku).limit(1))
+    if product is None:
+        return 0
+    for k in range(count):
+        payment = Payment(ref=f"PAY_DEMOBULK{k:02d}", user_id=customer.id, amount=product.price, currency="INR", status="succeeded", card_last4="4242")
+        db.add(payment)
+        db.commit()
+        order_service.create_orders(db, customer, OrderCreate(shipping=ADDRESSES[0], payment_ref=payment.ref,
+                                                              groups=[OrderGroupIn(channel="bulk", items=[OrderLineIn(id=product.id, qty=1)])]))
+    return count
+
+
 def seed_demo_data(db: Session) -> None:
     customer = _ensure_user(db, **DEMO_CUSTOMER)
     _ensure_employee(db, **DEMO_ADMIN)
@@ -120,7 +134,7 @@ def seed_demo_data(db: Session) -> None:
         log.info("Seeded %s products from %s", _import_sample_catalog(db), SAMPLE_SHEET.name)
     if db.scalar(select(func.count()).select_from(Order)) == 0:
         log.info("Seeded %s demo orders", _place_demo_orders(db, [customer, *others]))
-        warehouse.seed_demo(db, retail=0, bulk=2, replenishments=2)  # those orders are all cartons: this is the forklifts' work
+        _place_bulk_demo_orders(db, customer, 2)  # those orders are all cartons: two pallet orders give the forklifts work
 
 
 if __name__ == "__main__":

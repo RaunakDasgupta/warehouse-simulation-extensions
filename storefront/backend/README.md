@@ -47,7 +47,7 @@ Open **http://localhost:8000/docs**. On the first start the API creates the tabl
 | `AUTO_CREATE_SCHEMA` | `true` | Create and update the tables on start. |
 | `SEED_DEMO_DATA` | `true` | Fill an empty database with demo data on start. |
 | `IMPORT_SQLITE_DIR` | `./data/import` | Folder the admin's "SQLite" import source may read from. |
-| `WAREHOUSE_MISSION_TOKEN` | empty | The Bearer token the Isaac Sim warehouse extensions send to `/simulation`. Empty switches `/simulation` off (503). Set the same value where Isaac Sim starts. |
+| `WAREHOUSE_MISSION_TOKEN` | empty | The Bearer token the Isaac Sim warehouse extensions send to the thin order API (`/simulation`). Empty switches it off (503). Set the same value where Isaac Sim starts. |
 
 `.env.example` has them all, and any of them can be a normal environment variable instead.
 
@@ -110,32 +110,32 @@ All routes are under `/api/v1`. Errors are always `{ "message": "..." }`.
 | `PATCH /orders/{id}` | admin | Change the status (step 0 to 3) |
 | `DELETE /orders/{id}`, `POST /orders/{id}/restore` | admin | Soft delete and Undo |
 
-### Warehouse simulation (`/simulation`)
+### Warehouse order API (`/simulation`)
 
-The Isaac Sim extensions (`warehouse.wms` client in this repo's `extensions/`) run the warehouse against this API: they poll
-`/simulation/missions/next` for work and report each step back. Every route needs `Authorization: Bearer <WAREHOUSE_MISSION_TOKEN>`.
-The ledger lives in the same database: `sim_runs`, `loads`, `missions`, `slots`, `transports`, `returns`, `sim_effects`,
-`route_revisions`, `journey_events`, plus `orders.commitment` (open, committed, cancelling, cancelled) and `products.quarantined`.
+The shop owns orders; the Isaac Sim extensions own the warehouse (loads, missions, slots, transports, bay stock) in their own ledger
+database (`extensions/warehouse.wms/warehouse_wms/ledger.py`). This thin API is all they call here. Every route needs
+`Authorization: Bearer <WAREHOUSE_MISSION_TOKEN>` and every call is retry-safe.
 
-| Area | Routes |
+| Route | What it does |
 |---|---|
-| Missions | `GET /status`, `GET /missions/next[?order=]` (claims; 204 if none), `GET`/`PATCH /missions/{id}` |
-| Runs | `POST /runs`, `GET /runs/current`, `POST /runs/current/{start,pause,stop}`, `POST /runs/current/effects`, `.../effects/{key}/verify` |
-| Ports and loads | `GET /slots`, `POST /slots/sync`, `POST /slots/{port}/{reserve,spawn,departure,placement,mark-unknown,reconcile}`, `GET /loads`, `POST /loads/{id}/receipt`, `POST /loads/{id}/discard`, `GET /journeys/{code}` |
-| Stock moves | `GET /transports`, `POST /transports/{replenishment,trolley}`, `POST /transports/{id}/{accept,abort}` |
-| Returns | `GET`/`POST /returns`, `POST /returns/{id}/decision` |
-| Checks | `GET /stock`, `GET /reconciliation` |
-| Route network | `GET /routes/revisions`, `GET /routes/active`, `POST /routes/revisions`, `.../{n}/validation`, `.../{n}/activate` |
-| Demo | `POST /demo/seed` |
-| Thin order API (plan WS) | `GET /orders?since=` (feed: lines, commitment, step, returns, `version`, next `cursor`), `POST /orders/{id}/{accept,commit,cancelled}`, `POST /orders/{id}/progress` (`step` 1-3, only up), `POST /returns/{id}/outcome`, `POST /stock/receipts` (once per `receiptId`) |
+| `GET /orders?since=` | New and changed orders, oldest change first: lines, channel, commitment, step, return requests, `version`, and the next `cursor` |
+| `POST /orders/{id}/accept` | The warehouse takes the order; 409 once cancelled |
+| `POST /orders/{id}/commit` | At pickup: the order can no longer be cancelled; 409 while a cancel waits |
+| `POST /orders/{id}/progress` | `step` 1-3 (Preparing, Packed, Ready for dispatch), only up |
+| `POST /orders/{id}/cancelled` | The warehouse discarded a `cancelling` order's load: restock, order `cancelled` |
+| `POST /returns/{id}/outcome` | After inspection: accepted restocks, uncertain goes to quarantine, rejected neither |
+| `POST /stock/receipts` | Units that became sellable (an accepted replenishment), once per `receiptId` |
+| `GET /stock/locations` | The catalog's stock locations, read once by a new ledger for its bays |
 
-The thin order API is what stays when the extensions take over the warehouse ledger (this repo's
-`docs/PROJECT_PLAN.md`, steps WS). Every call is retry-safe. An order the warehouse has not accepted is cancelled at once; after
-`accept` a cancel waits (`cancelling`) until the warehouse confirms `cancelled`, or loses to `commit` at pickup (409). Orders gained
-`accepted_at`, `version` and `changed_at`; existing databases get them on start.
+Customers cancel with `POST /orders/{id}/cancel`: an order the warehouse has not accepted is cancelled at once; after `accept` it waits
+(`cancelling`) until the warehouse confirms `cancelled`, or loses to `commit` at pickup (409). Customers ask for returns with
+`POST /orders/{id}/returns` once the order is ready for dispatch, for at most what they ordered. Orders carry `accepted_at`, `version` and
+`changed_at`; returns and the order journal are the `returns` and `journey_events` tables.
 
-A message with an older run's `epoch` is refused (409). Rows two requests can race on are locked (`SELECT ... FOR UPDATE`), so on
-PostgreSQL a cancel, a pickup and a receipt for one order run one after the other. SQLite does not lock rows: use it only for tests.
+Rows two requests can race on are locked (`SELECT ... FOR UPDATE`), so on PostgreSQL a cancel and a commit for one order run one after the
+other. SQLite does not lock rows: use it only for tests. Databases from before WS.5 (2026-12-16) still hold the old warehouse tables
+(`sim_runs`, `loads`, `missions`, `slots`, `transports`, `sim_effects`, `route_revisions`); nothing reads them any more and they can be
+dropped.
 
 The server decides what matters:
 

@@ -90,10 +90,9 @@ run. The per-extension READMEs cover the details; the last-run status and what i
    is *starting* until all its Nav2 servers are active, then *running*. The FMS starts one worker per vehicle when its stack is running and
    assigns no job to a vehicle before that. Expect minutes, not seconds, on this workstation.
 4. **Automatic operation** (FMS tab, *Run the journeys automatically*, on by default). Orders come from the order source
-   (`/exts/warehouse.wms/orderSource`: the shop's thin order API, or a scenario file); with `WAREHOUSE_LEDGER_URL` set the extensions keep
-   the warehouse ledger themselves (warehouse.wms `ledger.py`), otherwise the storefront's `/simulation` API does. When the run has no work,
-   the FMS seeds demo work once per run (`demoRetail`, `demoBulk`, `demoReplenish`: with the extensions' ledger only the replenishment
-   pallets, since orders come from the order source). Then every 2 s it reads loads, slots and transports and:
+   (`/exts/warehouse.wms/orderSource`: the shop's thin order API, or a scenario file); the extensions keep the warehouse ledger themselves
+   (warehouse.wms `ledger.py`, in the PostgreSQL database `WAREHOUSE_LEDGER_URL` names; it must be set). When the run has no work, the FMS
+   seeds demo work once per run (`demoReplenish` replenishment pallets; orders come from the order source). Then every 2 s it reads loads, slots and transports and:
    claims each retail mission, asks the Simulator to create the load at its source port, queues the leg, reserves the destination slot,
    plans a Nav2 path, grants a non-conflicting corridor, follows it, confirms pickup and placement against the live chassis and the ledger,
    carries the load object with the vehicle, emulates packing (6 s, as the pseudo-vehicle `PACKING`), runs the second retail leg, posts the
@@ -133,9 +132,8 @@ run. The per-extension READMEs cover the details; the last-run status and what i
 ### Dry-run harness
 
 `python -B tools\dryrun\run.py --out <folder> --minutes 60`, with the backend's Python (for `psycopg` and the database password in its
-`.env`), Isaac closed and the Zenoh router running. By default (`--source scenario`) it makes a scratch PostgreSQL database for the
-extensions' warehouse ledger, writes `scenario.json` from `--retail` and `--bulk`, and starts no storefront; `--source storefront` runs the
-storefront API over the scratch database instead, as before. Then Isaac with the extensions, and a driver that presses Initialize and
+`.env`), Isaac closed and the Zenoh router running. It makes a scratch PostgreSQL database for the
+extensions' warehouse ledger, writes `scenario.json` from `--retail` and `--bulk`, and starts no storefront. Then Isaac with the extensions, and a driver that presses Initialize and
 Start and logs poses, jobs, gate commands and Nav2 logs every ~5 s; it never drives a vehicle itself. Every run ends with `brief.txt`, the
 key evidence on one screen. Steps and troubleshooting: `docs/WINDOWS_TEST.md` level 4.
 
@@ -187,7 +185,7 @@ console activates a validated draft, because only the FMS knows whether traffic 
 
 ### Station slots and load creation
 
-The Setup tab reads the composed scene and the storefront's slot ledger. Each port in
+The Setup tab reads the composed scene and the warehouse ledger's slots. Each port in
 [fleet_missions.usda](config/fleet_missions.usda) now carries `warehouse:portRole`
 (`source_release`, `delivery` or `existing_load_handoff`), `warehouse:system` and a
 `warehouse:placementXform` that points at a marker under `/World/Fleet/Placements`.
@@ -203,12 +201,12 @@ table, selected-point form with live occupancy and the placement marker, templat
 **Loads and stations** (station slots with state and owner, the load ledger, and a scene check for duplicates and strays) and
 **Vehicles**. **Logs** holds what the Diagnostics tab used to show (storefront URL, last load action, run and station read
 errors) plus every warning and error from the warehouse extensions, the five Nav2 stacks and the FMS workers, plus any Kit error; repeats fold into one row, and known problems such as the Nav2 discovery stall carry a plain-language hint; rules in `warehouse_ui/logs.py`). Select a source port and press
-**Create next load at this source**: the Simulator reserves the slot (the API also checks
+**Create next load at this source**: the Simulator reserves the slot (the ledger also checks
 the order's stock is still reserved), journals the scene change when a run is open, checks
 the scene for the object, creates it once at the placement marker under `/World/Loads`,
 verifies the journal entry and confirms the spawn. An occupied source makes the load wait.
 Only carton sources can create loads today because no pallet loads exist yet. The first
-read registers the ports with `POST /simulation/slots/sync`. Creating a load only places the object; moving a vehicle and posting pickup,
+read registers the ports with the ledger (`sync_slots`). Creating a load only places the object; moving a vehicle and posting pickup,
 placement and shipping receipts is the FMS's job (see the operating guide above, and HANDOVER for what has run live).
 
 ### One window
@@ -223,8 +221,8 @@ shows its own small window for that scene.)
 In the fleet scene the Simulator window shows a run row: **Discover & Validate**,
 **Initialize Run**, **Start/Resume**, **Pause**, **Stop** and **Reset** (Reset
 stops the open run so a new one can be initialized). Each button is enabled only
-when the storefront API allows that transition, and the line above them shows the
-actual run state read from `/simulation/runs/current`. Initialize Run binds the new
+when the warehouse ledger allows that transition, and the line above them shows the
+actual run state read from the ledger's current run. Initialize Run binds the new
 run to SHA-256 fingerprints of `Final_Assembly.usd` and the two fleet config layers.
 Save the scene before initializing: a restarted run is reconciled only against the
 same fingerprints. Start plays the timeline; Pause, Stop and a `RecoveryHold`
@@ -356,6 +354,10 @@ for shutdown. Checking a route in the UI does not install a wheel controller,
 send a Nav2 goal, or set `warehouse:dispatchReady`.
 
 ## Separate single-Carter pickup demonstration
+
+**Retired at the Nav2 handoff (WS.5, 2026-12-16).** Its Carter worker read and reported the mission over the shop's old `/simulation`
+mission routes, which are gone. The demo still animates up to the carton at the port, then closes the mission as `mission_failed` and
+says why. Nova Carters drive as fleet vehicles (AMR_01..03). The rest of this section describes it as it was.
 
 For the earlier single-order pickup demo only, set `scenePath` to the
 collected December `Final_Assembly.usd`. The [demo profile](config/fulfillment_mission.json)

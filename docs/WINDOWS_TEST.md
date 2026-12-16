@@ -82,8 +82,8 @@ C:\isaacsim                                              Isaac Sim 6.0.1
    CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
    ```
 
-   The acceptance pack and Gate 0 read `DATABASE_URL` from this file; the host must be `localhost` or `127.0.0.1` and the user must be
-   allowed to create databases (they make and drop a scratch one each run; your `storefront` database is not touched).
+   The acceptance pack, Gate 0 and the dry run read `DATABASE_URL` from this file; the host must be `localhost` or `127.0.0.1` and the
+   user must be allowed to create databases (they make and drop scratch ones each run; your `storefront` database is not touched).
 
 5. Frontend packages (Node 22.18 or newer; Gate 0 and the shop pages both need them):
 
@@ -94,7 +94,10 @@ C:\isaacsim                                              Isaac Sim 6.0.1
 
 6. pixi on PATH (`pixi --version`). If missing: `winget install prefix-dev.pixi`, then open a new PowerShell.
 
-## Level 1: storefront API (no Isaac)
+## Level 1: storefront API and warehouse ledger (no Isaac)
+
+The pack serves the real shop API over its own scratch database and runs the extensions' warehouse ledger in a second one, with the order
+sync between them as in Isaac. It races cancels against pickups and trolleys, receipts, returns and slot reservations.
 
 ```powershell
 cd C:\warehouse-simulation-extensions\storefront\backend
@@ -219,8 +222,6 @@ C:\warehouse-simulation-extensions\storefront\backend\venv\Scripts\python.exe -B
 `headless` starts Isaac with no window at all. If it fails before `scene_ready` in `dryrun.jsonl`, the warehouse panels need a window;
 use `off`.
 
-**The old way.** `--source storefront` runs the dry run as before WS.4: the storefront API starts on a private port over the scratch
-database, keeps the warehouse ledger itself and seeds the demo orders. Use it only to compare; it goes away with WS.5.
 
 ## Level 5: watch all five vehicles work (live, in the Isaac window)
 
@@ -229,7 +230,6 @@ Use one copy of the extensions only: if you copied the folder into `C:\isaacsim\
 **0. Update.** Section 0 must be done once. Then, before every test, close Isaac and get the latest code:
 
 ```powershell
-git -C C:\warehouse-simulation-extensions\storefront\backend pull
 git -C C:\warehouse-simulation-extensions pull
 & "$HOME\pgsql\bin\pg_ctl.exe" -D "$HOME\pgdata" -l "$HOME\pg.log" start
 Test-Path C:\warehouse-simulation-extensions\extensions\warehouse.vehicles\scenes\Final_Assembly.usd
@@ -237,15 +237,18 @@ Test-Path C:\warehouse-simulation-extensions\extensions\warehouse.vehicles\scene
 
 The last line must print `True` (else copy the scene, section 0 step 2). Skip the third if Postgres is already running.
 
-**1. Demo database** (once; keep using it). An empty database is filled on the first start with 8 retail orders for the carton AMRs, and 2 bulk
-orders and 2 replenishments for the forklifts. A database that already has products or orders gets none of this.
+**1. Two databases** (once; keep using them). `storefront_live` is the shop's: on its first start it fills itself with the catalog, 8 retail
+orders for the carton AMRs and 2 bulk orders for the forklifts (a database that already has products or orders gets none of this).
+`warehouse_live` is the extensions' warehouse ledger: loads, missions, slots, transports and bay stock. On the first run it takes its bays
+from the shop's stock locations; from then on it keeps its own. At each Start the FMS asks it for 2 replenishment pallets for the forklifts.
 
 ```powershell
 & "$HOME\pgsql\bin\psql.exe" -U postgres -h localhost -c "CREATE DATABASE storefront_live ENCODING 'UTF8' TEMPLATE template0;"
+& "$HOME\pgsql\bin\psql.exe" -U postgres -h localhost -c "CREATE DATABASE warehouse_live ENCODING 'UTF8' TEMPLATE template0;"
 ```
 
-In `C:\warehouse-simulation-extensions\storefront\backend\.env` end `DATABASE_URL` with `/storefront_live`. For more work later, add orders to
-this same database (step 10).
+In `C:\warehouse-simulation-extensions\storefront\backend\.env` end `DATABASE_URL` with `/storefront_live`. Keep both databases for later
+runs; to start again from nothing, drop and create both.
 
 **2. Terminal A, ROS router** (leave it running):
 
@@ -261,10 +264,11 @@ cd C:\warehouse-simulation-extensions\storefront\backend
 venv\Scripts\fastapi.exe run --port 8001
 ```
 
-**4. Terminal B, Isaac Sim**, with the same token as the backend:
+**4. Terminal B, Isaac Sim**, with the same token as the backend and the ledger database (put your Postgres password in the second line):
 
 ```powershell
 $env:WAREHOUSE_MISSION_TOKEN = ((Get-Content C:\warehouse-simulation-extensions\storefront\backend\.env | Select-String '^WAREHOUSE_MISSION_TOKEN=').Line -split '=', 2)[1].Trim()
+$env:WAREHOUSE_LEDGER_URL = "postgresql://postgres:YOUR_PG_PASSWORD@localhost:5432/warehouse_live"
 cd C:\IsaacSim-ros_workspaces\jazzy_ws
 pixi run sim --ext-folder C:\warehouse-simulation-extensions\extensions --enable warehouse.simulator
 ```
@@ -278,12 +282,17 @@ the lanes have corners they cannot drive yet.
 **6. Run.** At the top of the window: **Discover & Validate** ("Placement markers validated" may stay off) → **Initialize Run** → **Start**.
 **Vehicles** tab, Nav2 stacks: all five must go from *starting* to *running*; allow a few minutes. The FMS then hands out the work by itself.
 
-**7. Trolley AMR.** Nothing in the shop asks for a trolley yet, so AMR_03 waits until you do. Terminal D, after Start:
+**7. Trolley AMR.** Nothing in the shop asks for a trolley yet, so AMR_03 waits until you do. Terminal D, after Start (the same
+password as step 4); the first three lines are needed once per terminal, and steps 10 and 11 use them too:
 
 ```powershell
-$token = ((Get-Content C:\warehouse-simulation-extensions\storefront\backend\.env | Select-String '^WAREHOUSE_MISSION_TOKEN=').Line -split '=', 2)[1].Trim()
-Invoke-RestMethod -Method Post -Uri http://localhost:8001/api/v1/simulation/transports/trolley -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body '{"orderIds":["ORD_1007","ORD_1008"]}'
+$env:WAREHOUSE_LEDGER_URL = "postgresql://postgres:YOUR_PG_PASSWORD@localhost:5432/warehouse_live"
+cd C:\warehouse-simulation-extensions\extensions\warehouse.wms\tools
+$py = "C:\warehouse-simulation-extensions\storefront\backend\venv\Scripts\python.exe"
+& $py -B ledger_cli.py trolley ORD_1007 ORD_1008
 ```
+
+The trolley leaves only once the shop has committed both orders; if a customer cancelled one first, it is refused and AMR_03 keeps waiting.
 
 **8. What you should see**
 
@@ -306,19 +315,21 @@ cd C:\warehouse-simulation-extensions\storefront\frontend
 npm run dev
 ```
 
-**10. More orders in the same database.** The two lines of step 7, with this as the second one (numbers up to 20 each):
+**10. More work in the same databases.** Orders come from the shop: place them in its pages (step 9) and the warehouse picks them up within
+a few seconds. More forklift work, in terminal D as set up in step 7:
 
 ```powershell
-Invoke-RestMethod -Method Post -Uri http://localhost:8001/api/v1/simulation/demo/seed -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body '{"retail":2,"bulk":1,"replenishments":1}'
+& $py -B ledger_cli.py replenish 1
 ```
 
 **11. If you stop halfway.** Finished orders stay finished. Start Isaac again, then **Discover & Validate**; if a run is still open press
 **Reset**; then **Initialize Run** → **Start**. The vehicles begin at their parking places and the open orders continue. Only a load that was
 *on* a vehicle (`in_transit` in the WMS tab) does not continue by itself yet. Tell the ledger it was put down at its destination,
-which is `PACKING_IN` or `SHIPPING_IN` for a carton and `OUTBOUND_PALLET` for a pallet (the port the WMS tab shows reserved for it):
+which is `PACKING_IN` or `SHIPPING_IN` for a carton and `OUTBOUND_PALLET` for a pallet (the port the WMS tab shows reserved for it).
+In terminal D as set up in step 7:
 
 ```powershell
-Invoke-RestMethod -Method Post -Uri http://localhost:8001/api/v1/simulation/slots/PACKING_IN/reconcile -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body '{"observed":"occupied","loadId":"CARTON_1001"}'
+& $py -B ledger_cli.py put-down PACKING_IN CARTON_1001
 ```
 
 Pass:
@@ -326,7 +337,7 @@ Pass:
 - My orders in the browser: Confirmed → Preparing → Packed → Ready for dispatch (refocus the tab).
 - Simulator → **Logs** tab: no errors. Anything there carries the source (e.g. `AMR_02 Nav2`, `FMS AGV_01`) and, for known problems, a hint;
   send a screenshot of it with any failure report.
-- http://localhost:8001/docs → `GET /simulation/reconciliation` (`Authorization: Bearer <token>`) returns `"ok": true`.
+- Terminal D: `& $py -B ledger_cli.py check` prints `"ok": true`.
 
 If it fails:
 
@@ -337,6 +348,8 @@ If it fails:
 | `Interlocked` | Press **Stop**, check the vehicle stands still, tick the confirmation in the FMS tab, **Clear selected interlock** |
 | `RecoveryHold` | **Reset**, then Initialize Run and Start again |
 | 401 or 503 in the Logs tab | The token differs or is empty: redo step 4 in a new terminal |
+| "The warehouse ledger is not set up" | `WAREHOUSE_LEDGER_URL` was not set in terminal B: redo step 4 in a new terminal |
+| `password authentication failed` | The Postgres password in `WAREHOUSE_LEDGER_URL` is wrong |
 
 ## Other paths
 

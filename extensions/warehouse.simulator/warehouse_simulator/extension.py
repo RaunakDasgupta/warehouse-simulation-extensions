@@ -55,7 +55,7 @@ import warehouse_fms
 from warehouse_fms import FmsDispatch
 from warehouse_stations.runtime import StationRuntime
 from warehouse_stations.workflow import StationWorkflow
-from warehouse_wms import WmsClient, service as wms_service
+from warehouse_wms import service as wms_service
 
 
 def _load_sibling(filename, module_name):
@@ -192,7 +192,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         self._route_future: Future[Any] | None = None
         self._route_job = ""
         self._route_message = ""
-        self._wms = wms_service.get(self._api_url) or WmsClient(self._api_url)  # the extensions' ledger when WAREHOUSE_LEDGER_URL is set
+        self._wms = wms_service.require(self._api_url)  # the extensions' ledger (WAREHOUSE_LEDGER_URL); without it each call says so
         from warehouse_ui import hub
 
         hub.register("Simulator", self)
@@ -964,17 +964,12 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
             self._last_status = status
             self._set_ui(status.replace("_", " ").title(), f"{round(progress * 100)}%")
             if self._ros_mode and status == "carton_ready":
+                # Retired in WS.5: this single-Carter Nav2 handoff ran a worker that read and reported its mission over the storefront's
+                # /simulation routes, which are gone. Nova Carters drive through Nav2 in the fleet (FMS); the mission is closed with why.
                 self._running = False
-                self._awaiting_nav2 = True
-                self._timeline.play()
-                self._report(status, progress, robot_pose, carton_pose)
-                self._worker = RosProcess(
-                    Path(warehouse_fms.__file__).with_name("carter_worker.py"),
-                    [str(self._mission["missionId"]), str(self._config_path.resolve())],
-                    environment_overrides={"WAREHOUSE_API_URL": self._api_url()},
-                )
-                self._set_ui("Carton ready - waiting for Nav2", f"{round(progress * 100)}%")
-                carb.log_info("[warehouse.simulator] Action Graph and Nav2 now own Nova Carter")
+                self._report("mission_failed", progress, robot_pose, carton_pose)
+                self._set_ui("Single-Carter Nav2 handoff retired: use the fleet scene", f"{round(progress * 100)}%")
+                carb.log_warn("[warehouse.simulator] the single-Carter Nav2 handoff was retired with the /simulation mission routes (WS.5)")
             elif changed:
                 self._report(status, progress, robot_pose, carton_pose)
         elif self._awaiting_nav2:

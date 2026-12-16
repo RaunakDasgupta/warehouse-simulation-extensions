@@ -50,7 +50,6 @@ class Order(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
 
     items: Mapped[list["OrderItem"]] = relationship(back_populates="order", cascade="all, delete-orphan", order_by="OrderItem.id")
-    loads: Mapped[list["Load"]] = relationship(order_by="Load.id", lazy="selectin", viewonly=True)  # noqa: F821 (app.models.warehouse)
 
     __table_args__ = (
         CheckConstraint("step BETWEEN 0 AND 3", name="step_valid"),

@@ -29,16 +29,19 @@ def _rows(value, section, keys):
 
 
 def observe(base_url, api=None):
-    """`api` is the ledger service (warehouse_wms.service) when it runs the warehouse; the shop's order and product lists still come
-    from the storefront."""
+    """The shop's order and product lists come from the storefront; everything else from the warehouse ledger (`api`, the service of
+    warehouse_wms.service, or its stand-in that says what to set)."""
     snapshot = Snapshot()
-    client = api or WmsClient(lambda: base_url)
+    shop = WmsClient(lambda: base_url)
+    client = api
     for section in SECTIONS:
         try:
-            if not base_url and (api is None or section in ("orders", "products")):
+            if section in ("orders", "products") and not base_url:
                 raise ValueError("Storefront API URL is not configured")
+            if client is None and section not in ("orders", "products"):
+                raise RuntimeError("The warehouse ledger is not set up: set WAREHOUSE_LEDGER_URL")
             if section == "orders":
-                orders = client.storefront_rows(section)
+                orders = shop.storefront_rows(section)
                 if any(not isinstance(o.get("items"), list) or not all(
                     isinstance(item, dict) and {"id", "name", "qty"} <= item.keys()
                     for item in o["items"]
@@ -46,7 +49,7 @@ def observe(base_url, api=None):
                     raise ValueError("Invalid order items from storefront")
                 snapshot.orders = orders
             elif section == "products":
-                snapshot.products = {p["id"]: p for p in client.storefront_rows(section)}
+                snapshot.products = {p["id"]: p for p in shop.storefront_rows(section)}
             elif section == "transport":
                 state = client.status()
                 if state is not None and (not isinstance(state, dict) or not state.get("orderId")

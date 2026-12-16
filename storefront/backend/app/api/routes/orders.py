@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, Response
+from pydantic import Field
 from sqlalchemy.orm import Session
 
 # from app.api.deps import current_user, require_admin, require_customer
@@ -7,9 +8,10 @@ from app.core.errors import COMMON_ERRORS, ErrorResponse
 from app.db.session import get_db
 from app.models.employee import Employee
 from app.models.user import ADMIN, CUSTOMER, User
+from app.schemas.common import CamelModel
 from app.schemas.order import OrderCreate, OrderOut, StepUpdate
 from app.services import orders as service
-from app.services import warehouse
+from app.services import order_api
 
 router = APIRouter(prefix="/orders", tags=["Orders"])
 AUTH_ERRORS = {k: COMMON_ERRORS[k] for k in (422,)}  # was (401, 403, 422) while auth was on
@@ -55,9 +57,9 @@ def create_orders(
 @router.post(
     "/{order_id}/cancel", response_model=OrderOut, response_model_exclude_none=True, summary="Cancel an order",
     description=(
-        "A customer cancels their own order (an admin any order). Before the warehouse starts, it is cancelled at once and the stock is put "
-        "back (`commitment` cancelled). Once the warehouse has started it becomes `cancelling` until the warehouse removes the load. "
-        "Once picked up, on a trolley or received it can no longer be cancelled (409). Cancelling twice is fine."
+        "A customer cancels their own order (an admin any order). Before the warehouse accepts it, it is cancelled at once and the stock "
+        "is put back (`commitment` cancelled). Once accepted it becomes `cancelling` until the warehouse confirms it removed the load. "
+        "Once committed (picked up, on a trolley) it can no longer be cancelled (409). Cancelling twice is fine."
     ),
     responses=AUTH_ERRORS | NOT_FOUND | {409: {"model": ErrorResponse, "description": "The warehouse already has it."}},
 )
@@ -66,7 +68,32 @@ def cancel_order(
     db: Session = Depends(get_db),
     user: User | Employee = Depends(acting_as(CUSTOMER, any_role=True)),
 ):
-    return service.to_out(warehouse.cancel(db, order_id, user))
+    return service.to_out(order_api.cancel(db, order_id, user))
+
+
+class ReturnLine(CamelModel):
+    sku: str = Field(min_length=1, max_length=60)
+    qty: int = Field(ge=1, le=10_000)
+
+
+class ReturnIn(CamelModel):
+    lines: list[ReturnLine] = Field(min_length=1, max_length=100)
+
+
+@router.post(
+    "/{order_id}/returns", status_code=201, summary="Return units of an order",
+    description="A customer returns units of their own order (an admin any order) once it is ready for dispatch: never more of a SKU "
+                "than was ordered, counting earlier returns that were not rejected (409). The warehouse inspects what comes back and "
+                "decides: accepted units are sellable again, uncertain ones go to quarantine.",
+    responses=AUTH_ERRORS | NOT_FOUND | {409: {"model": ErrorResponse, "description": "Not dispatched yet, or more than can be returned."}},
+)
+def request_return(
+    order_id: str,
+    body: ReturnIn,
+    db: Session = Depends(get_db),
+    user: User | Employee = Depends(acting_as(CUSTOMER, any_role=True)),
+):
+    return order_api.request_return(db, order_id, user, [line.model_dump() for line in body.lines])
 
 
 @router.patch(

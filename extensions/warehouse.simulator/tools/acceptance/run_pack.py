@@ -1,10 +1,11 @@
-"""Acceptance pack runner (Step 8). Run with the backend venv's python:
+"""Acceptance pack runner. Run with the backend venv's python:
 
-    C:\\storefront\\backend\\venv\\Scripts\\python.exe -B run_pack.py --output DIR [--baseline FILE]
+    C:\\warehouse-simulation-extensions\\storefront\\backend\\venv\\Scripts\\python.exe -B run_pack.py --output DIR [--baseline FILE]
 
-Builds a disposable UTF-8 PostgreSQL database, serves the real storefront API over loopback HTTP, and executes what can honestly be
-executed without live vehicles: race/retry/cancellation cases with real concurrent requests, 100 ledger-level transport legs, and the
-latency thresholds. Every case records its order/load/transport ids, and the inventory reconciliation plus a slot-ownership check run
+Builds two disposable UTF-8 PostgreSQL databases: one for the shop, served over loopback HTTP by the real storefront API, and one for
+the extensions' warehouse ledger (warehouse.wms ledger.py), with the order sync between them over the shop's thin order API, as in Isaac.
+It executes what can honestly be executed without live vehicles: race/retry/cancellation cases with real concurrent calls, 100
+ledger-level transport legs, and the latency thresholds. Every case records its order/load/transport ids, and the inventory reconciliation plus a slot-ownership check run
 after each one. The report states per criterion whether it is evidenced, measured only at API level, or not run. It never marks a
 criterion met without attached evidence and never claims owner sign-off.
 """
@@ -78,14 +79,54 @@ class Client:
         return response
 
 
+def warehouse_modules():
+    """warehouse.wms's ledger, order sync and service, outside Kit (its package start imports Kit modules: stand-ins suffice)."""
+    from types import ModuleType, SimpleNamespace
+    omni = ModuleType("omni")
+    omni.ext = SimpleNamespace(IExt=object)
+    sys.modules.setdefault("carb", SimpleNamespace(log_info=print, log_warn=print))
+    sys.modules.setdefault("omni", omni)
+    sys.modules.setdefault("omni.ext", omni.ext)
+    sys.path.insert(0, str(EXTS / "warehouse.wms"))
+    from warehouse_wms import client, ledger, order_sync, service
+    return client, ledger, order_sync, service
+
+
 class World:
-    def __init__(self, base, worker, timings):
+    """The shop over HTTP and the warehouse service on its own ledger database, joined by the order sync as in Isaac."""
+
+    def __init__(self, base, worker, ledger_url, timings):
         self.base, self.timings = base, timings
         self.admin = Client(base, timings=timings)
         self.customer = Client(base, timings=timings)
         self.other = Client(base, timings=timings)
         self.worker = Client(base, {"Authorization": f"Bearer {worker}"}, timings)
         self.skus = {}
+        client, ledger, order_sync, service = warehouse_modules()
+        self.Conflict = client.ConflictError
+
+        def request(method, path, body=None):
+            r = self.worker.call("order_api", method, path, json=body)
+            if r.status_code == 204:
+                return None
+            if r.status_code == 409:
+                raise client.ConflictError(r.json().get("message", "HTTP 409"))
+            if r.status_code >= 400:
+                raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
+            return r.json()
+        book = ledger.Ledger(ledger_url)
+        self.wh = service.Warehouse(book, order_sync.OrderSync(book, order_sync.StorefrontOrders(request)), client.WmsClient(lambda: base + API))
+
+    def timed(self, label, fn, *args, **kwargs):
+        start = time.perf_counter()
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            self.timings.setdefault(label, []).append((time.perf_counter() - start) * 1000)
+
+    def sync(self):
+        """One order-sync pass: new and changed orders into the ledger, the ledger's messages to the shop."""
+        return self.timed("sync", self.wh.step, 0.0)
 
     def login(self, db):
         from app.core.security import hash_password
@@ -119,56 +160,69 @@ class World:
 
     def order(self, items=(("R-1", 1),), channel="retail"):
         response, _ = self.checkout(list(items), channel)
-        return response.json()[0]
+        made = response.json()[0]
+        self.sync()  # the warehouse reads it and accepts it
+        return made
 
-    def sim(self, label, method, path, expect=None, **kw):
-        return self.worker.call(label, method, "/simulation" + path, expect, **kw)
+    @staticmethod
+    def load(order):
+        return f"{'CARTON' if order['channel'] == 'retail' else 'PALLET'}_{order['id'][4:]}"
+
+    def cancel(self, order, expect=200, client=None, label="cancel"):
+        return (client or self.customer).call(label, "POST", f"/orders/{order['id']}/cancel", expect)
 
     def claim(self, order):
-        """Claim missions until this order's comes up; any earlier leftover is failed so it cannot block the queue."""
-        for _ in range(20):
-            got = self.sim("claim", "GET", "/missions/next", (200, 204))
-            if got.status_code == 204:
-                raise AssertionError(f"no mission for {order['id']}")
-            mission = got.json()
-            if mission["orderId"] == order["id"]:
-                return mission
-            self.sim("claim", "PATCH", f"/missions/{mission['missionId']}", 200, json={"status": "mission_failed"})
-        raise AssertionError("mission queue did not reach the order")
+        mission = self.timed("claim", self.wh.claim_order, order["id"])
+        assert mission is not None, f"no pending mission for {order['id']}"
+        return mission
 
     def pick_up(self, mission, last="pickup_complete"):
+        """The mission's steps; at the pickup the shop commits the order first (as a load's departure from its source does)."""
         for status in ("carton_ready", "nav2_arrived", "pickup_complete"):
-            self.sim("mission", "PATCH", f"/missions/{mission['missionId']}", 200, json={"status": status})
+            if status == "pickup_complete":
+                self.wh.sync.commit(mission["orderId"])
+            self.timed("mission", self.wh.update_mission, mission["missionId"], {"status": status})
             if status == last:
                 break
 
+    def pick_up_final(self, mission):
+        """The pickup alone: the shop commits the order first (refused while a cancel waits), then the mission records it."""
+        self.wh.sync.commit(mission["orderId"])
+        self.timed("mission", self.wh.update_mission, mission["missionId"], {"status": "pickup_complete"})
+
     def to_shipping(self, load, vehicle="AMR_01"):
-        """Move the load through the slot ledger so it is placed at SHIPPING_IN (the receipt requires it once slots exist)."""
-        for port, action, body in (("AUTOSTORE_OUT", "reserve", {}), ("AUTOSTORE_OUT", "spawn", {}), ("SHIPPING_IN", "reserve", {"vehicle": vehicle}),
-                                   ("AUTOSTORE_OUT", "departure", {"vehicle": vehicle}), ("SHIPPING_IN", "placement", {"vehicle": vehicle})):
-            self.sim("leg", "POST", f"/slots/{port}/{action}", 200, json={"loadId": load, **body})
+        for port, action, extra in (("AUTOSTORE_OUT", "reserve", ()), ("AUTOSTORE_OUT", "spawn", ()), ("SHIPPING_IN", "reserve", (vehicle,)),
+                                    ("AUTOSTORE_OUT", "departure", (vehicle,)), ("SHIPPING_IN", "placement", (vehicle,))):
+            self.timed("leg", getattr(self.wh, f"slot_{action}"), port, load, *extra)
 
     def free_shipping(self, load):
-        self.sim("leg", "POST", "/slots/SHIPPING_IN/departure", 200, json={"loadId": load, "vehicle": "DISPATCH"})
+        self.timed("leg", self.wh.slot_departure, "SHIPPING_IN", load, "DISPATCH")
 
     def ship(self, order):
         mission = self.claim(order)
         self.pick_up(mission)
-        load = order["loads"][0]["id"]
+        load = self.load(order)
         self.to_shipping(load)
-        self.sim("receipt", "POST", f"/loads/{load}/receipt", 200, json={"location": "SHIPPING_IN"})
+        self.timed("receipt", self.wh.load_receipt, load, "SHIPPING_IN")
         self.free_shipping(load)
+        self.sync()  # the shop hears: committed, ready for dispatch
         return mission
 
-    def stock(self, sku):
-        return next(r for r in self.sim("stock", "GET", "/stock", 200).json() if r["sku"] == sku)
+    def ret(self, order, lines, expect=201):
+        return self.customer.call("return", "POST", f"/orders/{order['id']}/returns", expect, json={"lines": lines})
+
+    def sellable(self, sku):
+        return next(p for p in self.admin.call("stock", "GET", "/products", 200).json() if p["sku"] == sku)["stock"]
+
+    def bay_stock(self, sku):
+        return next(r for r in self.wh.stock() if r["sku"] == sku.lower())
 
     def orders(self):
         return {o["id"]: o for o in self.admin.call("orders", "GET", "/orders", 200).json()}
 
 
 def race(*jobs):
-    """Run the calls at the same moment on separate connections; returns their responses in order."""
+    """Run the calls at the same moment on separate threads (separate connections); returns their results in order."""
     barrier = threading.Barrier(len(jobs))
 
     def go(job):
@@ -179,14 +233,13 @@ def race(*jobs):
         return [f.result() for f in [pool.submit(go, job) for job in jobs]]
 
 
-def seed_locations(db, sku, *places):
-    from sqlalchemy import select
-    from app.models.product import Product, StockLocation
-    with db() as session:
-        product = session.scalar(select(Product).where(Product.sku == sku))
-        product.locations = [StockLocation(system_id=s, location_id=l, quantity=q) for s, l, q in places]
-        product.stock = sum(q for _, _, q in places)
-        session.commit()
+def outcome(w, call, *args):
+    """A warehouse call as a status: 200 when it went through, 409 when it was refused."""
+    try:
+        call(*args)
+        return 200
+    except w.Conflict:
+        return 409
 
 
 def exactly_one(statuses, winner=(200, 201)):
@@ -206,9 +259,9 @@ def case_replay_identical(w):
 def case_replay_changed(w, what):
     first, ref = w.checkout([("R-1", 1)])
     if what == "qty":
-        changed, _ = w.checkout([("R-1", 2)], ref=ref, expect=409)
+        w.checkout([("R-1", 2)], ref=ref, expect=409)
     else:
-        changed, _ = w.checkout([("R-1", 1)], ref=ref, shipping={**ADDRESS, "city": "Mumbai"}, expect=409)
+        w.checkout([("R-1", 1)], ref=ref, shipping={**ADDRESS, "city": "Mumbai"}, expect=409)
     return {"orders": [o["id"] for o in first.json()]}
 
 
@@ -221,26 +274,31 @@ def case_concurrent_checkout_one_order(w):
 
 
 def case_cancel_immediate(w):
-    order = w.order()
-    done = w.customer.call("cancel", "POST", f"/orders/{order['id']}/cancel", 200).json()
-    assert done["commitment"] == "cancelled"
-    assert w.customer.call("cancel", "POST", f"/orders/{order['id']}/cancel", 200).json()["commitment"] == "cancelled"
-    return {"orders": [order["id"]], "loads": [order["loads"][0]["id"]]}
+    response, _ = w.checkout([("R-1", 1)])  # cancelled before the warehouse took it: no warehouse step at all
+    order = response.json()[0]
+    assert w.cancel(order).json()["commitment"] == "cancelled"
+    assert w.cancel(order).json()["commitment"] == "cancelled"
+    w.sync()
+    assert w.wh.order(order["id"])["commitment"] == "cancelled" and w.wh.claim_order(order["id"]) is None
+    return {"orders": [order["id"]]}
 
 
 def case_cancel_foreign(w):
     order = w.order()
-    w.other.call("cancel", "POST", f"/orders/{order['id']}/cancel", 404)
-    w.customer.call("cancel", "POST", f"/orders/{order['id']}/cancel", 200)
+    w.cancel(order, 404, w.other)
+    w.cancel(order)
+    w.sync()
     return {"orders": [order["id"]]}
 
 
 def case_cancel_after_claim_then_discard(w):
     order = w.order()
     mission = w.claim(order)
-    assert w.customer.call("cancel", "POST", f"/orders/{order['id']}/cancel", 200).json()["commitment"] == "cancelling"
-    load = order["loads"][0]["id"]
-    w.sim("discard", "POST", f"/loads/{load}/discard", 200, json={})
+    assert w.cancel(order).json()["commitment"] == "cancelling"
+    w.sync()
+    load = w.load(order)
+    w.timed("discard", w.wh.discard_load, load)
+    w.sync()
     assert w.orders()[order["id"]]["commitment"] == "cancelled"
     return {"orders": [order["id"]], "loads": [load], "missions": [mission["missionId"]]}
 
@@ -248,15 +306,16 @@ def case_cancel_after_claim_then_discard(w):
 def case_cancel_after_pickup_refused(w):
     order = w.order()
     w.pick_up(w.claim(order))
-    w.customer.call("cancel", "POST", f"/orders/{order['id']}/cancel", 409)
+    w.cancel(order, 409)
     return {"orders": [order["id"]]}
 
 
 def case_bulk_pallet_cancel_refused_after_receipt(w):
     order = w.order((("B-1", 1),), "bulk")
-    pallet = order["loads"][0]["id"]
-    w.sim("receipt", "POST", f"/loads/{pallet}/receipt", 200, json={"location": "OUTBOUND_PALLET"})
-    w.customer.call("cancel", "POST", f"/orders/{order['id']}/cancel", 409)
+    pallet = w.load(order)
+    w.timed("receipt", w.wh.load_receipt, pallet, "OUTBOUND_PALLET")
+    w.sync()
+    w.cancel(order, 409)
     return {"orders": [order["id"]], "loads": [pallet]}
 
 
@@ -264,99 +323,104 @@ def case_race_cancel_vs_pickup(w):
     order = w.order()
     mission = w.claim(order)
     w.pick_up(mission, last="nav2_arrived")
-    cancel, pickup = race(
-        lambda: w.customer.call("race", "POST", f"/orders/{order['id']}/cancel", (200, 409)),
-        lambda: w.sim("race", "PATCH", f"/missions/{mission['missionId']}", (200, 409), json={"status": "pickup_complete"}))
-    exactly_one([cancel.status_code, pickup.status_code])
-    load = order["loads"][0]["id"]
-    if cancel.status_code == 200:
-        w.sim("discard", "POST", f"/loads/{load}/discard", 200, json={})
+    cancel, pickup = race(lambda: w.cancel(order, (200, 409), label="race").status_code,
+                          lambda: outcome(w, w.pick_up_final, mission))
+    exactly_one([cancel, pickup])
+    load = w.load(order)
+    w.sync()
+    if cancel == 200:
+        w.timed("discard", w.wh.discard_load, load)
+        w.sync()
         assert w.orders()[order["id"]]["commitment"] == "cancelled"
     else:
         w.to_shipping(load)
-        w.sim("receipt", "POST", f"/loads/{load}/receipt", 200, json={"location": "SHIPPING_IN"})
+        w.timed("receipt", w.wh.load_receipt, load, "SHIPPING_IN")
         w.free_shipping(load)
         assert w.orders()[order["id"]]["commitment"] == "committed"
-    return {"orders": [order["id"]], "loads": [load], "winner": "cancel" if cancel.status_code == 200 else "pickup"}
+    return {"orders": [order["id"]], "loads": [load], "winner": "cancel" if cancel == 200 else "pickup"}
 
 
 def case_race_cancel_vs_trolley(w):
     order = w.order()
-    cancel, trolley = race(
-        lambda: w.customer.call("race", "POST", f"/orders/{order['id']}/cancel", (200, 409)),
-        lambda: w.sim("race", "POST", "/transports/trolley", (201, 409), json={"orderIds": [order["id"]]}))
-    exactly_one([cancel.status_code, trolley.status_code], winner=(200, 201))
+    trolley = w.wh.request_trolley([order["id"]])["id"]
+    cancel, leave = race(lambda: w.cancel(order, (200, 409), label="race").status_code,
+                         lambda: outcome(w, w.wh.accept_transport, trolley, "TROLLEY_STAGING"))
+    exactly_one([cancel, leave])
     final = w.orders()[order["id"]]["commitment"]
-    assert final in ("cancelled", "committed"), final
-    return {"orders": [order["id"]], "winner": "cancel" if cancel.status_code == 200 else "trolley", "final": final}
+    assert final in ("cancelling", "committed"), final
+    if cancel == 200:
+        w.wh.abort_transport(trolley)
+    w.sync()
+    return {"orders": [order["id"]], "transports": [trolley], "winner": "cancel" if cancel == 200 else "trolley", "final": final}
 
 
 def case_trolley_all_or_nothing(w):
     keep, gone = w.order(), w.order()
-    w.customer.call("cancel", "POST", f"/orders/{gone['id']}/cancel", 200)
-    w.sim("trolley", "POST", "/transports/trolley", 409, json={"orderIds": [keep["id"], gone["id"]]})
-    assert w.orders()[keep["id"]]["commitment"] == "open"
-    w.customer.call("cancel", "POST", f"/orders/{keep['id']}/cancel", 200)
+    w.cancel(gone)
+    w.sync()
+    try:
+        w.wh.request_trolley([keep["id"], gone["id"]])
+        raise AssertionError("a trolley took a cancelled order")
+    except w.Conflict:
+        pass
+    assert w.wh.order(keep["id"])["commitment"] == "open"
+    w.cancel(keep)
+    w.sync()
     return {"orders": [keep["id"], gone["id"]]}
 
 
-def case_replenishment_accept_vs_abort(w, db):
-    seed_locations(db, "R-1", ("ASRS", f"BIN_{uuid.uuid4().hex[:6]}", 500))
-    from sqlalchemy import select
-    from app.models.product import StockLocation
-    with db() as session:
-        loc = session.scalars(select(StockLocation).where(StockLocation.system_id == "ASRS")).first().location_id
-    before = w.stock("R-1")["available"]
-    made = w.sim("replenish", "POST", "/transports/replenishment", 201, json={"sku": "R-1", "qty": 3, "source": "ASRS_OUT", "systemId": "ASRS", "locationId": loc}).json()
-    code = made["id"]
-    accept, abort = race(
-        lambda: w.sim("race", "POST", f"/transports/{code}/accept", (200, 409), json={"location": "STINGRAY_IN"}),
-        lambda: w.sim("race", "POST", f"/transports/{code}/abort", (200, 409), json={}))
-    exactly_one([accept.status_code, abort.status_code], winner=(200,))
-    assert w.stock("R-1")["available"] == before, (w.stock("R-1"), before)  # held out of stock, then back: accepted at Stingray or returned to source
-    return {"transports": [code], "winner": "accept" if accept.status_code == 200 else "abort"}
+def case_replenishment_accept_vs_abort(w):
+    before = w.bay_stock("R-1")["available"]
+    code = w.wh.request_replenishment("R-1", 3, "ASRS_OUT", "ASRS", "ASRS_BIN_1")["id"]
+    accept, abort = race(lambda: outcome(w, w.wh.accept_transport, code, "STINGRAY_IN"),
+                         lambda: outcome(w, w.wh.abort_transport, code))
+    exactly_one([accept, abort], winner=(200,))
+    assert w.bay_stock("R-1")["available"] == before, (w.bay_stock("R-1"), before)  # in a bay either way: Stingray, or back at the source
+    return {"transports": [code], "winner": "accept" if accept == 200 else "abort"}
 
 
 def case_duplicate_receipt_concurrent(w):
     order = w.order()
     w.pick_up(w.claim(order))
-    load = order["loads"][0]["id"]
+    load = w.load(order)
     w.to_shipping(load)
-    results = race(*[lambda: w.sim("race", "POST", f"/loads/{load}/receipt", 200, json={"location": "SHIPPING_IN"}) for _ in range(3)])
+    results = race(*[lambda: w.timed("receipt", w.wh.load_receipt, load, "SHIPPING_IN") for _ in range(3)])
     w.free_shipping(load)
-    assert len({json.dumps(r.json(), sort_keys=True) for r in results}) == 1
-    events = [e["event"] for e in w.sim("trace", "GET", f"/journeys/{load}", 200).json()]
+    assert len({json.dumps(r, sort_keys=True) for r in results}) == 1
+    events = [e["event"] for e in w.wh.journey(load)]
     assert events.count("load_at_shipping") == 1, events
+    w.sync()
     return {"orders": [order["id"]], "loads": [load]}
 
 
 def case_return_decision_race(w):
     order = w.order((("R-1", 2),))
     w.ship(order)
-    ret = w.sim("return", "POST", "/returns", 201, json={"orderId": order["id"], "lines": [{"sku": "R-1", "qty": 1}]}).json()["id"]
-    first, second = race(
-        lambda: w.sim("race", "POST", f"/returns/{ret}/decision", (200, 409), json={"outcome": "accepted"}),
-        lambda: w.sim("race", "POST", f"/returns/{ret}/decision", (200, 409), json={"outcome": "rejected"}))
-    exactly_one([first.status_code, second.status_code], winner=(200,))
-    return {"orders": [order["id"]], "returns": [ret], "winner": "accepted" if first.status_code == 200 else "rejected"}
+    ret = w.ret(order, [{"sku": "R-1", "qty": 1}]).json()["id"]
+    w.sync()  # the warehouse reads the return request
+    first, second = race(lambda: outcome(w, w.wh.decide_return, ret, "accepted"), lambda: outcome(w, w.wh.decide_return, ret, "rejected"))
+    exactly_one([first, second], winner=(200,))
+    w.sync()
+    return {"orders": [order["id"]], "returns": [ret], "winner": "accepted" if first == 200 else "rejected"}
 
 
 def case_over_return_refused(w):
     order = w.order((("R-1", 2),))
     w.ship(order)
-    w.sim("return", "POST", "/returns", 409, json={"orderId": order["id"], "lines": [{"sku": "R-1", "qty": 3}]})
-    w.sim("return", "POST", "/returns", 409, json={"orderId": order["id"], "lines": [{"sku": "NOPE", "qty": 1}]})
+    w.ret(order, [{"sku": "R-1", "qty": 3}], 409)
+    w.ret(order, [{"sku": "NOPE", "qty": 1}], 409)
     return {"orders": [order["id"]]}
 
 
 def case_return_uncertain_is_quarantined(w):
     order = w.order((("R-1", 1),))
     w.ship(order)
-    before = w.stock("R-1")
-    ret = w.sim("return", "POST", "/returns", 201, json={"orderId": order["id"], "lines": [{"sku": "R-1", "qty": 1}]}).json()["id"]
-    w.sim("return", "POST", f"/returns/{ret}/decision", 200, json={"outcome": "uncertain", "reason": "seal broken"})
-    after = w.stock("R-1")
-    assert after["available"] == before["available"] and after["quarantined"] == before["quarantined"] + 1
+    sellable, quarantined = w.sellable("R-1"), w.bay_stock("R-1")["quarantined"]
+    ret = w.ret(order, [{"sku": "R-1", "qty": 1}]).json()["id"]
+    w.sync()
+    w.wh.decide_return(ret, "uncertain", "seal broken")
+    w.sync()  # the shop hears the outcome
+    assert w.sellable("R-1") == sellable and w.bay_stock("R-1")["quarantined"] == quarantined + 1
     return {"orders": [order["id"]], "returns": [ret]}
 
 
@@ -365,61 +429,59 @@ def case_unicode_catalog_and_checkout(w):
     w.product("UNI-1", 10, 5, name=name)
     order = w.order((("UNI-1", 1),))
     assert order["items"][0]["name"] == name
-    w.customer.call("cancel", "POST", f"/orders/{order['id']}/cancel", 200)
+    w.cancel(order)
+    w.sync()
     return {"orders": [order["id"]]}
 
 
 def case_slot_single_owner(w):
     orders = [w.order() for _ in range(2)]
-    w.sim("slots", "POST", "/slots/sync", 200, json={"ports": PORTS})
-    a, b = (o["loads"][0]["id"] for o in orders)
-    first, second = race(
-        lambda: w.sim("race", "POST", "/slots/PACKING_IN/reserve", (200, 409), json={"loadId": a, "vehicle": "AMR_01"}),
-        lambda: w.sim("race", "POST", "/slots/PACKING_IN/reserve", (200, 409), json={"loadId": b, "vehicle": "AMR_02"}))
-    exactly_one([first.status_code, second.status_code], winner=(200,))
+    a, b = (w.load(o) for o in orders)
+    first, second = race(lambda: outcome(w, w.wh.slot_reserve, "PACKING_IN", a, "AMR_01"),
+                         lambda: outcome(w, w.wh.slot_reserve, "PACKING_IN", b, "AMR_02"))
+    exactly_one([first, second], winner=(200,))
     for o in orders:
-        w.customer.call("cancel", "POST", f"/orders/{o['id']}/cancel", 200)
-    for slot in w.sim("slots", "GET", "/slots", 200).json():  # release what the case held
+        w.cancel(o)
+    w.sync()
+    for slot in w.wh.slots():  # release what the case held
         if slot["state"] == "reserved":
-            w.sim("slots", "POST", f"/slots/{slot['port']}/mark-unknown", 200, json={"reason": "case cleanup"})
-            w.sim("slots", "POST", f"/slots/{slot['port']}/reconcile", 200, json={"observed": "empty"})
+            w.wh.mark_unknown(slot["port"], "case cleanup")
+            w.wh.reconcile_slot(slot["port"], "empty")
     return {"orders": [o["id"] for o in orders], "loads": [a, b]}
 
 
 def check_invariants(w):
-    result = w.sim("reconcile", "GET", "/reconciliation", 200).json()
+    result = w.wh.reconciliation()
     assert result["ok"], result["issues"]
-    owners = [s["loadId"] for s in w.sim("slots", "GET", "/slots", 200).json() if s.get("loadId") and s["state"] in ("occupied", "reserved")]
+    owners = [s["loadId"] for s in w.wh.slots() if s.get("loadId") and s["state"] in ("occupied", "reserved")]
     assert len(owners) == len(set(owners)), f"a load owns two slots: {owners}"
 
 
 # ---- ledger-level transport legs ------------------------------------------------------------------------------------------
 
 def ledger_legs(w, report):
-    """Two legs per carton (source -> packing, packing -> shipping), confirmed through the slot ledger. No vehicle moves."""
-    w.sim("slots", "POST", "/slots/sync", 200, json={"ports": PORTS})
+    """Two legs per carton (source -> packing, packing -> shipping), confirmed through the warehouse ledger. No vehicle moves."""
     legs, ids = 0, []
     while legs < LEGS_TARGET:
         order = w.order()
-        load = order["loads"][0]["id"]
+        load = w.load(order)
         mission = w.claim(order)
         vehicle = f"AMR_0{1 + (legs // 2) % 2}"
-        w.sim("leg", "POST", "/slots/AUTOSTORE_OUT/reserve", 200, json={"loadId": load})
-        w.sim("leg", "POST", "/slots/AUTOSTORE_OUT/spawn", 200, json={"loadId": load})
-        w.sim("leg", "POST", "/slots/PACKING_IN/reserve", 200, json={"loadId": load, "vehicle": vehicle})
-        w.sim("leg", "POST", "/slots/AUTOSTORE_OUT/departure", 200, json={"loadId": load, "vehicle": vehicle})
-        w.sim("leg", "POST", "/slots/PACKING_IN/placement", 200, json={"loadId": load, "vehicle": vehicle})
+        for step in (("AUTOSTORE_OUT", "reserve"), ("AUTOSTORE_OUT", "spawn"), ("PACKING_IN", "reserve", vehicle),
+                     ("AUTOSTORE_OUT", "departure", vehicle), ("PACKING_IN", "placement", vehicle)):
+            w.timed("leg", getattr(w.wh, f"slot_{step[1]}"), step[0], load, *step[2:])
         legs += 1
-        w.sim("leg", "POST", "/slots/SHIPPING_IN/reserve", 200, json={"loadId": load, "vehicle": vehicle})
-        w.sim("leg", "POST", "/slots/PACKING_IN/departure", 200, json={"loadId": load, "vehicle": vehicle})
-        w.sim("leg", "POST", "/slots/SHIPPING_IN/placement", 200, json={"loadId": load, "vehicle": vehicle})
+        for step in (("SHIPPING_IN", "reserve", vehicle), ("PACKING_IN", "departure", vehicle), ("SHIPPING_IN", "placement", vehicle)):
+            w.timed("leg", getattr(w.wh, f"slot_{step[1]}"), step[0], load, *step[2:])
         w.pick_up(mission)
-        w.sim("receipt", "POST", f"/loads/{load}/receipt", 200, json={"location": "SHIPPING_IN"})
-        w.sim("leg", "POST", "/slots/SHIPPING_IN/departure", 200, json={"loadId": load, "vehicle": "DISPATCH"})
+        w.timed("receipt", w.wh.load_receipt, load, "SHIPPING_IN")
+        w.free_shipping(load)
         legs += 1
         ids.append({"order": order["id"], "load": load, "mission": mission["missionId"]})
         if legs % 20 == 0:
+            w.sync()
             check_invariants(w)
+    w.sync()
     report["ledger_legs"] = {"legs": legs, "cartons": len(ids), "first": ids[0], "last": ids[-1]}
 
 
@@ -447,8 +509,8 @@ def scheduler_latency(w, report):
         compute.append((time.perf_counter() - start) * 1000)
     for i in range(100):
         start = time.perf_counter()
-        w.sim("durable_input", "GET", "/loads", 200)
-        w.sim("durable_input", "GET", "/slots", 200)
+        w.timed("durable_input", w.wh.loads)
+        w.timed("durable_input", w.wh.slots)
         sch.plan_assignments(requests, vehicles, float(i), policy, dist)
         durable.append((time.perf_counter() - start) * 1000)
     report["fms_decision_ms"] = {"compute_only_p95": p95(compute), "read_durable_input_and_decide_p95": p95(durable),
@@ -462,7 +524,9 @@ def run(args):
               "cases": [], "owner_signoff": "unassigned"}
     if args.baseline and args.baseline.exists():
         report["baseline"] = {"file": str(args.baseline), "sha256": hashlib.sha256(args.baseline.read_bytes()).hexdigest()}
-    with scratch_database(report) as url:
+    ledger_report = {}
+    with scratch_database(report) as url, scratch_database(ledger_report) as ledger_url:
+        report["ledger_database_removed"] = None
         worker = secrets.token_urlsafe(24)
         work = Path(os.environ.get("TEMP", ".")) / ("acceptance_" + uuid.uuid4().hex[:8])
         work.mkdir()
@@ -481,11 +545,14 @@ def run(args):
                 while not server.started and thread.is_alive():
                     time.sleep(.05)
                 timings = {}
-                w = World(f"http://127.0.0.1:{port}", worker, timings)
+                w = World(f"http://127.0.0.1:{port}", worker, ledger_url.replace("postgresql+psycopg://", "postgresql://", 1), timings)
                 w.login(SessionLocal)
                 w.product("R-1", 10, 100000)
                 w.product("B-1", 100, 1000, "bulk")
-                w.sim("slots", "POST", "/slots/sync", 200, json={"ports": PORTS})
+                w.wh.load_inventory([{"sku": "R-1", "channel": "retail", "systemId": "AUTOSTORE", "locationId": "AS_1", "quantity": 100000},
+                                     {"sku": "R-1", "channel": "retail", "systemId": "ASRS", "locationId": "ASRS_BIN_1", "quantity": 500},
+                                     {"sku": "B-1", "channel": "bulk", "systemId": "ASRS", "locationId": "ASRS_BIN_2", "quantity": 1000}])
+                w.wh.sync_slots(PORTS)
                 cases = [("replay identical checkout", case_replay_identical), ("replay changed quantity", lambda w: case_replay_changed(w, "qty")),
                          ("replay changed address", lambda w: case_replay_changed(w, "address")),
                          ("concurrent identical checkout", case_concurrent_checkout_one_order),
@@ -496,8 +563,8 @@ def run(args):
                          ("trolley all or nothing", case_trolley_all_or_nothing),
                          ("over-return refused", case_over_return_refused), ("uncertain return quarantined", case_return_uncertain_is_quarantined),
                          ("unicode catalog and checkout", case_unicode_catalog_and_checkout)]
-                races = [("race cancel vs pickup", case_race_cancel_vs_pickup), ("race cancel vs trolley commit", case_race_cancel_vs_trolley),
-                         ("race replenishment accept vs abort", lambda w: case_replenishment_accept_vs_abort(w, SessionLocal)),
+                races = [("race cancel vs pickup", case_race_cancel_vs_pickup), ("race cancel vs trolley departure", case_race_cancel_vs_trolley),
+                         ("race replenishment accept vs abort", case_replenishment_accept_vs_abort),
                          ("race duplicate receipt", case_duplicate_receipt_concurrent), ("race return decision", case_return_decision_race),
                          ("race slot reservation single owner", case_slot_single_owner)]
                 for name, fn in cases + [(f"{n} #{i + 1}", f) for n, f in races for i in range(3)]:
@@ -515,11 +582,13 @@ def run(args):
                     w.checkout([("R-1", 1)])
                 scheduler_latency(w, report)
                 report["latency_ms"] = {label: {"n": len(v), "p50": round(statistics.median(v), 2), "p95": p95(v), "max": round(max(v), 2)}
-                                        for label, v in timings.items() if label in ("checkout", "leg", "claim", "receipt", "durable_input")}
-                report["final_reconciliation"] = w.sim("reconcile", "GET", "/reconciliation", 200).json()
+                                        for label, v in timings.items() if label in ("checkout", "leg", "claim", "receipt", "sync", "durable_input")}
+                report["final_reconciliation"] = w.wh.reconciliation()
+                w.wh.ledger.close()
             finally:
                 server.should_exit = True
                 thread.join(30)
+    report["ledger_database_removed"] = ledger_report.get("database_removed")
     report["duration_s"] = round(time.monotonic() - started, 1)
     return report
 
@@ -532,17 +601,17 @@ def criteria(report):
     fms = report.get("fms_decision_ms", {})
     return [
         {"criterion": "100 transport legs, zero invariant violations", "status": "not met",
-         "evidence": f"{legs} ledger-level legs confirmed through the slot API with reconciliation every 20 legs; 0 physical vehicle legs. Workbook: unit/subtest counts are not transport counts."},
+         "evidence": f"{legs} ledger-level legs confirmed through the warehouse ledger (PostgreSQL) with reconciliation every 20 legs; 0 physical vehicle legs. Workbook: unit/subtest counts are not transport counts."},
         {"criterion": "20 cancellation/race/retry cases", "status": "measured at API level" if passed == len(cases) and len(cases) >= 20 else "not met",
-         "evidence": f"{passed}/{len(cases)} cases passed on real concurrent HTTP requests against PostgreSQL; invariants checked after each. Not run with live vehicles."},
+         "evidence": f"{passed}/{len(cases)} cases passed on real concurrent calls: the shop over HTTP, the warehouse ledger and the order sync, each on PostgreSQL; invariants checked after each. Not run with live vehicles."},
         {"criterion": "60 minutes with all five vehicles", "status": "not run", "evidence": "Needs the commissioned five-vehicle live scene."},
         {"criterion": "RTF >= 0.9 and VRAM headroom >= 15%", "status": "not run", "evidence": "Needs a live five-vehicle Isaac run on the agreed hardware."},
         {"criterion": "local checkout p95 < 1 s", "status": "measured (met)" if checkout is not None and checkout < 1000 else "not met",
          "evidence": f"p95 {checkout} ms over {report.get('latency_ms', {}).get('checkout', {}).get('n')} loopback checkouts on UTF-8 PostgreSQL (includes the Unicode case)."},
         {"criterion": "FMS decision p95 < 100 ms from durable input",
          "status": "measured (met)" if fms and (fms["read_durable_input_and_decide_p95"] or 1e9) < 100 else "not met",
-         "evidence": f"decision compute p95 {fms.get('compute_only_p95')} ms; reading loads+slots over loopback then deciding p95 {fms.get('read_durable_input_and_decide_p95')} ms, "
-                     f"{fms.get('vehicles')} vehicles and {fms.get('queued_requests')} queued requests. The FMS queue itself is held in Kit memory, not a durable table."},
+         "evidence": f"decision compute p95 {fms.get('compute_only_p95')} ms; reading loads+slots from the ledger then deciding p95 {fms.get('read_durable_input_and_decide_p95')} ms, "
+                     f"{fms.get('vehicles')} vehicles and {fms.get('queued_requests')} queued requests; the durable input is the warehouse ledger's loads and slots. The FMS queue itself is held in Kit memory."},
         {"criterion": "docking XY<=0.03 m, yaw<=2 deg, speed<=0.01 m/s, yaw rate<=1 deg/s, 0.5 s dwell per vehicle/load/port", "status": "not run",
          "evidence": "The gate and ledger exist (commissioning.py); no live docking measurement has been recorded."},
         {"criterion": "owner sign-off", "status": "pending", "evidence": "No accountable owner has been named."},
@@ -551,7 +620,7 @@ def criteria(report):
 
 def markdown(report, rows):
     lines = ["# Acceptance pack report", "", f"Run: {report['utc']}  |  duration {report['duration_s']} s  |  host {report['host']['machine']}",
-             f"PostgreSQL: {report.get('postgres_version', '?').split(',')[0]} ({report.get('scratch_encoding')}), scratch database removed: {report.get('database_removed')}",
+             f"PostgreSQL: {report.get('postgres_version', '?').split(',')[0]} ({report.get('scratch_encoding')}), scratch databases removed: shop {report.get('database_removed')}, ledger {report.get('ledger_database_removed')}",
              f"Baseline: {report.get('baseline', {}).get('sha256', 'not supplied')}", "", "| Criterion | Status | Evidence |", "|---|---|---|"]
     lines += [f"| {r['criterion']} | **{r['status']}** | {r['evidence']} |" for r in rows]
     lines += ["", "## Cases", "", "| Case | Result | Ids |", "|---|---|---|"]

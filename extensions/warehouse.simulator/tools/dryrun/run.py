@@ -1,23 +1,18 @@
 """Dry run launcher: a full order-to-dispatch run in the real Isaac Sim app, with Nav2 and ROS 2, against a disposable database.
 
-    C:\\storefront\\backend\\venv\\Scripts\\python.exe -B tools\\dryrun\\run.py --out DIR [--source scenario] [--retail 1 --bulk 1 --replenish 1] [--minutes 30] [--speed 2.0] [--render off]
+    C:\\storefront\\backend\\venv\\Scripts\\python.exe -B tools\\dryrun\\run.py --out DIR [--retail 1 --bulk 1 --replenish 1] [--minutes 30] [--speed 2.0] [--render off]
 
 Needs: PostgreSQL running, the Zenoh router running (pixi run zenoh), Isaac Sim closed. Makes a scratch UTF-8 database on the local
-PostgreSQL (credentials from the storefront backend's .env). --source scenario (default): the extensions run the warehouse ledger in it
-(WAREHOUSE_LEDGER_URL) and take orders from DIR/scenario.json, written from --retail and --bulk; no storefront. --source storefront: the
-storefront API runs on it on a private port with its own mission token and keeps the ledger, as before WS.4. Then Isaac Sim through the
-pixi workspace (the same ROS environment `pixi run sim` uses) with the warehouse extensions and tools/dryrun/driver.py. A heartbeat watchdog stops the whole process tree if Isaac stalls. Writes DIR/dryrun.jsonl and
+PostgreSQL (credentials from the storefront backend's .env); the extensions run the warehouse ledger in it (WAREHOUSE_LEDGER_URL) and
+take orders from DIR/scenario.json, written from --retail and --bulk; no storefront runs. Then Isaac Sim through the pixi workspace (the same ROS environment `pixi run sim` uses) with the warehouse extensions and tools/dryrun/driver.py. A heartbeat watchdog stops the whole process tree if Isaac stalls. Writes DIR/dryrun.jsonl and
 DIR/dryrun-summary.json, removes the database and leaves no process behind.
 """
 import argparse
 import importlib.util
 import json
 import os
-import secrets
-import socket
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -64,9 +59,6 @@ def kill_tree(pid):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--source", choices=("scenario", "storefront"), default="scenario",
-                        help="scenario: the extensions' own ledger (scratch database) and a scenario file, no storefront; "
-                             "storefront: the storefront API and its ledger, as before WS.4")
     parser.add_argument("--retail", type=int, default=1)
     parser.add_argument("--bulk", type=int, default=1)
     parser.add_argument("--replenish", type=int, default=1)
@@ -119,39 +111,13 @@ def scenario_file(args):
 
 def run(args, pack, report, log, heartbeat):
     with pack.scratch_database(report) as url:
-        if args.source == "scenario":
-            # the extensions run the warehouse ledger in this scratch database and take orders from the scenario file; no storefront
-            ledger = url.replace("postgresql+psycopg://", "postgresql://", 1)
-            settings = ["--/exts/warehouse.wms/orderSource=scenario", f"--/exts/warehouse.wms/scenarioFile={scenario_file(args)}",
-                        # the FMS and Simulator only call their warehouse API when a URL is set: in ledger mode every call goes to the
-                        # ledger, and the storefront-only reads (the shop's order and product lists) fail at once on this closed port
-                        "--/exts/warehouse.wms/apiUrl=http://127.0.0.1:9/no-storefront-in-a-scenario-run"]
-            launch(args, settings, {"WAREHOUSE_LEDGER_URL": ledger, "WAREHOUSE_MISSION_TOKEN": "scenario-run"}, log, heartbeat)
-            return
-        token = secrets.token_urlsafe(24)
-        work = Path(os.environ["TEMP"]) / ("dry_" + secrets.token_hex(4))
-        work.mkdir()
-        os.environ.update(DATABASE_URL=url, TEST_DATABASE_URL=url, SEED_DEMO_DATA="true", AUTO_CREATE_SCHEMA="true", API_PREFIX="/api/v1",
-                          SECRET_KEY=secrets.token_urlsafe(32), WAREHOUSE_MISSION_TOKEN=token, IMPORT_SQLITE_DIR=str(work))
-        os.environ.pop("WAREHOUSE_LEDGER_URL", None)  # the storefront keeps the ledger in this mode
-        sys.path.insert(0, str(pack.BACKEND))
-        import uvicorn
-        from app.main import app
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
-            server = uvicorn.Server(uvicorn.Config(app, access_log=False, log_level="warning", lifespan="on"))
-            thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]})
-            thread.start()
-            try:
-                while not server.started and thread.is_alive():
-                    time.sleep(.05)
-                launch(args, [f"--/exts/warehouse.wms/apiUrl=http://127.0.0.1:{port}/api/v1",
-                              f"--/exts/warehouse.fms/demoRetail={args.retail}", f"--/exts/warehouse.fms/demoBulk={args.bulk}"],
-                       {"WAREHOUSE_MISSION_TOKEN": token}, log, heartbeat)
-            finally:
-                server.should_exit = True
-                thread.join(30)
+        # the extensions run the warehouse ledger in this scratch database and take orders from the scenario file; no storefront
+        ledger = url.replace("postgresql+psycopg://", "postgresql://", 1)
+        settings = ["--/exts/warehouse.wms/orderSource=scenario", f"--/exts/warehouse.wms/scenarioFile={scenario_file(args)}",
+                    # the FMS and Simulator only call the warehouse when a URL is set: every warehouse call goes to the ledger, and the
+                    # shop-only reads (its order and product lists) fail at once on this closed port
+                    "--/exts/warehouse.wms/apiUrl=http://127.0.0.1:9/no-storefront-in-a-scenario-run"]
+        launch(args, settings, {"WAREHOUSE_LEDGER_URL": ledger, "WAREHOUSE_MISSION_TOKEN": "scenario-run"}, log, heartbeat)
 
 
 def launch(args, settings, extra_env, log, heartbeat):

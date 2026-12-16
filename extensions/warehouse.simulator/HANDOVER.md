@@ -7,8 +7,8 @@ Nothing below is a sign-off.
 ## Running the system
 
 1. PostgreSQL (the local no-admin server does not start by itself): `~\pgsql\bin\pg_ctl.exe -D ~\pgdata -l ~\pg.log start`.
-2. Storefront API: `C:\warehouse-simulation-extensions\storefront\backend` (see its README), on **port 8001** (`fastapi run --port 8001`; port 8000 is taken by `momsmartclnt` on this PC and answers with an HTTPS redirect). Set `WAREHOUSE_MISSION_TOKEN`; `/simulation` routes are closed without it.
-   For an existing PostgreSQL database built before Step 7, run `docs\warehouse-load-states-upgrade.sql` once.
+2. Storefront API: `C:\warehouse-simulation-extensions\storefront\backend` (see its README), on **port 8001** (`fastapi run --port 8001`; port 8000 is taken by `momsmartclnt` on this PC and answers with an HTTPS redirect). Set `WAREHOUSE_MISSION_TOKEN`; the thin order API (`/simulation/orders` and friends) is closed without it.
+   The warehouse ledger is the extensions' own PostgreSQL database: set `WAREHOUSE_LEDGER_URL` where Isaac starts (`docs/WINDOWS_TEST.md` level 5).
 3. ROS: from `C:\IsaacSim-ros_workspaces\jazzy_ws`, `pixi run zenoh` (router) and `pixi run sim` (Isaac Sim with the ROS 2 bridge).
 4. Enable the extensions in this folder: Simulator, WMS, FMS, Stations, Vehicles. Open `Final_Assembly.usd`.
 5. Simulator window (the only window; WMS, FMS and Vehicles are its tabs): Discover & validate, Initialize run, then Start. Initialize Run commissions the
@@ -50,8 +50,7 @@ The full operating guide (who does what, the WMS and FMS usage, settings and tro
    hand in the Fleet tab (Mark ready, Validate docking) are respected. The Vehicles extension then installs the scoped controls on the
    stopped timeline, starts one namespaced Nav2 stack per vehicle (needs the pixi ROS workspace and the Zenoh router), and the timeline plays.
 2. With **Run the journeys automatically** ticked (FMS tab, default on) and the run running, the FMS first places demo work if the run has
-   none (once per run: `POST /simulation/demo/seed` = 2 retail orders, 1 bulk order, 2 replenishment pallets from INBOUND_OUT, placed
-   for the first customer through the normal checkout), then reads loads, slots and transports every
+   none (once per run: 2 replenishment pallets in the ledger; orders come from the shop or a scenario file), then reads loads, slots and transports every
    2 s and: claims the retail mission and asks the Simulator to create the load at its source (AutoStore or ASRS), queues the journey leg,
    reserves the destination, drives the vehicle, confirms pickup and placement itself (vehicle at the port per the live chassis, and the
    ledger and scene object show the right load), carries the same object with the vehicle, emulates packing (6 s, ledger moves

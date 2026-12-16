@@ -42,10 +42,10 @@ def _spawn(vehicle):
 
 def _wms_client(url):
     try:
-        from warehouse_wms import WmsClient, service
+        from warehouse_wms import service
     except ImportError:  # the WMS extension is not enabled: no route revisions, queue or slot ledger
         return None
-    return service.get(url) or WmsClient(url)  # the extensions' own ledger when WAREHOUSE_LEDGER_URL is set, else the storefront's
+    return service.require(url)  # the extensions' own ledger (WAREHOUSE_LEDGER_URL); without it every call says what to set
 
 
 class WarehouseFmsExtension(omni.ext.IExt):

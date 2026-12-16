@@ -81,12 +81,6 @@ class OrderLineOut(CamelModel):
     price: float
 
 
-class LoadOut(CamelModel):
-    id: str = Field(description="CARTON_<order> or PALLET_<order>: what the warehouse moves for this order.")
-    kind: str
-    state: str = Field(description="planned, placed, in_transit, at_shipping or cancelled.")
-
-
 class OrderOut(CamelModel):
     id: str = Field(description="The order number, like ORD_1002.")
     date: date
@@ -97,7 +91,6 @@ class OrderOut(CamelModel):
     total: float
     step: int = Field(ge=0, le=3, description="0 Confirmed, 1 Preparing, 2 Packed, 3 Ready for dispatch.")
     commitment: str = Field("open", description="open (can be cancelled), committed (with the warehouse), cancelling or cancelled.")
-    loads: list[LoadOut] = []
 
 
 class StepUpdate(CamelModel):

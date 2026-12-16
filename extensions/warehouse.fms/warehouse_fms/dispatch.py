@@ -28,10 +28,6 @@ class FmsDispatch:
         )
 
     @staticmethod
-    def poll_path(startup_poll: bool) -> str:
-        return "/simulation/status" if startup_poll else "/simulation/missions/next"
-
-    @staticmethod
     def handoff_status(state: dict[str, Any]) -> str:
         status = str(state.get("status", "waiting_for_nav2"))
         if status in FAILED_MISSION_STATUSES:

@@ -46,7 +46,7 @@ class WarehouseWmsExtension(omni.ext.IExt):
         self._refresh()
 
     def _api(self, url):
-        return service.get(lambda: url) or WmsClient(lambda: url)
+        return service.require(lambda: url)
 
     def _sync_tick(self, _event):
         now = time.monotonic()

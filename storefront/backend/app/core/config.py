@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     access_token_minutes: int = 12 * 60
 
     # --- warehouse simulation -------------------------------------------------------------------------------
-    # The Isaac Sim extensions send this as "Authorization: Bearer ..." to /simulation. Empty: /simulation answers 503 (switched off).
+    # The Isaac Sim extensions send this as "Authorization: Bearer ..." to the thin order API under /simulation. Empty: it answers 503 (switched off).
     warehouse_mission_token: str = ""
 
     # --- imports ---------------------------------------------------------------------------------------------

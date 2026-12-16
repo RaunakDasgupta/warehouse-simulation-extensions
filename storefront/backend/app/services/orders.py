@@ -15,9 +15,9 @@ from app.models.payment import Payment
 from app.models.product import Product
 from app.models.employee import Employee
 from app.models.user import User
-from app.models.warehouse import JourneyEvent, Load, Mission
+from app.models.returns import JourneyEvent
 from app.schemas.auth import UserOut
-from app.schemas.order import Address, LoadOut, OrderCreate, OrderLineOut, OrderOut
+from app.schemas.order import Address, OrderCreate, OrderLineOut, OrderOut
 
 
 def parse_code(code: str) -> int:
@@ -35,7 +35,6 @@ def to_out(order: Order) -> OrderOut:
         shipping=Address(full_name=order.ship_full_name, phone=order.ship_phone, line1=order.ship_line1, line2=order.ship_line2, city=order.ship_city, state=order.ship_state, pin=order.ship_pin),
         items=[OrderLineOut(id=i.product_id, name=i.name, size=i.size, qty=i.qty, price=float(i.unit_price)) for i in order.items],
         total=float(order.total), step=order.step, commitment=order.commitment,
-        loads=[LoadOut(id=l.id, kind=l.kind, state=l.state) for l in order.loads],
     )
 
 
@@ -120,16 +119,13 @@ def create_orders(db: Session, user: User, data: OrderCreate) -> tuple[list[Orde
             order.items.append(OrderItem(product_id=product.id, name=product.name, size=product.size, unit_price=product.price, qty=qty))
             _take_stock(product, qty)
         db.add(order)
-        db.flush()  # the order id names its load
-        load = Load(id=f"{'CARTON' if channel == 'retail' else 'PALLET'}_{order.id:04d}", order_id=order.id, kind="carton" if channel == "retail" else "pallet")
-        db.add(load)
-        if channel == "retail":  # bulk pallets need no picking mission
-            db.add(Mission(order_id=order.id, load_id=load.id))
-        db.add(JourneyEvent(code=load.id, event="load_planned", detail={"order": order.code}, at=datetime.now(timezone.utc)))
+        db.flush()  # the order's code exists from here
+        # the warehouse plans its load from the order feed (warehouse.wms order sync), not here
+        db.add(JourneyEvent(code=order.code, event="placed", detail={"channel": channel}, at=datetime.now(timezone.utc)))
         made.append(order)
     db.commit()
     for order in made:
-        db.refresh(order)  # load the new loads into order.loads
+        db.refresh(order)
     return made, True
 
 
