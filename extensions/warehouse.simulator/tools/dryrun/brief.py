@@ -24,7 +24,8 @@ def brief(folder):
     if folder.is_file():
         folder = folder.parent
     records = []
-    for line in (folder / "dryrun.jsonl").read_text(encoding="utf-8", errors="replace").splitlines():
+    log_file = folder / "dryrun.jsonl"  # missing when Isaac stopped before the driver started: run.py and isaac.log still say why
+    for line in (log_file.read_text(encoding="utf-8", errors="replace") if log_file.exists() else "").splitlines():
         try:
             records.append(json.loads(line))
         except ValueError:
@@ -191,7 +192,8 @@ def verdict(records, ticks, summary):
     """The first page in brief: pass or fail, the first problem, where every load ended and what each vehicle did."""
     problems = (summary or {}).get("problems") or [[r["vehicle"], r["state"], r.get("detail", "")] for r in records if r.get("kind") == "failure"]
     lines = ["VERDICT " + ("PASS" if summary and summary.get("finished") and not problems else "FAIL")
-             + ("" if summary else " (run stopped early, no summary)")
+             + ("" if summary else " (run stopped early, no summary)" if records else
+                " (the dry-run driver never started: Isaac stopped before it; why is under run.py and ISAAC LOG below)")
              + (" | first problem: " + " ".join(map(str, problems[0])) if problems else "")]
     last = ticks[-1] if ticks else {}
     loads = "; ".join(f"{k} {v[0]}" + (f" at {v[1]}" if v[1] else "") for k, v in (last.get("loads") or {}).items())

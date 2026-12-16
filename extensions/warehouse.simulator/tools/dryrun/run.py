@@ -103,7 +103,7 @@ def main():
     power(args, "at the end")
     print("database removed:", report.get("database_removed"))
     print("summary:", (args.out / "dryrun-summary.json").read_text() if (args.out / "dryrun-summary.json").exists() else "none written")
-    if log.exists():
+    if log.exists() or (args.out / "isaac.log").exists():  # a brief even when Isaac stopped before the driver started
         try:
             from brief import brief  # the key evidence on one screen: send this instead of dryrun.jsonl
             text = brief(args.out)
