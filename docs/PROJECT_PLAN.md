@@ -35,6 +35,52 @@ Live faults are fixed one at a time: stop, fix, resume from there.
 | W2.7 | 24 Dec | 60-minute five-vehicle run with performance measurements | ≥ 100 legs, zero violations; RTF, VRAM, FMS p95 recorded |
 | W2.8 | 24 Dec | Acceptance evidence for sign-off | Pass, partial or fail for every scope row |
 
+## Warehouse state moves into the extensions (WS, owner 2026-12-16; not started)
+
+The storefront keeps orders, what the customer sees, cancellation, returns and sellable stock. Everything the warehouse does moves
+into the extensions. Today the shop's `/simulation` API (about 30 endpoints, `app/services/warehouse.py`, 811 lines, in the shop's
+Postgres) runs:
+- runs and epochs;
+- the mission queue;
+- port slots and load states;
+- route revisions;
+- transports, returns handling and bay-level stock;
+- journeys, reconciliation and the side-effect log.
+
+Checkout also creates the warehouse's load and mission rows, and cancellation reads their states. The architecture deck already places
+WMS in `warehouse.wms` (slide 4).
+
+**Thin order API** (storefront; every call idempotent, the mission bearer token as now):
+
+| Call | Purpose |
+|---|---|
+| `GET /simulation/orders?since=<cursor>` | New and changed orders: lines (SKU, qty), channel, commitment, step, return requests |
+| `POST /simulation/orders/{code}/accept` | Warehouse takes the order: `open` → `accepted`; 409 if already cancelled |
+| `POST /simulation/orders/{code}/commit` | At pickup: `accepted` → `committed`; 409 if cancelling (the one cancel/pickup race point) |
+| `POST /simulation/orders/{code}/progress` | `step` only goes up: Preparing, Packed, Ready for dispatch |
+| `POST /simulation/orders/{code}/cancelled` | Warehouse has discarded the load of a `cancelling` order: shop restocks, order `cancelled` |
+| `POST /simulation/returns/{code}/outcome` | Accepted or rejected after inspection: shop restocks and refunds |
+| `POST /simulation/stock/receipts` | Units that became sellable (accepted replenishment) |
+
+**Cancellation.** If the warehouse has not yet accepted the order, the shop cancels it at once (accept and cancel are both
+compare-and-set). Once accepted, a cancel makes it `cancelling`. The warehouse then discards its load and confirms, or wins at
+`commit` and the shop refuses the cancel.
+
+**In the extensions.** A Kit-free `warehouse_wms/ledger.py` holds the moved logic. It keeps the same methods `WmsClient` has
+today, so callers barely change. It stores state in a local SQLite file per scene, so it survives an Isaac crash. Calls go through
+the executor, never the Kit thread. Bay stock starts from the inventory CSV.
+
+| # | Task | Exit check |
+|---|---|---|
+| WS.1 | Thin order API in storefront-backend, beside the old routes | Backend tests for each call, the accept/commit/cancel races and idempotent retries |
+| WS.2 | `ledger.py`: slots, loads, missions, runs and epochs, routes, transports, returns handling, bay stock, journeys, effects | The backend's warehouse tests ported and passing against SQLite |
+| WS.3 | Order sync in `warehouse.wms`: the feed creates loads and missions; cancellations and returns flow both ways | Checkout to discard, and checkout to `commit`, both pass off-Isaac |
+| WS.4 | FMS, Stations and Simulator use the ledger; order calls go to the thin API | fms, stations, simulator suites pass; one dry run on the workstation |
+| WS.5 | Remove the old warehouse routes, tables and checkout rows from the shop; CLAUDE.md rule: storefront owns orders, extensions own warehouse state | Shop suite passes; no `/simulation` call outside the thin API |
+
+Estimate: three to four working days. W1.7 dry runs continue meanwhile: their faults are in vehicles and Nav2, not in the ledger.
+Decision for the owner: start WS now and accept a later W2 schedule, or after W1.7 passes.
+
 ## After 24 Dec
 
 | # | Task |
@@ -55,6 +101,7 @@ Live faults are fixed one at a time: stop, fix, resume from there.
 | ROS discovery stalls | Staggered launch; restart Zenoh before a run |
 | No lidar in Isaac 6.0.1 | Shared vehicle positions (W2.2) |
 | Physics tested outside Isaac | Nothing accepted on off-Isaac evidence |
+| WS moves 800 lines of ledger logic before 24 Dec | Same method names, backend tests ported first, old routes removed only after a dry run passes on the ledger |
 
 ## Definition of done
 
