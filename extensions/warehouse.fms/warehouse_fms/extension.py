@@ -616,8 +616,10 @@ class WarehouseFmsExtension(omni.ext.IExt):
                    if field and job.state == "Waiting" and job.proposal and (job.released or job.index != 1)
                    for other in self.ops._in_the_way(job, field, self.zones) if other not in busy}  # its cells and the areas it crosses
         self.blocked_since = {key: self.blocked_since.get(key, now) for key in waiting}
-        if not waiting or not field or not self._auto_live() or any(self._is_yield(j) for j in self.ops.active):
-            self._hand_back(now, field)
+        self._hand_back(now, field)
+        if any(self._is_yield(j) for j in self.ops.active):  # one step-aside at a time, unless that one waits for a parked vehicle
+            waiting = {key: job for key, job in waiting.items() if self._is_yield(job)}
+        if not waiting or not field or not self._auto_live():
             return
         from forklift_nav2.fleet_control import commissioned_fleet_ids
 
@@ -650,7 +652,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
     def _hand_back(self, now, field):
         """Two waiting vehicles, each parked on the other's path, would wait for each other for good (dry run 2026-12-16): the one whose
         turn comes later gives its job back while it is still on the way to its source with no grant, so it is idle and steps aside; the
-        dispatcher sends the load again after the cooldown."""
+        dispatcher sends the load again after the cooldown. A step-aside caught like that is called off and chosen again."""
         if not field or not self._auto_live() or sum(j.state == "Waiting" and bool(j.proposal) for j in self.ops.active) < 2:
             self.hand_back_since = {}
             return
@@ -658,12 +660,12 @@ class WarehouseFmsExtension(omni.ext.IExt):
         jobs = {j.vehicle: j for j in order}
         pairs = {}  # (first, later): the later job, which stands on the first one's path while the first stands on its own
         for rank, job in enumerate(order):
-            if job.state != "Waiting" or not job.proposal or self._is_yield(job):
+            if job.state != "Waiting" or not job.proposal:
                 continue
             for blocker in self.ops._in_the_way(job, field, self.zones):
                 other = jobs.get(blocker)
                 if (other is not None and order.index(other) > rank and other.state == "Waiting" and other.index == 0 and other.proposal
-                        and not self._is_yield(other) and blocker not in self.ops.traffic.grants
+                        and blocker not in self.ops.traffic.grants
                         and job.vehicle in self.ops._in_the_way(other, field, self.zones)):
                     pairs[(job.vehicle, blocker)] = other
         self.hand_back_since = {key: self.hand_back_since.get(key, now) for key in pairs}
@@ -671,7 +673,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
             if now - self.hand_back_since[(first, blocker)] >= YIELD_AFTER_SECONDS:
                 for kind in ("dispatch", "dispatch_transport"):
                     self._hold((kind, other.load), now, YIELD_COOLDOWN_SECONDS)
-                self.ops.cancel(blocker)
+                self.ops.cancel(blocker)  # a step-aside has nothing to give back: it is only called off, and chosen again later
                 self.auto_note = f"{blocker} gives {other.load} back to step aside for {first}"
                 return
 

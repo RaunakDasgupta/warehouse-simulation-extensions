@@ -308,8 +308,10 @@ async def warehouse_work():
 
 
 def stalled(shot, watch, now):
-    """Seconds since anything moved or changed while some vehicle waits; 0 while the fleet makes progress."""
-    state = ({v: j[:4] for v, j in shot["jobs"].items()}, shot["poses"])
+    """Seconds since any job changed or a driving vehicle moved while some vehicle waits; 0 while the fleet makes progress. A parked
+    vehicle that slides (AMRs did, metres in an hour, dry run 2026-12-16) is not progress."""
+    driving = {v for v, j in shot["jobs"].items() if j[0] == "Moving"}
+    state = ({v: j[:4] for v, j in shot["jobs"].items()}, {v: xy for v, xy in shot["poses"].items() if v in driving})
     moved = watch.get("state") is None or state[0] != watch["state"][0] or any(
         math.dist(xy, watch["state"][1].get(v, xy)) > 0.05 for v, xy in state[1].items())
     if moved or not any(j[0] == "Waiting" for j in shot["jobs"].values()):
