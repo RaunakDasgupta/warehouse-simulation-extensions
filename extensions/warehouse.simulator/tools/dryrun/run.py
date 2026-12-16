@@ -82,7 +82,8 @@ def main():
     parser.add_argument("--render", choices=("on", "off", "headless"), default="off",
                         help="on: normal viewport; off: window and panels, viewport not drawn; headless: no window at all")
     parser.add_argument("--speed", type=float, default=2.0, help="fleet cruise speed, m/s (scene default 1.5, gate limit 2.25)")
-    parser.add_argument("--startup", type=int, default=480, help="seconds Isaac may take before the driver reports in")
+    # 900: a laptop was still loading the scene's materials 386 s after launch and was stopped at 480 s (2026-12-17)
+    parser.add_argument("--startup", type=int, default=900, help="seconds Isaac may take before the driver reports in")
     # 300: commissioning three Carters blocks Isaac's main thread (no heartbeat) for 90-115 s on the workstation (dry run 15)
     parser.add_argument("--idle", type=int, default=300, help="seconds without a heartbeat before Isaac is stopped")
     args = parser.parse_args()
@@ -164,7 +165,11 @@ def launch(args, settings, extra_env, log, heartbeat):
                 time.sleep(2)
                 age = time.time() - heartbeat.stat().st_mtime if heartbeat.exists() else None
                 if age is None and time.monotonic() - started > args.startup:
-                    stopped(f"STARTUP: no heartbeat {args.startup} s after launch, stopping Isaac")
+                    log_file = args.out / "isaac.log"
+                    quiet = time.time() - log_file.stat().st_mtime if log_file.exists() else None
+                    busy = (f"Isaac's log last changed {quiet:.0f} s ago: " + ("still loading, so a slower PC; run again with a larger --startup"
+                            if quiet < 60 else "silent, so Isaac is stuck; send its last 40 log lines")) if quiet is not None else "no Isaac log"
+                    stopped(f"STARTUP: no heartbeat {args.startup} s after launch, stopping Isaac. {busy}")
                     break
                 if age is not None and age > args.idle:
                     stopped(f"IDLE: no heartbeat for {args.idle} s, stopping Isaac")

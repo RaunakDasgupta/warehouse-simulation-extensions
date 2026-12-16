@@ -229,7 +229,9 @@ $d = (Get-ChildItem C:\evidence -Directory | Sort-Object LastWriteTime | Select-
 | `psycopg` errors under ISAAC LOG | Isaac could not install the ledger's driver | Check the internet connection for the first start, run again |
 | `order sync failed` under ISAAC LOG | The extensions cannot reach the ledger database | Check PostgreSQL is still running |
 | `run.py: IDLE` / `STARTUP` / `TIMEOUT` | The watchdog stopped Isaac | Send the brief |
-| `STARTUP: no heartbeat 480 s after launch` | Isaac ran, but the dry-run driver inside it never started | Send a photo of Isaac's last 40 log lines (command above) and say whether the Isaac window appeared |
+| `STARTUP: no heartbeat … still loading` | Isaac was still loading the scene when the start-up limit (900 s) ran out: a slower PC | Run again with more time: `dryrun.cmd --startup 1500` |
+| `STARTUP: no heartbeat … silent` | Isaac stopped writing its log and the dry-run driver never started: it is stuck | Send a photo of Isaac's last 40 log lines (command above) |
+| Many `[omni.rtx.materials] [UsdToMdl] … can not be found: 'C:/Users/radasgupta/Downloads/Collected_Final_Assembly_23_11/…'` | Textures the scene file points at on the PC it was assembled on | Nothing: those surfaces render without that texture |
 | `PROBLEMS fleet Stalled` | Vehicles waited for each other and nothing moved for 4 minutes | Send the brief |
 | `ON BATTERY` | Windows throttles the PC | Plug it in, run again |
 | The WMS tab's Orders view shows a connection error | Expected: there is no shop to list in a scenario run | Nothing |
