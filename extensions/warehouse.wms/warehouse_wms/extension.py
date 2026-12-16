@@ -2,14 +2,19 @@
 action claims or updates missions."""
 
 import asyncio
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
 import carb
 import omni.ext
 
+from . import service
 from .client import WmsClient
 from .observation import observe
+
+SYNC_SECONDS = 2.0  # how often the order sync reads the shop (or scenario) and delivers the ledger's outbox
 
 
 class WarehouseWmsExtension(omni.ext.IExt):
@@ -32,7 +37,36 @@ class WarehouseWmsExtension(omni.ext.IExt):
         self._history = False
         self._built = False
         hub.register("WMS", self)
+        # the order sync (ledger mode only): one pass at a time on its own thread, never on the Kit thread
+        self._sync_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="warehouse-order-sync")
+        self._sync_future, self._sync_at, self._sync_problems = None, 0.0, 0
+        import omni.kit.app
+
+        self._sync_sub = omni.kit.app.get_app().get_update_event_stream().create_subscription_to_pop(self._sync_tick, name="warehouse order sync")
         self._refresh()
+
+    def _api(self, url):
+        return service.get(lambda: url) or WmsClient(lambda: url)
+
+    def _sync_tick(self, _event):
+        now = time.monotonic()
+        if now < self._sync_at or (self._sync_future is not None and not self._sync_future.done()):
+            return
+        self._sync_at = now + SYNC_SECONDS
+        if self._sync_future is not None:
+            try:
+                result = self._sync_future.result()
+                for problem in result["problems"][self._sync_problems:]:
+                    carb.log_warn(f"[warehouse.wms] order sync: {problem}")
+                self._sync_problems = len(result["problems"])
+            except Exception as error:  # the shop or the ledger database is unreachable: try again next pass
+                carb.log_warn(f"[warehouse.wms] order sync failed: {error}")
+            self._sync_future = None
+        warehouse = service.get(lambda: self._url())
+        if warehouse is not None:
+            import omni.timeline
+
+            self._sync_future = self._sync_pool.submit(warehouse.step, omni.timeline.get_timeline_interface().get_current_time())
 
     def build_page(self):
         self._view_module.build_page(self)
@@ -59,7 +93,7 @@ class WarehouseWmsExtension(omni.ext.IExt):
 
     async def _read(self, url):
         try:
-            snapshot = await asyncio.get_running_loop().run_in_executor(None, observe, url)
+            snapshot = await asyncio.get_running_loop().run_in_executor(None, lambda: observe(url, service.get(lambda: url)))
         except Exception as error:
             self._snapshot = None
             self._message = f"Storefront read failed: {error}"
@@ -124,7 +158,7 @@ class WarehouseWmsExtension(omni.ext.IExt):
 
         async def run():
             try:
-                await asyncio.get_running_loop().run_in_executor(None, lambda: WmsClient(lambda: url).decide_return(code, outcome))
+                await asyncio.get_running_loop().run_in_executor(None, lambda: self._api(url).decide_return(code, outcome))
                 self._message = f"{code}: {outcome}"
             except (OSError, ValueError, RuntimeError) as error:
                 self._message = f"{code}: {error}"
@@ -151,6 +185,9 @@ class WarehouseWmsExtension(omni.ext.IExt):
         from warehouse_ui import hub
 
         hub.unregister("WMS", self)
+        self._sync_sub = None
+        self._sync_pool.shutdown(wait=False, cancel_futures=True)
+        service.reset()
         if self._task:
             self._task.cancel()
         self._built = False

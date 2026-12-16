@@ -28,12 +28,14 @@ def _rows(value, section, keys):
     return value
 
 
-def observe(base_url):
+def observe(base_url, api=None):
+    """`api` is the ledger service (warehouse_wms.service) when it runs the warehouse; the shop's order and product lists still come
+    from the storefront."""
     snapshot = Snapshot()
-    client = WmsClient(lambda: base_url)
+    client = api or WmsClient(lambda: base_url)
     for section in SECTIONS:
         try:
-            if not base_url:
+            if not base_url and (api is None or section in ("orders", "products")):
                 raise ValueError("Storefront API URL is not configured")
             if section == "orders":
                 orders = client.storefront_rows(section)

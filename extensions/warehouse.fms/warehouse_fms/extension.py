@@ -42,10 +42,10 @@ def _spawn(vehicle):
 
 def _wms_client(url):
     try:
-        from warehouse_wms import WmsClient
+        from warehouse_wms import WmsClient, service
     except ImportError:  # the WMS extension is not enabled: no route revisions, queue or slot ledger
         return None
-    return WmsClient(url)
+    return service.get(url) or WmsClient(url)  # the extensions' own ledger when WAREHOUSE_LEDGER_URL is set, else the storefront's
 
 
 class WarehouseFmsExtension(omni.ext.IExt):
@@ -309,7 +309,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         except RuntimeError as error:
             if type(error).__name__ == "ConflictError":
                 return False, str(error)
-            if "HTTP 404" in str(error):
+            if "HTTP 404" in str(error) or type(error).__name__ == "LedgerError":  # not in the ledger (storefront 404 or our own ledger)
                 return True, f"{load} is not in the load ledger; {port} was not reserved"
             return False, f"slot ledger unavailable: {error}"
 

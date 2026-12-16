@@ -153,8 +153,11 @@ cd C:\warehouse-simulation-extensions\extensions\warehouse.simulator
 C:\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\evidence\dry-01 --retail 1 --bulk 1 --replenish 1 --minutes 30
 ```
 
-It makes a scratch database and API, starts Isaac through your pixi workspace, places 1 retail + 1 bulk order and 1 replenishment, and
-lets the FMS run them with no operator. Vehicles cruise at 2.0 m/s here (`--speed`, the scene default is 1.5, the forklift
+It makes a scratch database on your PostgreSQL, starts Isaac through your pixi workspace, and lets the FMS run 1 retail + 1 bulk order
+and 1 replenishment with no operator. Since WS.4 the extensions run the warehouse ledger themselves in that database and take the
+orders from `C:\evidence\dry-01\scenario.json` (written from `--retail` and `--bulk`): no storefront runs. The first start downloads the
+ledger's PostgreSQL driver into Isaac (`psycopg`, internet once). The replenishment starts once the orders are done. For the old way,
+with the storefront API keeping the ledger, add `--source storefront`. Vehicles cruise at 2.0 m/s here (`--speed`, the scene default is 1.5, the forklift
 gate limit 2.25). Why it still takes ~20 min: a full retail journey is 272 m and a replenishment 303 m on the route graph, and the
 scene runs at about 0.2× real time, so every simulated second costs ~5 real seconds. `--minutes 30` is only the give-up limit.
 

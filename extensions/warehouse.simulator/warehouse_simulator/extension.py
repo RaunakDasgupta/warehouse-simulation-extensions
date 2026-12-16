@@ -55,7 +55,7 @@ import warehouse_fms
 from warehouse_fms import FmsDispatch
 from warehouse_stations.runtime import StationRuntime
 from warehouse_stations.workflow import StationWorkflow
-from warehouse_wms import WmsClient
+from warehouse_wms import WmsClient, service as wms_service
 
 
 def _load_sibling(filename, module_name):
@@ -192,7 +192,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         self._route_future: Future[Any] | None = None
         self._route_job = ""
         self._route_message = ""
-        self._wms = WmsClient(self._api_url)
+        self._wms = wms_service.get(self._api_url) or WmsClient(self._api_url)  # the extensions' ledger when WAREHOUSE_LEDGER_URL is set
         from warehouse_ui import hub
 
         hub.register("Simulator", self)

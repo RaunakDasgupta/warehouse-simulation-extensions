@@ -100,9 +100,8 @@ class Ledger:
             raise LedgerError("Set WAREHOUSE_LEDGER_URL to the ledger's PostgreSQL database, e.g. "
                               "postgresql://user:password@127.0.0.1:5432/warehouse_ledger")
         self._lock = threading.Lock()
-        self._db = None
-        with self._tx():
-            self._db.execute(SCHEMA)
+        self._db = None  # connected on the first call, on the caller's worker thread (never the Kit thread at startup)
+        self._ready = False
 
     def _connect(self):
         import psycopg
@@ -118,6 +117,9 @@ class Ledger:
             db = self._connect()
             with db.transaction():
                 db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
+                if not self._ready:
+                    db.execute(SCHEMA)
+                    self._ready = True
                 yield db
 
     def close(self):
@@ -282,6 +284,19 @@ class Ledger:
             self._set("orders", "code", order["code"], commitment="committed")
             self._db.execute("UPDATE outbox SET sent_at = %s WHERE kind = 'commit' AND code = %s AND sent_at IS NULL", (_now(), order["code"]))
             return self._order_out(self._order(code))
+
+    def order_of(self, load_id: str) -> dict | None:
+        """The order a load belongs to, or None for a load the ledger does not know (a transport, a step-aside)."""
+        with self._tx():
+            load = self._one("SELECT order_code FROM loads WHERE id = %s", load_id)
+            return self._order_out(self._order(load["order_code"])) if load else None
+
+    def seed_inventory(self, rows: list[dict]) -> int:
+        """Bay stock for a new ledger; a ledger that already holds stock keeps it (a restart must not reset the warehouse)."""
+        with self._tx():
+            if self._one("SELECT 1 FROM bays LIMIT 1"):
+                return 0
+        return self.load_inventory(rows)
 
     def note(self, code: str, event: str, **detail) -> None:
         """A line in the journey (for example the shop refusing a message)."""
