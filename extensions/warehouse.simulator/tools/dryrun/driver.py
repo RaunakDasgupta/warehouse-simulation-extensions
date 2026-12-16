@@ -2,7 +2,8 @@
 fleet carry the demo orders from spawn to dispatch and writes a log (one JSON line every 2 s) and a summary. Nothing here drives a robot: the
 Simulator, FMS and Vehicles extensions do, exactly as they do for an operator. Started by tools/dryrun/run.py.
 
-Environment: DRYRUN_OUT (log path), DRYRUN_SECONDS (wall-clock limit), SHOT_HEARTBEAT (touched every frame so the launcher knows we are alive)."""
+Environment: DRYRUN_OUT (log path), DRYRUN_SECONDS (wall-clock limit), SHOT_HEARTBEAT (touched every frame so the launcher knows we are alive),
+DRYRUN_REPLENISH (replenishments to ask the ledger for at Start), DRYRUN_TROLLEY (order codes for one trolley), DRYRUN_PROBE (1: Nav2 probes)."""
 import asyncio
 import json
 import math
@@ -18,6 +19,7 @@ import omni.usd
 OUT = Path(os.environ["DRYRUN_OUT"])
 LIMIT = float(os.environ.get("DRYRUN_SECONDS", "1800"))
 LIVE = {"planned", "placed", "in_transit"}
+STALL_SECONDS = 240  # wall seconds with a vehicle waiting and nothing moving: a deadlock, so the run stops with a problem, not at the limit
 events = []
 
 
@@ -276,6 +278,43 @@ async def probe(label, seconds=45):
     log("probe", label=label, output=text[-1800:])
 
 
+async def warehouse_work():
+    """The work the scenario cannot ask for, because it is the warehouse's own and not the shop's: replenishments (forklifts to Stingray)
+    and a trolley (AMR_03), as an operator would with ledger_cli.py. The ledger is called off the Kit thread."""
+    from warehouse_wms import service
+
+    wh, loop = service.current(), asyncio.get_event_loop()
+    count, trolley = int(os.environ.get("DRYRUN_REPLENISH") or 0), [c for c in os.environ.get("DRYRUN_TROLLEY", "").split(",") if c]
+    if wh is None:
+        log("note", message="no warehouse service (WAREHOUSE_LEDGER_URL): no replenishments or trolley")
+        return
+    if count:
+        made = await loop.run_in_executor(None, wh.seed_demo, 0, 0, count)
+        log("warehouse_work", replenishments=made["transports"], skipped=made["skipped"])
+    for _ in range(60):  # the orders reach the ledger with the next order-sync pass
+        if not trolley:
+            return
+        try:
+            log("warehouse_work", trolley=(await loop.run_in_executor(None, wh.request_trolley, trolley))["id"], orders=trolley)
+            return
+        except Exception as error:
+            if type(error).__name__ == "ConflictError":
+                log("note", message=f"no trolley: {error}")
+                return
+            await asyncio.sleep(2)
+    log("note", message=f"no trolley: {trolley} never reached the ledger")
+
+
+def stalled(shot, watch, now):
+    """Seconds since anything moved or changed while some vehicle waits; 0 while the fleet makes progress."""
+    state = ({v: j[:4] for v, j in shot["jobs"].items()}, shot["poses"])
+    moved = watch.get("state") is None or state[0] != watch["state"][0] or any(
+        math.dist(xy, watch["state"][1].get(v, xy)) > 0.05 for v, xy in state[1].items())
+    if moved or not any(j[0] == "Waiting" for j in shot["jobs"].values()):
+        watch.update(state=state, since=now)
+    return now - watch["since"]
+
+
 async def main():
     from warehouse_ui import hub
 
@@ -364,7 +403,9 @@ async def main():
     log("started", notice=getattr(sim._run_notice, "label", ""), message=getattr(sim, "_run_message", ""),
         roster=[[r.name, r.ready, r.valid_binding, r.control, r.physical] for r in roster(sim._stage)])
     last_jobs, problems = {}, []
-    probes = [0, 200]  # seconds after Start at which a fresh ROS process samples the graph (and the forklifts' cmd_vel) for 150 s
+    asyncio.ensure_future(warehouse_work())
+    watch = {}
+    probes = [0, 200] if os.environ.get("DRYRUN_PROBE") else []  # seconds after Start at which a fresh ROS process samples the graph (and the forklifts' cmd_vel) for 150 s
     ticks = 0
     while time.monotonic() - START < LIMIT:
         await frames(60)
@@ -396,6 +437,11 @@ async def main():
         for vehicle in shot["inside_obstacle"]:
             log("collision_risk", vehicle=vehicle, reason="centre inside a map obstacle")
         if any(state[0] in ("Interlocked",) for state in shot["jobs"].values()):
+            break
+        if stalled(shot, watch, time.monotonic()) > STALL_SECONDS:
+            waits = {v: j[4] for v, j in shot["jobs"].items() if j[0] == "Waiting"}
+            problems.append(["fleet", "Stalled", f"nothing moved for {STALL_SECONDS} s: " + "; ".join(f"{v}: {d}" for v, d in waits.items())])
+            log("failure", vehicle="fleet", state="Stalled", detail=problems[-1][2], jobs=shot["jobs"], poses=shot["poses"])
             break
         if finished(shot):
             log("finished")

@@ -47,8 +47,9 @@ def brief(folder):
     say("PHASES " + ", ".join(f"{kind} {first[kind]}" for kind in ("stage_loaded", "initialized", "started") if kind in first)
         + (f", last tick {ticks[-1]['t']} (sim {ticks[-1]['sim_time']})" if ticks else ""))
     for r in records:
-        if r.get("kind") in ("note", "error", "initialize_retry"):
-            say(f"  {r['kind'].upper()} {r['t']}: " + cut(r.get("message") or r.get("trace") or r.get("error"), 170))
+        if r.get("kind") in ("note", "error", "initialize_retry", "warehouse_work"):
+            say(f"  {r['kind'].upper()} {r['t']}: " + cut(r.get("message") or r.get("trace") or r.get("error")
+                or {k: v for k, v in r.items() if k not in ("t", "kind")}, 170))
 
     # stack state changes, per vehicle in one line
     seen, changes = {}, {}

@@ -1,10 +1,12 @@
 """Dry run launcher: a full order-to-dispatch run in the real Isaac Sim app, with Nav2 and ROS 2, against a disposable database.
 
-    C:\\storefront\\backend\\venv\\Scripts\\python.exe -B tools\\dryrun\\run.py --out DIR [--retail 1 --bulk 1 --replenish 1] [--minutes 30] [--speed 2.0] [--render off]
+    C:\\storefront\\backend\\venv\\Scripts\\python.exe -B tools\\dryrun\\run.py --out DIR [--retail 2 --bulk 1 --replenish 2 --trolley 2] [--minutes 45] [--speed 2.0] [--render off]
 
 Needs: PostgreSQL running, the Zenoh router running (pixi run zenoh), Isaac Sim closed. Makes a scratch UTF-8 database on the local
 PostgreSQL (credentials from the storefront backend's .env); the extensions run the warehouse ledger in it (WAREHOUSE_LEDGER_URL) and
-take orders from DIR/scenario.json, written from --retail and --bulk; no storefront runs. Then Isaac Sim through the pixi workspace (the same ROS environment `pixi run sim` uses) with the warehouse extensions and tools/dryrun/driver.py. A heartbeat watchdog stops the whole process tree if Isaac stalls. Writes DIR/dryrun.jsonl and
+take orders from DIR/scenario.json, written from --retail and --bulk; no storefront runs. The defaults are the shortest run that gives
+every vehicle work and drives every kind of journey once: two cartons (AMR_01 and AMR_02), a bulk pallet, a replenishment from ASRS and
+one from inbound (the forklifts), and a trolley with the two retail orders (AMR_03). Then Isaac Sim through the pixi workspace (the same ROS environment `pixi run sim` uses) with the warehouse extensions and tools/dryrun/driver.py. A heartbeat watchdog stops the whole process tree if Isaac stalls. Writes DIR/dryrun.jsonl and
 DIR/dryrun-summary.json, removes the database and leaves no process behind.
 """
 import argparse
@@ -59,10 +61,12 @@ def kill_tree(pid):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--retail", type=int, default=1)
+    parser.add_argument("--retail", type=int, default=2)
     parser.add_argument("--bulk", type=int, default=1)
-    parser.add_argument("--replenish", type=int, default=1)
-    parser.add_argument("--minutes", type=float, default=30)
+    parser.add_argument("--replenish", type=int, default=2, help="pallet moves to Stingray, from ASRS and inbound in turn")
+    parser.add_argument("--trolley", type=int, default=2, help="retail orders put on one trolley for AMR_03 (0: no trolley)")
+    parser.add_argument("--minutes", type=float, default=45)
+    parser.add_argument("--probe", action="store_true", help="sample Nav2 discovery and cmd_vel from a fresh ROS process after Start")
     parser.add_argument("--render", choices=("on", "off", "headless"), default="off",
                         help="on: normal viewport; off: window and panels, viewport not drawn; headless: no window at all")
     parser.add_argument("--speed", type=float, default=2.0, help="fleet cruise speed, m/s (scene default 1.5, gate limit 2.25)")
@@ -98,7 +102,7 @@ def main():
 
 def scenario_file(args):
     """The orders a scenario run works on (warehouse.wms order_sync.ScenarioOrders): --retail cartons and --bulk pallets at the start,
-    with the stock they need; replenishments come from the FMS demo seeding (--replenish)."""
+    with the stock they need. Replenishments and the trolley are the warehouse's own work, not the shop's: driver.py asks the ledger."""
     orders = [{"at": 0, "code": f"ORD_{9001 + k}", "channel": "retail", "lines": [{"sku": "R-1", "qty": 1}]} for k in range(args.retail)]
     orders += [{"at": 0, "code": f"ORD_{9101 + k}", "channel": "bulk", "lines": [{"sku": "B-1", "qty": 1}]} for k in range(args.bulk)]
     inventory = [{"sku": "R-1", "name": "Retail carton", "channel": "retail", "systemId": "AUTOSTORE", "locationId": "AS_1", "quantity": 50},
@@ -126,11 +130,13 @@ def launch(args, settings, extra_env, log, heartbeat):
                # Kit restarts an extension mid-run when anything re-stamps one of its files (sync or indexing tools do)
                "--/app/extensions/fsWatcherEnabled=false",
                "--ext-folder", str(EXTS), "--enable", "omni.pip.compute", "--enable", "warehouse.simulator", *settings,
-               f"--/exts/warehouse.fms/demoReplenish={args.replenish}",
+               # the FMS seeds its demo replenishments only if the ledger has no work yet: here the driver asks for them at Start
+               "--/exts/warehouse.fms/demoReplenish=0",
                f"--/exts/warehouse.vehicles/cruiseSpeed={args.speed}",
                "--exec", str(HERE / "driver.py")] + (["--no-window"] if args.render == "headless" else [])
     env = dict(os.environ, DRYRUN_OUT=str(log), DRYRUN_SECONDS=str(args.minutes * 60), SHOT_HEARTBEAT=str(heartbeat),
-               DRYRUN_PIXI=str(PIXI), DRYRUN_RENDER=args.render, **extra_env)
+               DRYRUN_PIXI=str(PIXI), DRYRUN_RENDER=args.render, DRYRUN_REPLENISH=str(args.replenish), DRYRUN_PROBE="1" if args.probe else "",
+               DRYRUN_TROLLEY=",".join(f"ORD_{9001 + k}" for k in range(min(args.trolley, args.retail))), **extra_env)
     # Isaac's ROS bridge too, like every process Isaac starts: all through the router (process.py ZENOH_CLIENT)
     env.setdefault("ZENOH_CONFIG_OVERRIDE", 'mode="client";connect/endpoints=["tcp/localhost:7447"]')
 

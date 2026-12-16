@@ -614,7 +614,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         busy = {j.vehicle for j in self._open_jobs()}
         waiting = {(job.vehicle, other): job for job in self.ops.active
                    if field and job.state == "Waiting" and job.proposal and (job.released or job.index != 1)
-                   for other in self.ops.traffic.standing_on(job.vehicle, job.proposal[0], field) if other not in busy}
+                   for other in self.ops._in_the_way(job, field, self.zones) if other not in busy}  # its cells and the areas it crosses
         self.blocked_since = {key: self.blocked_since.get(key, now) for key in waiting}
         if not waiting or not field or not self._auto_live() or any(self._is_yield(j) for j in self.ops.active):
             return

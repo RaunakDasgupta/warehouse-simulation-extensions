@@ -158,7 +158,7 @@ Measure the Isaac forklift's tightest turn and its braking. The Nav2 settings as
 `approach_velocity_scaling_dist` in `fleet_nav2_launch.py`. The AMR stacks need the MPPI controller: if a stack log says
 `nav2_mppi_controller` is missing, run `pixi add ros-jazzy-nav2-mppi-controller` in `C:\IsaacSim-ros_workspaces\jazzy_ws`.
 
-## Level 4: dry run, orders to dispatch with vehicles (about 20–25 min)
+## Level 4: dry run, orders to dispatch with vehicles (about 30–40 min)
 
 The extensions run the whole warehouse on their own: the warehouse ledger lives in a scratch PostgreSQL database, the orders come from a
 scenario file, and no storefront runs. Nobody touches Isaac; the FMS does every job.
@@ -171,8 +171,13 @@ Terminal B:
 
 ```powershell
 cd C:\warehouse-simulation-extensions\extensions\warehouse.simulator
-C:\warehouse-simulation-extensions\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\evidence\dry-01 --retail 1 --bulk 1 --replenish 1 --minutes 30
+C:\warehouse-simulation-extensions\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\evidence\dry-01
 ```
+
+The defaults are the shortest run that gives all five vehicles work and drives every kind of journey once: 2 retail orders (cartons
+for AMR_01 and AMR_02, AutoStore → packing → shipping), 1 bulk order (a pallet, ASRS → outbound), 2 replenishments (ASRS → Stingray and
+inbound → Stingray) and 1 trolley with the two retail orders (AMR_03, sorting → staging). Change them with `--retail`, `--bulk`,
+`--replenish` and `--trolley`; `--probe` adds the Nav2 discovery probes (off: they start extra ROS processes while the stacks start).
 
 **What it does**
 
@@ -185,12 +190,14 @@ C:\warehouse-simulation-extensions\storefront\backend\venv\Scripts\python.exe -B
    accepted. The FMS then runs the journeys: it claims missions, has the loads created at their source ports, reserves destinations,
    plans and grants paths, and confirms pickups, placements and receipts in the ledger. A load leaves its source only after its order is
    committed, as it would be with the shop.
-5. `--replenish` pallet moves start once the orders are done (the FMS adds demo replenishments only when it has nothing else to do).
+5. At Start the driver asks the ledger for the replenishments and the trolley, as an operator would with `ledger_cli.py`: they are the
+   warehouse's own work, not the shop's, so the scenario file cannot ask for them.
+6. If a vehicle waits and nothing in the fleet moves for 4 minutes, the run stops with the problem `Stalled` and the waits in the
+   summary, instead of running on to the time limit.
 
 The Python is the backend's only because it has `psycopg` and reads the database password from the backend's `.env`; the storefront app
-itself is not started. Vehicles cruise at 2.0 m/s (`--speed`; the scene default is 1.5, the forklift gate limit 2.25). It still takes
-about 20 minutes: a retail journey is 272 m and a replenishment 303 m on the route graph, and the scene runs at about 0.3× real time.
-`--minutes 30` is only the give-up limit.
+itself is not started. Vehicles cruise at 2.0 m/s (`--speed`; the scene default is 1.5, the forklift gate limit 2.25). It takes
+about 30–40 minutes: the forklifts have three pallet moves between them, and the scene runs at about 0.3× real time. `--minutes 45` is only the give-up limit.
 
 **What it writes** in `C:\evidence\dry-01`: `brief.txt` (the one screen to send), `dryrun.jsonl` (every ~5 s: poses, jobs, gates, stacks,
 AMR drive and wheel spin; failures with their Nav2 and worker lines), `dryrun-summary.json`, `isaac.log`, `scenario.json`, `probe.jsonl`,
@@ -207,6 +214,7 @@ transport left `requested`.
 | `psycopg` errors under ISAAC LOG | Isaac could not install the ledger's driver | Check the internet connection for the first start, run again |
 | `order sync failed` under ISAAC LOG | The extensions cannot reach the ledger database | Check PostgreSQL is still running |
 | `run.py: IDLE` / `STARTUP` / `TIMEOUT` | The watchdog stopped Isaac | Send the brief |
+| `PROBLEMS fleet Stalled` | Vehicles waited for each other and nothing moved for 4 minutes | Send the brief |
 | `ON BATTERY` | Windows throttles the PC | Plug it in, run again |
 | The WMS tab's Orders view shows a connection error | Expected: there is no shop to list in a scenario run | Nothing |
 
