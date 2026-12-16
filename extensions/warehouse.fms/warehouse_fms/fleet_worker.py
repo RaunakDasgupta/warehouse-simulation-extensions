@@ -567,7 +567,11 @@ class Navigation:
             if len(pieces) == 1 and not stalled:
                 break
             rest = type(path)(header=path.header, poses=path.poses[last:])
-            if replans and (stalled or piece_lengths(xy(rest))[0] < LONG_PIECE_METRES):
+            # a long piece absorbs a small miss at the cusp, but not one past the start tolerance: a forklift on a curve at its tightest
+            # radius never regains the line (Mac fleet run 2026-12-17: 0.4 m short, then 0.91 m out of its corridor)
+            if replans and (stalled or piece_lengths(xy(rest))[0] < LONG_PIECE_METRES or math.dist(
+                    self.wait(lambda asked=clock.now().nanoseconds: self.pose(asked), CALL_SECONDS, "fresh TF at cusp")[:2],
+                    xy(rest)[0]) > XY_TOLERANCE):  # asked once: TF always lags the clock, so "newer than now" on every try never comes
                 replans -= 1
                 fresh = self.again(goal, clock)
                 if fresh and stays_near(xy(fresh), granted, REPLAN_CORRIDOR_METRES):
