@@ -116,16 +116,19 @@ class Occupancy:
 
 
 def yaws(stage, sim):
-    """Heading in degrees of each chassis (its +X axis in the world), read from the USD pose."""
-    from pxr import Gf, UsdGeom
+    """Heading in degrees of each chassis (its +X axis in the world), read from PhysX like the positions (USD may lag the simulation)."""
+    from omni.physx import get_physx_interface
     from forklift_nav2.fleet_roster import roster
 
-    cache, result = UsdGeom.XformCache(), {}
+    result = {}
     for row in roster(stage):
-        prim = stage.GetPrimAtPath(row.target + ("/Chassis" if row.role == "pallet" else "/chassis_link"))
-        if prim:
-            axis = cache.GetLocalToWorldTransform(prim).TransformDir(Gf.Vec3d(1, 0, 0))
-            result[row.name] = round(math.degrees(math.atan2(axis[1], axis[0])), 1)
+        try:
+            pose = get_physx_interface().get_rigidbody_transformation(row.target + ("/Chassis" if row.role == "pallet" else "/chassis_link"))
+            x, y, z, w = (float(v) for v in pose["rotation"])
+            if pose.get("ret_val", True):
+                result[row.name] = round(math.degrees(math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))), 1)
+        except Exception:
+            continue
     return result
 
 
@@ -151,6 +154,65 @@ def floor_under():
             out[vehicle] = [round(z, 3), hits or "nothing within 3 m below"]
         except Exception as error:
             out[vehicle] = f"{type(error).__name__}: {error}"[:120]
+    return out
+
+
+def amr_physics():
+    """Why parked AMRs slide with a zero command (runs 1-3 after WS.5: metres in an hour, backwards along their heading, wheels still).
+    Per AMR, from the live stage: each drive and caster wheel's gap to the floor (mm; below 0 is pressed into it, well above 0 carries
+    no weight), the friction its collider gets, the wheel and caster joint drives, and the body masses. Read only."""
+    from omni.physx import get_physx_interface, get_physx_scene_query_interface
+    from pxr import PhysxSchema, Usd, UsdGeom, UsdPhysics, UsdShade
+
+    stage, physx, query = omni.usd.get_context().get_stage(), get_physx_interface(), get_physx_scene_query_interface()
+    out = {}
+    for vehicle in ("AMR_01", "AMR_02", "AMR_03"):
+        base = f"/World/Fleet/Vehicles/{vehicle}/Robot"
+        try:
+            robot, row = stage.GetPrimAtPath(base), {"wheels": {}, "joints": {}, "mass": {}}
+            look = base + "/chassis_link/WarehouseCarter"
+            for prim in Usd.PrimRange(robot):
+                path = str(prim.GetPath())
+                if path.startswith(look):
+                    continue
+                if prim.HasAPI(UsdPhysics.MassAPI) and UsdPhysics.MassAPI(prim).GetMassAttr().Get():
+                    row["mass"][prim.GetName()] = round(UsdPhysics.MassAPI(prim).GetMassAttr().Get(), 1)
+                if prim.IsA(UsdPhysics.RevoluteJoint) and prim.IsActive():
+                    drive = UsdPhysics.DriveAPI.Get(prim, "angular")
+                    friction = PhysxSchema.PhysxJointAPI(prim).GetJointFrictionAttr().Get() if prim.HasAPI(PhysxSchema.PhysxJointAPI) else None
+                    row["joints"][prim.GetName()] = [drive.GetTypeAttr().Get(), drive.GetStiffnessAttr().Get(), drive.GetDampingAttr().Get(),
+                                                     drive.GetMaxForceAttr().Get(), friction] if drive else ["no drive", friction]
+            for wheel in ("wheel_left", "wheel_right", "caster_wheel_left", "caster_wheel_right"):
+                prim = stage.GetPrimAtPath(f"{base}/{wheel}")
+                if not prim:
+                    continue
+                box = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default", "proxy", "guide"]).ComputeUntransformedBound(prim).GetRange()
+                radius = (box.GetMax()[2] - box.GetMin()[2]) / 2 if not box.IsEmpty() else None
+                x, y, z = physx.get_rigidbody_transformation(f"{base}/{wheel}")["position"]
+                floor = []
+
+                def report(hit):  # hits come in no set order: keep every surface below the wheel centre that is not this robot
+                    height = hit.position.z if hasattr(hit.position, "z") else hit.position[2]
+                    if not hit.collision.startswith(base) and height < z:
+                        floor.append(height)
+                    return True
+                query.raycast_all((x, y, z + 0.5), (0, 0, -1), 2.0, report)
+                floor = [max(floor)] if floor else []
+                materials = set()
+                for part in Usd.PrimRange(prim):
+                    if part.HasAPI(UsdPhysics.CollisionAPI):
+                        bound = UsdShade.MaterialBindingAPI(part).ComputeBoundMaterial("physics")[0]
+                        if bound:
+                            m = bound.GetPrim()
+                            materials.add((m.GetName(), m.GetAttribute("physics:staticFriction").Get(), m.GetAttribute("physics:dynamicFriction").Get(),
+                                           m.GetAttribute("physxMaterial:frictionCombineMode").Get()))
+                        else:
+                            materials.add(("default",))
+                gap = round((z - radius - floor[0]) * 1000, 1) if floor and radius else None
+                row["wheels"][wheel] = [gap, round(radius or 0, 3), sorted(materials)]
+            out[vehicle] = row
+        except Exception as error:
+            out[vehicle] = f"{type(error).__name__}: {error}"[:160]
     return out
 
 
@@ -404,6 +466,7 @@ async def main():
     timeline = omni.timeline.get_timeline_interface()
     sim_started = timeline.get_current_time()
     log("floor", label="after Start", vehicles=floor_under())
+    log("amr_physics", label="after Start", vehicles=amr_physics())
     log("started", notice=getattr(sim._run_notice, "label", ""), message=getattr(sim, "_run_message", ""),
         roster=[[r.name, r.ready, r.valid_binding, r.control, r.physical] for r in roster(sim._stage)])
     last_jobs, problems = {}, []
@@ -457,6 +520,7 @@ async def main():
                # real-time factor since Start: simulated seconds per wall second (1.0 = real time)
                "rtf": round((timeline.get_current_time() - sim_started) / max(1e-6, time.monotonic() - START - started_at), 3)}
     log("floor", label="at the end", vehicles=floor_under())
+    log("amr_physics", label="at the end", vehicles=amr_physics())
     log("summary", **summary)
     (OUT.parent / (OUT.stem + "-summary.json")).write_text(json.dumps(summary), encoding="utf-8")
     sim._run_action("stop")

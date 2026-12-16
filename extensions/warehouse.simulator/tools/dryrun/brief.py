@@ -86,6 +86,11 @@ def brief(folder):
                 f" ({(b.get('jobs', {}).get(vehicle) or ['no job'])[0]}), drive command then {command}")
             if (b.get("amr_spin") or {}).get(vehicle) is not None:  # wheels rolling (~distance / 0.14 m rad) or sliding (~0)
                 say(f"      wheels turned {b['amr_spin'][vehicle]} rad in that step ({step / 0.14:.1f} rad if rolling)")
+            yaw = (a.get("yaw") or {}).get(vehicle)
+            if yaw is not None and step > 0:  # which way it slid against where it faces: along the heading or sideways
+                dx, dy = b["poses"][vehicle][0] - a["poses"][vehicle][0], b["poses"][vehicle][1] - a["poses"][vehicle][1]
+                say(f"      that step went {math.degrees(math.remainder(math.atan2(dy, dx) - math.radians(yaw), math.tau)):+.0f} deg from its heading ({yaw:.0f} deg;"
+                    " 0 forwards, 180 backwards, 90 sideways)")
 
     # gate refusals, rejections and timeouts (a forklift whose gate ends disarmed interlocks the fleet)
     events, armed = {}, {}
@@ -143,6 +148,18 @@ def brief(folder):
     for r in records:
         if r.get("kind") == "floor":  # chassis height and the colliders under each vehicle
             say(f"FLOOR {r['label']}: " + cut("; ".join(f"{v} {json.dumps(x)}" for v, x in r["vehicles"].items()), 600))
+
+    for r in records:  # why parked AMRs slide: wheel gaps to the floor (mm), and for the first AMR the friction, drives and masses
+        if r.get("kind") == "amr_physics":
+            rows = r["vehicles"]
+            say(f"AMR PHYSICS {r['label']} wheel gap mm (radius m): " + cut("; ".join(
+                f"{v} " + (" ".join(f"{w.replace('_wheel', '').replace('wheel_', '')} {g[0]} ({g[1]})" for w, g in x["wheels"].items())
+                           if isinstance(x, dict) else str(x)) for v, x in rows.items()), 400))
+            first = next((x for x in rows.values() if isinstance(x, dict)), None)
+            if first and r["label"] == "after Start":
+                say("  friction " + cut(json.dumps({w: g[2] for w, g in first["wheels"].items()}), 300))
+                say("  joints [type, stiffness, damping, max force, joint friction] " + cut(json.dumps(first["joints"]), 300))
+                say("  mass kg " + cut(json.dumps(first["mass"]), 200))
 
     log = folder / "isaac.log"
     if log.exists():
