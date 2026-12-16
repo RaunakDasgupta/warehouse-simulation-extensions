@@ -211,12 +211,25 @@ transport left `requested`.
 
 **Send `brief.txt` after every run, one photo per page.** It is laid out for photos: each page starts with `===== page n/N`, fits one screen and no line runs off the right. Page 1 opens with the VERDICT (pass or fail, the first problem, where every load ended and what each vehicle did); if that page says PASS, the photo of page 1 is enough. For an older run: `python tools\dryrun\brief.py C:\evidence\<folder>`.
 
+**When a run left no brief, or to look again at the newest run** (PowerShell, any folder). The brief of the newest evidence folder:
+
+```powershell
+$d = (Get-ChildItem C:\evidence -Directory | Sort-Object LastWriteTime | Select-Object -Last 1).FullName; C:\warehouse-simulation-extensions\storefront\backend\venv\Scripts\python.exe C:\warehouse-simulation-extensions\extensions\warehouse.simulator\tools\dryrun\brief.py $d
+```
+
+Isaac's own last 40 log lines from the newest run (when the brief says the driver never started, or `run.py: STARTUP`):
+
+```powershell
+$d = (Get-ChildItem C:\evidence -Directory | Sort-Object LastWriteTime | Select-Object -Last 1).FullName; Get-Content "$d\isaac.log" -Tail 40
+```
+
 | In the brief or PowerShell | Meaning | Do |
 |---|---|---|
 | `POSTGRES: cannot reach PostgreSQL` | The database server is not running | Start it (the command is printed), run again |
 | `psycopg` errors under ISAAC LOG | Isaac could not install the ledger's driver | Check the internet connection for the first start, run again |
 | `order sync failed` under ISAAC LOG | The extensions cannot reach the ledger database | Check PostgreSQL is still running |
 | `run.py: IDLE` / `STARTUP` / `TIMEOUT` | The watchdog stopped Isaac | Send the brief |
+| `STARTUP: no heartbeat 480 s after launch` | Isaac ran, but the dry-run driver inside it never started | Send a photo of Isaac's last 40 log lines (command above) and say whether the Isaac window appeared |
 | `PROBLEMS fleet Stalled` | Vehicles waited for each other and nothing moved for 4 minutes | Send the brief |
 | `ON BATTERY` | Windows throttles the PC | Plug it in, run again |
 | The WMS tab's Orders view shows a connection error | Expected: there is no shop to list in a scenario run | Nothing |
