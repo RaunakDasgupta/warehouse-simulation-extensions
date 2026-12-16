@@ -158,7 +158,7 @@ Measure the Isaac forklift's tightest turn and its braking. The Nav2 settings as
 `approach_velocity_scaling_dist` in `fleet_nav2_launch.py`. The AMR stacks need the MPPI controller: if a stack log says
 `nav2_mppi_controller` is missing, run `pixi add ros-jazzy-nav2-mppi-controller` in `C:\IsaacSim-ros_workspaces\jazzy_ws`.
 
-## Level 4: dry run, orders to dispatch with vehicles (about 30–40 min)
+## Level 4: dry run, orders to dispatch with vehicles (about 50 min)
 
 The extensions run the whole warehouse on their own: the warehouse ledger lives in a scratch PostgreSQL database, the orders come from a
 scenario file, and no storefront runs. Nobody touches Isaac; the FMS does every job.
@@ -200,7 +200,7 @@ inbound → Stingray) and 1 trolley with the two retail orders (AMR_03, sorting 
 
 The Python is the backend's only because it has `psycopg` and reads the database password from the backend's `.env`; the storefront app
 itself is not started. Vehicles cruise at 2.0 m/s (`--speed`; the scene default is 1.5, the forklift gate limit 2.25). It takes
-about 30–40 minutes: the forklifts have three pallet moves between them, and the scene runs at about 0.3× real time. `--minutes 45` is only the give-up limit.
+about 50 minutes on the workstation (2026-12-17: one carton was still short of shipping at 45 min): the forklifts have three pallet moves between them, and the scene runs at about 0.3× real time. `--minutes 75` is only the give-up limit; a run that finishes stops at once.
 
 **What it writes** in the evidence folder: `brief.txt` (the one screen to send), `dryrun.jsonl` (every ~5 s: poses, jobs, gates, stacks,
 AMR drive and wheel spin; failures with their Nav2 and worker lines), `dryrun-summary.json`, `isaac.log`, `scenario.json`, `probe.jsonl`,

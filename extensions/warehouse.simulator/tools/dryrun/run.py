@@ -1,6 +1,6 @@
 """Dry run launcher: a full order-to-dispatch run in the real Isaac Sim app, with Nav2 and ROS 2, against a disposable database.
 
-    C:\\storefront\\backend\\venv\\Scripts\\python.exe -B tools\\dryrun\\run.py --out DIR [--retail 2 --bulk 1 --replenish 2 --trolley 2] [--minutes 45] [--speed 2.0] [--render off]
+    C:\\storefront\\backend\\venv\\Scripts\\python.exe -B tools\\dryrun\\run.py --out DIR [--retail 2 --bulk 1 --replenish 2 --trolley 2] [--minutes 75] [--speed 2.0] [--render off]
 
 Needs: PostgreSQL running, the Zenoh router running (pixi run zenoh), Isaac Sim closed. Makes a scratch UTF-8 database on the local
 PostgreSQL (credentials from the storefront backend's .env); the extensions run the warehouse ledger in it (WAREHOUSE_LEDGER_URL) and
@@ -77,7 +77,8 @@ def main():
     parser.add_argument("--bulk", type=int, default=1)
     parser.add_argument("--replenish", type=int, default=2, help="pallet moves to Stingray, from ASRS and inbound in turn")
     parser.add_argument("--trolley", type=int, default=2, help="retail orders put on one trolley for AMR_03 (0: no trolley)")
-    parser.add_argument("--minutes", type=float, default=45)
+    # 75: the default scenario took about 50 min at RTF 0.31 on the workstation (2026-12-17: one carton short at 45 min)
+    parser.add_argument("--minutes", type=float, default=75)
     parser.add_argument("--probe", action="store_true", help="sample Nav2 discovery and cmd_vel from a fresh ROS process after Start")
     parser.add_argument("--render", choices=("on", "off", "headless"), default="off",
                         help="on: normal viewport; off: window and panels, viewport not drawn; headless: no window at all")

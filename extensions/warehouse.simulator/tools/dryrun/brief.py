@@ -196,6 +196,10 @@ def verdict(records, ticks, summary):
                 " (the dry-run driver never started: Isaac stopped before it; why is under run.py and ISAAC LOG below)")
              + (" | first problem: " + " ".join(map(str, problems[0])) if problems else "")]
     last = ticks[-1] if ticks else {}
+    if summary and not summary.get("finished") and not problems:  # nothing failed: the run ran out of time (run.py --minutes)
+        left = [f"{k} {v[0]}" + (f" at {v[1]}" if v[1] else "") for k, v in (last.get("loads") or {}).items() if v[0] != "at_shipping"]
+        left += [f"{k} {v}" for k, v in (last.get("transports") or {}).items() if v == "requested"]
+        lines[0] += " | time limit reached, nothing failed; work left: " + (", ".join(left) or "none")
     loads = "; ".join(f"{k} {v[0]}" + (f" at {v[1]}" if v[1] else "") for k, v in (last.get("loads") or {}).items())
     moves = "; ".join(f"{k} {v}" for k, v in (last.get("transports") or {}).items())
     lines.append(f"  loads: {loads or 'none'} | transports: {moves or 'none'}")
