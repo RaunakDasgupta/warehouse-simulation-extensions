@@ -4,8 +4,10 @@ This extension holds the warehouse: its ledger (`ledger.py`, PostgreSQL) keeps l
 stock, and its order sync (`order_sync.py`) takes orders from the storefront and reports back what the customer must see. The storefront
 owns orders; the extensions own warehouse state (WS.5, 2026-12-16).
 
-**Set up.** Set `WAREHOUSE_LEDGER_URL` (e.g. `postgresql://postgres:PASSWORD@localhost:5432/warehouse_live`) where Isaac starts; without
-it every warehouse call fails with "The warehouse ledger is not set up". The schema is made on first use. `/exts/warehouse.wms/orderSource`
+**Set up.** One database, the store's: set `WAREHOUSE_LEDGER_URL` where Isaac starts to the same database as the backend's `DATABASE_URL`
+(e.g. `postgresql://postgres:PASSWORD@localhost:5432/storefront_live`; `postgresql+psycopg://` as in the `.env` works too). Without it every
+warehouse call fails with "The warehouse ledger is not set up". The ledger keeps its tables in their own schema `warehouse` in that
+database, made on first use, so they never meet the shop's (both have an `orders` table). `/exts/warehouse.wms/orderSource`
 picks where orders come from: `storefront` (default) or `scenario` (a JSON file, `scenarioFile`, for runs without the shop). With the
 storefront, set `apiUrl` (default `http://localhost:8001/api/v1`) and `WAREHOUSE_MISSION_TOKEN` equal to the backend's.
 

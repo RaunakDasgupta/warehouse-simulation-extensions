@@ -524,9 +524,7 @@ def run(args):
               "cases": [], "owner_signoff": "unassigned"}
     if args.baseline and args.baseline.exists():
         report["baseline"] = {"file": str(args.baseline), "sha256": hashlib.sha256(args.baseline.read_bytes()).hexdigest()}
-    ledger_report = {}
-    with scratch_database(report) as url, scratch_database(ledger_report) as ledger_url:
-        report["ledger_database_removed"] = None
+    with scratch_database(report) as url:  # one database, the store's: the warehouse ledger keeps its tables in the schema `warehouse`
         worker = secrets.token_urlsafe(24)
         work = Path(os.environ.get("TEMP", ".")) / ("acceptance_" + uuid.uuid4().hex[:8])
         work.mkdir()
@@ -545,7 +543,7 @@ def run(args):
                 while not server.started and thread.is_alive():
                     time.sleep(.05)
                 timings = {}
-                w = World(f"http://127.0.0.1:{port}", worker, ledger_url.replace("postgresql+psycopg://", "postgresql://", 1), timings)
+                w = World(f"http://127.0.0.1:{port}", worker, url, timings)
                 w.login(SessionLocal)
                 w.product("R-1", 10, 100000)
                 w.product("B-1", 100, 1000, "bulk")
@@ -588,7 +586,6 @@ def run(args):
             finally:
                 server.should_exit = True
                 thread.join(30)
-    report["ledger_database_removed"] = ledger_report.get("database_removed")
     report["duration_s"] = round(time.monotonic() - started, 1)
     return report
 
@@ -620,7 +617,7 @@ def criteria(report):
 
 def markdown(report, rows):
     lines = ["# Acceptance pack report", "", f"Run: {report['utc']}  |  duration {report['duration_s']} s  |  host {report['host']['machine']}",
-             f"PostgreSQL: {report.get('postgres_version', '?').split(',')[0]} ({report.get('scratch_encoding')}), scratch databases removed: shop {report.get('database_removed')}, ledger {report.get('ledger_database_removed')}",
+             f"PostgreSQL: {report.get('postgres_version', '?').split(',')[0]} ({report.get('scratch_encoding')}), scratch database (shop and warehouse ledger) removed: {report.get('database_removed')}",
              f"Baseline: {report.get('baseline', {}).get('sha256', 'not supplied')}", "", "| Criterion | Status | Evidence |", "|---|---|---|"]
     lines += [f"| {r['criterion']} | **{r['status']}** | {r['evidence']} |" for r in rows]
     lines += ["", "## Cases", "", "| Case | Result | Ids |", "|---|---|---|"]

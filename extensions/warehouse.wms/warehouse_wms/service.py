@@ -79,8 +79,8 @@ class Missing:
 
     def __getattr__(self, name):
         def unavailable(*_, **__):
-            raise RuntimeError("The warehouse ledger is not set up: set WAREHOUSE_LEDGER_URL to its PostgreSQL database "
-                               "(see docs/WINDOWS_TEST.md) and restart Isaac Sim")
+            raise RuntimeError("The warehouse ledger is not set up: set WAREHOUSE_LEDGER_URL to the store's database (DATABASE_URL in "
+                               "storefront/backend/.env; see docs/WINDOWS_TEST.md) and restart Isaac Sim")
         return unavailable
 
 

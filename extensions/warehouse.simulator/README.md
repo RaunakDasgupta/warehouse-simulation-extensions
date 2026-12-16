@@ -91,7 +91,7 @@ run. The per-extension READMEs cover the details; the last-run status and what i
    assigns no job to a vehicle before that. Expect minutes, not seconds, on this workstation.
 4. **Automatic operation** (FMS tab, *Run the journeys automatically*, on by default). Orders come from the order source
    (`/exts/warehouse.wms/orderSource`: the shop's thin order API, or a scenario file); the extensions keep the warehouse ledger themselves
-   (warehouse.wms `ledger.py`, in the PostgreSQL database `WAREHOUSE_LEDGER_URL` names; it must be set). When the run has no work, the FMS
+   (warehouse.wms `ledger.py`, in the schema `warehouse` of the store's database, which `WAREHOUSE_LEDGER_URL` names; it must be set). When the run has no work, the FMS
    seeds demo work once per run (`demoReplenish` replenishment pallets; orders come from the order source). Then every 2 s it reads loads, slots and transports and:
    claims each retail mission, asks the Simulator to create the load at its source port, queues the leg, reserves the destination slot,
    plans a Nav2 path, grants a non-conflicting corridor, follows it, confirms pickup and placement against the live chassis and the ledger,

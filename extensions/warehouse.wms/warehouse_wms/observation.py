@@ -39,7 +39,7 @@ def observe(base_url, api=None):
             if section in ("orders", "products") and not base_url:
                 raise ValueError("Storefront API URL is not configured")
             if client is None and section not in ("orders", "products"):
-                raise RuntimeError("The warehouse ledger is not set up: set WAREHOUSE_LEDGER_URL")
+                raise RuntimeError("The warehouse ledger is not set up: set WAREHOUSE_LEDGER_URL to the store's database")
             if section == "orders":
                 orders = shop.storefront_rows(section)
                 if any(not isinstance(o.get("items"), list) or not all(

@@ -1,6 +1,7 @@
 """The warehouse ledger, run by the extensions themselves (plan WS): runs and epochs, missions, port slots, loads, route revisions,
-transports, returns handling, bay stock, journeys and side effects, in its own PostgreSQL database on the workstation
-(WAREHOUSE_LEDGER_URL, e.g. postgresql://user:password@127.0.0.1:5432/warehouse_ledger; the storefront's server, not its database).
+transports, returns handling, bay stock, journeys and side effects. It lives in the store's PostgreSQL database (owner, 2026-12-17:
+one database), in its own schema `warehouse`, so its tables never meet the shop's (both have an `orders`). WAREHOUSE_LEDGER_URL is
+the store's database, as in the backend's .env (DATABASE_URL; postgresql+psycopg:// is accepted as it is).
 Kit-free, so pytest covers it (against an embedded Postgres).
 
 It has `WmsClient`'s method names and answers, so callers barely change, and refuses with the same `ConflictError` (HTTP 409 before).
@@ -27,6 +28,7 @@ STATUS = re.compile(r"[a-z][a-z0-9_]{1,39}")
 RUN_MOVES = {"start": ({"ready", "paused"}, "running"), "pause": ({"running"}, "paused"), "stop": ({"ready", "running", "paused"}, "stopped")}
 PALLET_SOURCES = (("ASRS_OUT", "ASRS", "ASRS_BIN_1"), ("INBOUND_OUT", "INBOUND", "INBOUND_LANE_1"))
 
+SCHEMA_NAME = "warehouse"  # the ledger's tables, inside the store's database
 LOCK = 0x57415245  # one advisory lock key for every ledger transaction
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS orders (code TEXT PRIMARY KEY, channel TEXT NOT NULL, lines JSONB NOT NULL, commitment TEXT NOT NULL,
@@ -95,10 +97,11 @@ def _number(code: str, prefix: str, what: str) -> int:
 
 class Ledger:
     def __init__(self, url: str | None = None):
-        self._url = url or os.environ.get("WAREHOUSE_LEDGER_URL", "")
-        if not self._url:
-            raise LedgerError("Set WAREHOUSE_LEDGER_URL to the ledger's PostgreSQL database, e.g. "
-                              "postgresql://user:password@127.0.0.1:5432/warehouse_ledger")
+        url = url or os.environ.get("WAREHOUSE_LEDGER_URL", "")
+        if not url:
+            raise LedgerError("Set WAREHOUSE_LEDGER_URL to the store's PostgreSQL database (DATABASE_URL in storefront/backend/.env), "
+                              "e.g. postgresql://user:password@127.0.0.1:5432/storefront")
+        self._url = re.sub(r"^postgresql\+psycopg://", "postgresql://", url)  # the backend's SQLAlchemy form
         self._lock = threading.Lock()
         self._db = None  # connected on the first call, on the caller's worker thread (never the Kit thread at startup)
         self._ready = False
@@ -108,7 +111,8 @@ class Ledger:
         from psycopg.rows import dict_row
 
         if self._db is None or self._db.closed or self._db.broken:
-            self._db = psycopg.connect(self._url, autocommit=True, row_factory=dict_row, connect_timeout=5)
+            self._db = psycopg.connect(self._url, autocommit=True, row_factory=dict_row, connect_timeout=5,
+                                       options=f"-c search_path={SCHEMA_NAME}")  # every unqualified table is the warehouse's
         return self._db
 
     @contextmanager
@@ -118,6 +122,7 @@ class Ledger:
             with db.transaction():
                 db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
                 if not self._ready:
+                    db.execute(f"CREATE SCHEMA IF NOT EXISTS {SCHEMA_NAME}")
                     db.execute(SCHEMA)
                     self._ready = True
                 yield db

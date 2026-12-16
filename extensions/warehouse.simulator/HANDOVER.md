@@ -8,7 +8,7 @@ Nothing below is a sign-off.
 
 1. PostgreSQL (the local no-admin server does not start by itself): `~\pgsql\bin\pg_ctl.exe -D ~\pgdata -l ~\pg.log start`.
 2. Storefront API: `C:\warehouse-simulation-extensions\storefront\backend` (see its README), on **port 8001** (`fastapi run --port 8001`; port 8000 is taken by `momsmartclnt` on this PC and answers with an HTTPS redirect). Set `WAREHOUSE_MISSION_TOKEN`; the thin order API (`/simulation/orders` and friends) is closed without it.
-   The warehouse ledger is the extensions' own PostgreSQL database: set `WAREHOUSE_LEDGER_URL` where Isaac starts (`docs/WINDOWS_TEST.md` level 5).
+   One database, the store's: set `WAREHOUSE_LEDGER_URL` where Isaac starts to the backend's `DATABASE_URL`; the warehouse ledger keeps its tables in the schema `warehouse` there (`docs/WINDOWS_TEST.md` level 5).
 3. ROS: from `C:\IsaacSim-ros_workspaces\jazzy_ws`, `pixi run zenoh` (router) and `pixi run sim` (Isaac Sim with the ROS 2 bridge).
 4. Enable the extensions in this folder: Simulator, WMS, FMS, Stations, Vehicles. Open `Final_Assembly.usd`.
 5. Simulator window (the only window; WMS, FMS and Vehicles are its tabs): Discover & validate, Initialize run, then Start. Initialize Run commissions the

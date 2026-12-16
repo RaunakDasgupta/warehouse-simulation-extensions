@@ -32,7 +32,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     url = os.environ.get("WAREHOUSE_LEDGER_URL", "").strip()
     if not url:
-        parser.error("set WAREHOUSE_LEDGER_URL to the ledger database, as for Isaac")
+        parser.error("set WAREHOUSE_LEDGER_URL to the store's database (DATABASE_URL in storefront/backend/.env), as for Isaac")
     ledger = Ledger(url)
     try:
         if args.command == "trolley":

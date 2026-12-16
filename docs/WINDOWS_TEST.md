@@ -96,8 +96,8 @@ C:\isaacsim                                              Isaac Sim 6.0.1
 
 ## Level 1: storefront API and warehouse ledger (no Isaac)
 
-The pack serves the real shop API over its own scratch database and runs the extensions' warehouse ledger in a second one, with the order
-sync between them as in Isaac. It races cancels against pickups and trolleys, receipts, returns and slot reservations.
+The pack serves the real shop API over a scratch database and runs the extensions' warehouse ledger in the same database (its schema
+`warehouse`), with the order sync between them as in Isaac. It races cancels against pickups and trolleys, receipts, returns and slot reservations.
 
 ```powershell
 cd C:\warehouse-simulation-extensions\storefront\backend
@@ -263,18 +263,18 @@ Test-Path C:\warehouse-simulation-extensions\extensions\warehouse.vehicles\scene
 
 The last line must print `True` (else copy the scene, section 0 step 2). Skip the third if Postgres is already running.
 
-**1. Two databases** (once; keep using them). `storefront_live` is the shop's: on its first start it fills itself with the catalog, 8 retail
-orders for the carton AMRs and 2 bulk orders for the forklifts (a database that already has products or orders gets none of this).
-`warehouse_live` is the extensions' warehouse ledger: loads, missions, slots, transports and bay stock. On the first run it takes its bays
-from the shop's stock locations; from then on it keeps its own. At each Start the FMS asks it for 2 replenishment pallets for the forklifts.
+**1. One database, the store's** (once; keep using it). `storefront_live` holds the shop: on its first start it fills itself with the
+catalog, 8 retail orders for the carton AMRs and 2 bulk orders for the forklifts (a database that already has products or orders gets none
+of this). The extensions keep the warehouse ledger (loads, missions, slots, transports, bay stock) in the same database, in their own schema
+`warehouse`, made on the first run; it then takes its bays from the shop's stock locations and keeps its own from there. At each Start the
+FMS asks it for 2 replenishment pallets for the forklifts.
 
 ```powershell
 & "$HOME\pgsql\bin\psql.exe" -U postgres -h localhost -c "CREATE DATABASE storefront_live ENCODING 'UTF8' TEMPLATE template0;"
-& "$HOME\pgsql\bin\psql.exe" -U postgres -h localhost -c "CREATE DATABASE warehouse_live ENCODING 'UTF8' TEMPLATE template0;"
 ```
 
-In `C:\warehouse-simulation-extensions\storefront\backend\.env` end `DATABASE_URL` with `/storefront_live`. Keep both databases for later
-runs; to start again from nothing, drop and create both.
+In `C:\warehouse-simulation-extensions\storefront\backend\.env` end `DATABASE_URL` with `/storefront_live`. Keep the database for later
+runs; to start again from nothing, drop and create it.
 
 **2. Terminal A, ROS router** (leave it running):
 
@@ -290,11 +290,11 @@ cd C:\warehouse-simulation-extensions\storefront\backend
 venv\Scripts\fastapi.exe run --port 8001
 ```
 
-**4. Terminal B, Isaac Sim**, with the same token as the backend and the ledger database (put your Postgres password in the second line):
+**4. Terminal B, Isaac Sim**, with the backend's token and database (both read from its `.env`):
 
 ```powershell
 $env:WAREHOUSE_MISSION_TOKEN = ((Get-Content C:\warehouse-simulation-extensions\storefront\backend\.env | Select-String '^WAREHOUSE_MISSION_TOKEN=').Line -split '=', 2)[1].Trim()
-$env:WAREHOUSE_LEDGER_URL = "postgresql://postgres:YOUR_PG_PASSWORD@localhost:5432/warehouse_live"
+$env:WAREHOUSE_LEDGER_URL = ((Get-Content C:\warehouse-simulation-extensions\storefront\backend\.env | Select-String '^DATABASE_URL=').Line -split '=', 2)[1].Trim()
 cd C:\IsaacSim-ros_workspaces\jazzy_ws
 pixi run sim --ext-folder C:\warehouse-simulation-extensions\extensions --enable warehouse.simulator
 ```
@@ -308,11 +308,11 @@ the lanes have corners they cannot drive yet.
 **6. Run.** At the top of the window: **Discover & Validate** ("Placement markers validated" may stay off) → **Initialize Run** → **Start**.
 **Vehicles** tab, Nav2 stacks: all five must go from *starting* to *running*; allow a few minutes. The FMS then hands out the work by itself.
 
-**7. Trolley AMR.** Nothing in the shop asks for a trolley yet, so AMR_03 waits until you do. Terminal D, after Start (the same
-password as step 4); the first three lines are needed once per terminal, and steps 10 and 11 use them too:
+**7. Trolley AMR.** Nothing in the shop asks for a trolley yet, so AMR_03 waits until you do. Terminal D, after Start (the database
+is read from the backend's `.env`, as in step 4); the first three lines are needed once per terminal, and steps 10 and 11 use them too:
 
 ```powershell
-$env:WAREHOUSE_LEDGER_URL = "postgresql://postgres:YOUR_PG_PASSWORD@localhost:5432/warehouse_live"
+$env:WAREHOUSE_LEDGER_URL = ((Get-Content C:\warehouse-simulation-extensions\storefront\backend\.env | Select-String '^DATABASE_URL=').Line -split '=', 2)[1].Trim()
 cd C:\warehouse-simulation-extensions\extensions\warehouse.wms\tools
 $py = "C:\warehouse-simulation-extensions\storefront\backend\venv\Scripts\python.exe"
 & $py -B ledger_cli.py trolley ORD_1007 ORD_1008
@@ -375,7 +375,7 @@ If it fails:
 | `RecoveryHold` | **Reset**, then Initialize Run and Start again |
 | 401 or 503 in the Logs tab | The token differs or is empty: redo step 4 in a new terminal |
 | "The warehouse ledger is not set up" | `WAREHOUSE_LEDGER_URL` was not set in terminal B: redo step 4 in a new terminal |
-| `password authentication failed` | The Postgres password in `WAREHOUSE_LEDGER_URL` is wrong |
+| `password authentication failed` | The password in `DATABASE_URL` of `storefront\backend\.env` is wrong (terminal B reads it from there) |
 
 ## Other paths
 
