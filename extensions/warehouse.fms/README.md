@@ -106,10 +106,12 @@ connection exists to confirm.
 ## Automatic operation
 
 With **Run the journeys automatically** ticked (default) and the run running with the timeline playing, the FMS runs the journeys itself.
-It uses the WMS client for every storefront call, off the Kit thread:
+Every warehouse call goes, off the Kit thread, to the extensions' own ledger (warehouse.wms `service.py`, when `WAREHOUSE_LEDGER_URL` is
+set) or else to the storefront's `/simulation` API through the WMS client; the calls are the same either way:
 
-- Once per run, if the run has no work, `POST /simulation/demo/seed` places demo orders and replenishment requests (counts:
-  `exts."warehouse.fms".demoRetail`, `demoBulk`, `demoReplenish`; default 2, 1, 2).
+- Once per run, if the run has no work, demo work is seeded (counts: `exts."warehouse.fms".demoRetail`, `demoBulk`, `demoReplenish`;
+  default 2, 1, 2). With the extensions' ledger only the replenishment pallets are made: orders come from the order source (the shop or
+  a scenario file). With the storefront, `POST /simulation/demo/seed` places the demo orders too.
 - Every 2 s it reads loads, slots and transports. A retail load whose mission is not claimed is claimed (`GET /simulation/missions/next?order=`),
   the Simulator is asked to create the load at its source port, and the leg is queued (`auto_dispatch.plan_actions`, a pure function: spawn,
   dispatch, packing start and end, receipt, shipping dispatch, transport dispatch).

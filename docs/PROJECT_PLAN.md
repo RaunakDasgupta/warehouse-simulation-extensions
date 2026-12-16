@@ -78,8 +78,8 @@ the executor, never the Kit thread. Bay stock starts from the inventory CSV.
 | WS.4 | FMS, Stations and Simulator use the ledger. The dry run uses the `scenario` source: `run.py` creates a scratch ledger database on the workstation's PostgreSQL (as it does a scratch shop database today) but no longer needs the storefront database or API (it still runs from the backend's Python, for the Postgres credentials in its `.env`) | fms, stations, simulator suites pass; a dry run on the workstation with Isaac, Zenoh, PostgreSQL and the extensions only (no storefront) |
 | WS.5 | Remove the old warehouse routes, tables and checkout rows from the shop; CLAUDE.md rule: storefront owns orders, extensions own warehouse state | Shop suite passes; no `/simulation` call outside the thin API |
 
-Estimate: three to four working days. W1.7 dry runs continue meanwhile on the current launcher: their faults are in vehicles and Nav2,
-not in the ledger. From WS.4, W1.7's level 4 dry run takes its orders from the extension (`scenario`) and needs no storefront backend (PostgreSQL stays, for the ledger). The brief,
+Estimate: three to four working days. W1.7 dry runs continued on the old launcher until WS.4: their faults are in vehicles and Nav2,
+not in the ledger. Since WS.4 (`run.py --source scenario`, the default), W1.7's level 4 dry run takes its orders from the extension (`scenario`) and needs no storefront backend (PostgreSQL stays, for the ledger). The brief,
 logs and exit check (`"finished": true`, `"problems": []`) stay the same. Level 5, the live run, uses the `storefront` source, so the
 thin API is proved end to end.
 Decision for the owner: start WS now and accept a later W2 schedule, or after W1.7 passes.

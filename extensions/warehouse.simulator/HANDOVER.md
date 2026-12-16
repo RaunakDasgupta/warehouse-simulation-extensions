@@ -79,9 +79,10 @@ The full operating guide (who does what, the WMS and FMS usage, settings and tro
    own startup stall. Not verified live at all: docking at the 0.35 m tolerance, the AMR payload, packing,
    the shipping receipt, the bulk and replenishment legs, collisions (the harness only measures vehicle spacing and map obstacles, not
    PhysX contacts), and the lidar (still off).
-5. Run the harness with `python -B tools\dryrun\run.py --out <folder> --minutes 60` (backend venv python; Isaac closed; Zenoh router running).
-   Output: `dryrun.jsonl` (a line every ~2 s: poses, yaw, jobs, gates, stack states; failure events carry the Nav2 stack log),
-   `isaac.log`. `tools\dryrun\check_params.py` prints the Nav2 parameters the fleet launch really produces; `probe_stacks.py` starts the five
+5. Run the harness with `python -B tools\dryrun\run.py --out <folder> --minutes 60` (backend venv python; Isaac closed; Zenoh router and
+   PostgreSQL running). Since WS.4 it uses the extensions' own ledger in a scratch database and a scenario file (`--source scenario`, the
+   default); `--source storefront` is the old run. Output: `brief.txt` (one screen), `dryrun.jsonl` (a line every ~5 s: poses, jobs, gates,
+   stack states; failure events carry the Nav2 stack and worker lines), `scenario.json`, `isaac.log`. `tools\dryrun\check_params.py` prints the Nav2 parameters the fleet launch really produces; `probe_stacks.py` starts the five
    stacks without Isaac. Loaded radii are estimates; docking is gated at Nav2's 0.35 m arrival tolerance, not the 0.03 m docking target.
 
 ## Known risks and open work

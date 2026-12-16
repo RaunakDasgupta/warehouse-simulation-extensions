@@ -8,7 +8,7 @@ are not in this repo; they run on the development machine before each push.
 |---|---|---|---|
 | 1 | Storefront API: unit tests + 31 concurrent race cases + 100 ledger legs on your Postgres | Postgres | 1 min |
 | 3 | Gate 0: API on Postgres, ROS bridge, wheel motion | Isaac closed, Zenoh | 2 min |
-| 4 | Dry run: an order goes from checkout to dispatch with Nav2 vehicles, no operator | Isaac, Zenoh, Postgres | 20–25 min |
+| 4 | Dry run: scenario orders go to dispatch with Nav2 vehicles, the extensions running the warehouse, no operator | Isaac, Zenoh, Postgres | 20–25 min |
 | 5 | Manual: you place an order in the shop and watch it in Isaac | everything | as long as you like |
 
 All commands are PowerShell. Paths below are the defaults every tool uses; if yours differ, see "Other paths" at the end.
@@ -144,25 +144,60 @@ Measure the Isaac forklift's tightest turn and its braking. The Nav2 settings as
 `approach_velocity_scaling_dist` in `fleet_nav2_launch.py`. The AMR stacks need the MPPI controller: if a stack log says
 `nav2_mppi_controller` is missing, run `pixi add ros-jazzy-nav2-mppi-controller` in `C:\IsaacSim-ros_workspaces\jazzy_ws`.
 
-## Level 4: dry run, checkout to dispatch with vehicles (about 20–25 min)
+## Level 4: dry run, orders to dispatch with vehicles (about 20–25 min)
 
-Isaac closed, Zenoh still running in terminal A. Terminal B:
+The extensions run the whole warehouse on their own: the warehouse ledger lives in a scratch PostgreSQL database, the orders come from a
+scenario file, and no storefront runs. Nobody touches Isaac; the FMS does every job.
+
+**Needs:** Isaac closed; the Zenoh router running in terminal A (level 3); PostgreSQL running, with the user and password from
+`C:\storefront\backend\.env` (`DATABASE_URL`); the PC plugged in; internet the first time (Isaac downloads the ledger's PostgreSQL
+driver, `psycopg[binary]` 3.3.9, into its own Python once).
+
+Terminal B:
 
 ```powershell
 cd C:\warehouse-simulation-extensions\extensions\warehouse.simulator
 C:\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\evidence\dry-01 --retail 1 --bulk 1 --replenish 1 --minutes 30
 ```
 
-It makes a scratch database on your PostgreSQL, starts Isaac through your pixi workspace, and lets the FMS run 1 retail + 1 bulk order
-and 1 replenishment with no operator. Since WS.4 the extensions run the warehouse ledger themselves in that database and take the
-orders from `C:\evidence\dry-01\scenario.json` (written from `--retail` and `--bulk`): no storefront runs. The first start downloads the
-ledger's PostgreSQL driver into Isaac (`psycopg`, internet once). The replenishment starts once the orders are done. For the old way,
-with the storefront API keeping the ledger, add `--source storefront`. Vehicles cruise at 2.0 m/s here (`--speed`, the scene default is 1.5, the forklift
-gate limit 2.25). Why it still takes ~20 min: a full retail journey is 272 m and a replenishment 303 m on the route graph, and the
-scene runs at about 0.2× real time, so every simulated second costs ~5 real seconds. `--minutes 30` is only the give-up limit.
+**What it does**
 
-The dry run no longer draws the 3D viewport (`--render off`, the default; panels stay). To find what rendering really costs, run
-the same dry run three ways and compare `"rtf"` (simulated seconds per real second) in each `dryrun-summary.json`:
+1. Makes a scratch database on your PostgreSQL and points the extensions at it (`WAREHOUSE_LEDGER_URL`). It is dropped at the end.
+2. Writes `C:\evidence\dry-01\scenario.json`: `--retail` carton orders (`ORD_9001`...) and `--bulk` pallet orders (`ORD_9101`...), all at
+   simulated second 0, and the bay stock they need (`R-1` in AutoStore, `B-1` in ASRS and Inbound).
+3. Starts Isaac through your pixi workspace with the warehouse extensions, the order source set to `scenario`, and the dry-run driver,
+   which presses Initialize Run and Start and then only watches.
+4. Every 2 s the order sync reads the scenario into the ledger: each order gets its load (and a picking mission for a carton) and is
+   accepted. The FMS then runs the journeys: it claims missions, has the loads created at their source ports, reserves destinations,
+   plans and grants paths, and confirms pickups, placements and receipts in the ledger. A load leaves its source only after its order is
+   committed, as it would be with the shop.
+5. `--replenish` pallet moves start once the orders are done (the FMS adds demo replenishments only when it has nothing else to do).
+
+The Python is the backend's only because it has `psycopg` and reads the database password from the backend's `.env`; the storefront app
+itself is not started. Vehicles cruise at 2.0 m/s (`--speed`; the scene default is 1.5, the forklift gate limit 2.25). It still takes
+about 20 minutes: a retail journey is 272 m and a replenishment 303 m on the route graph, and the scene runs at about 0.3× real time.
+`--minutes 30` is only the give-up limit.
+
+**What it writes** in `C:\evidence\dry-01`: `brief.txt` (the one screen to send), `dryrun.jsonl` (every ~5 s: poses, jobs, gates, stacks,
+AMR drive and wheel spin; failures with their Nav2 and worker lines), `dryrun-summary.json`, `isaac.log`, `scenario.json`, `probe.jsonl`,
+and `stopped.txt` or `power.txt` when the watchdog stopped Isaac or the PC was on battery.
+
+**Pass** (`dryrun-summary.json`): `"finished": true` and `"problems": []`. Finished means every load reached `at_shipping` and every
+transport left `requested`.
+
+**If it does not finish,** send `brief.txt` (a photo is enough). For an older run: `python tools\dryrun\brief.py C:\evidence\dry-01`.
+
+| In the brief or PowerShell | Meaning | Do |
+|---|---|---|
+| `POSTGRES: cannot reach PostgreSQL` | The database server is not running | Start it (the command is printed), run again |
+| `psycopg` errors under ISAAC LOG | Isaac could not install the ledger's driver | Check the internet connection for the first start, run again |
+| `order sync failed` under ISAAC LOG | The extensions cannot reach the ledger database | Check PostgreSQL is still running |
+| `run.py: IDLE` / `STARTUP` / `TIMEOUT` | The watchdog stopped Isaac | Send the brief |
+| `ON BATTERY` | Windows throttles the PC | Plug it in, run again |
+| The WMS tab's Orders view shows a connection error | Expected: there is no shop to list in a scenario run | Nothing |
+
+**Rendering.** The dry run does not draw the 3D viewport (`--render off`, the default; panels stay). To see what rendering costs, run it
+three ways and compare `"rtf"` (simulated seconds per real second) in each `dryrun-summary.json`:
 
 ```powershell
 C:\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\evidence\dry-on --render on
@@ -170,17 +205,11 @@ C:\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\ev
 C:\storefront\backend\venv\Scripts\python.exe -B tools\dryrun\run.py --out C:\evidence\dry-headless --render headless
 ```
 
-`headless` starts Isaac with no window at all. If it fails before `scene_ready` in `dryrun.jsonl`, the warehouse panels need a
-window; send the log and use `off`. About 0.5 rtf or better brings the whole flow near 10 minutes.
+`headless` starts Isaac with no window at all. If it fails before `scene_ready` in `dryrun.jsonl`, the warehouse panels need a window;
+use `off`.
 
-Pass (`C:\evidence\dry-01\dryrun-summary.json`): `"finished": true` and `"problems": []`. Finished means every load reached
-`at_shipping` and every transport left `requested`, which needs the Phase 0 fixes: placement posted after the vehicle's
-arrived/done/idle burst, departure released only after the ledger accepts it.
-
-Keep the PC plugged in: on battery Windows throttles CPU and GPU and the run goes at half speed (run.py warns). Every run ends by printing a one-screen brief and saving it as `C:\evidence\dry-01\brief.txt`: timing, stack states, metres each
-vehicle drove, gate refusals, job changes, failures with their last Nav2 lines, the cmd_vel probe and Zenoh/AMR lines from `isaac.log`.
-If it does not finish, send `brief.txt` (a photo of it is enough). For an older run: `python tools\dryrun\brief.py C:\evidence\dry-01`. The known blocker here is
-Nav2 stacks stalling on startup (plan W1.2; check level 3b again); the summary shows which stacks were not `running`.
+**The old way.** `--source storefront` runs the dry run as before WS.4: the storefront API starts on a private port over the scratch
+database, keeps the warehouse ledger itself and seeds the demo orders. Use it only to compare; it goes away with WS.5.
 
 ## Level 5: watch all five vehicles work (live, in the Isaac window)
 

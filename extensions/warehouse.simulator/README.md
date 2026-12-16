@@ -89,9 +89,11 @@ run. The per-extension READMEs cover the details; the last-run status and what i
    **Vehicles → Start Nav2 stacks** still starts all five. Watch **Vehicles → Nav2 stacks**: a vehicle
    is *starting* until all its Nav2 servers are active, then *running*. The FMS starts one worker per vehicle when its stack is running and
    assigns no job to a vehicle before that. Expect minutes, not seconds, on this workstation.
-4. **Automatic operation** (FMS tab, *Run the journeys automatically*, on by default). While the run is running the FMS, once per run, asks the
-   API to seed demo work if there is none (`POST /simulation/demo/seed`: 2 retail orders, 1 bulk order, 2 replenishment pallets; change
-   the counts with `--/exts/warehouse.fms/demoRetail`, `demoBulk`, `demoReplenish`). Then every 2 s it reads loads, slots and transports and:
+4. **Automatic operation** (FMS tab, *Run the journeys automatically*, on by default). Orders come from the order source
+   (`/exts/warehouse.wms/orderSource`: the shop's thin order API, or a scenario file); with `WAREHOUSE_LEDGER_URL` set the extensions keep
+   the warehouse ledger themselves (warehouse.wms `ledger.py`), otherwise the storefront's `/simulation` API does. When the run has no work,
+   the FMS seeds demo work once per run (`demoRetail`, `demoBulk`, `demoReplenish`: with the extensions' ledger only the replenishment
+   pallets, since orders come from the order source). Then every 2 s it reads loads, slots and transports and:
    claims each retail mission, asks the Simulator to create the load at its source port, queues the leg, reserves the destination slot,
    plans a Nav2 path, grants a non-conflicting corridor, follows it, confirms pickup and placement against the live chassis and the ledger,
    carries the load object with the vehicle, emulates packing (6 s, as the pseudo-vehicle `PACKING`), runs the second retail leg, posts the
@@ -130,9 +132,12 @@ run. The per-extension READMEs cover the details; the last-run status and what i
 
 ### Dry-run harness
 
-`python -B tools\dryrun\run.py --out <folder> --minutes 60`, with the backend's Python and Isaac closed, starts a scratch database and API,
-Isaac with the extensions, and a driver that presses Initialize and Start and logs poses, jobs, gate commands and Nav2 logs every ~2 s.
-It never drives a vehicle itself. See [HANDOVER.md](HANDOVER.md) for what it has shown so far.
+`python -B tools\dryrun\run.py --out <folder> --minutes 60`, with the backend's Python (for `psycopg` and the database password in its
+`.env`), Isaac closed and the Zenoh router running. By default (`--source scenario`) it makes a scratch PostgreSQL database for the
+extensions' warehouse ledger, writes `scenario.json` from `--retail` and `--bulk`, and starts no storefront; `--source storefront` runs the
+storefront API over the scratch database instead, as before. Then Isaac with the extensions, and a driver that presses Initialize and
+Start and logs poses, jobs, gate commands and Nav2 logs every ~5 s; it never drives a vehicle itself. Every run ends with `brief.txt`, the
+key evidence on one screen. Steps and troubleshooting: `docs/WINDOWS_TEST.md` level 4.
 
 ## Phase 1 fleet scene
 
