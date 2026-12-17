@@ -22,6 +22,34 @@ Live faults are fixed one at a time: stop, fix, resume from there.
 | W1.7 | Dry run and live run in Isaac Sim; fix each fault and resume | Level 4 `"finished": true`, `"problems": []`; level 5 with five vehicles |
 | W1.8 | Measure the real-time factor; commission each vehicle's size, turning and speed | `"rtf"` recorded; measured values in the scene |
 
+### Key deliverables, week 1
+
+Status on 17 Dec 2026: ✅ done · 🔄 in progress · ⬜ planned. Task list with acceptance criteria and subtasks: `Phase1_Weekly_Deliverables.xlsx`.
+
+Planned for week 1:
+- ✅ W1.1 Gate 0 passed on the workstation
+- ✅ W1.2 Five Nav2 stacks start and answer (level 3b); a stack runs only while its vehicle has work
+- ✅ W1.3 MPPI and reversing for every vehicle; all four journeys reach their ports with real Nav2
+- ✅ W1.4 Traffic policies, each covered by FMS tests (149 pass)
+- ✅ W1.5 Step-aside and pickup-clear rule; two vehicles blocking each other are resolved by a hand-back
+- ✅ W1.6 Order-to-dispatch outside Isaac: 22 loads and 2 replenishments delivered with no fault (17 Dec)
+- 🔄 W1.7 Level 4 dry run in Isaac, to pass by 20 Dec: run 6 drove all five vehicles with no fault but ran out of time
+- 🔄 W1.8 Real-time factor known (about 0.2×); vehicle sizes still estimates, to measure by 20 Dec
+
+Added during week 1 (owner requests):
+- ✅ WS Warehouse state in the extensions (WS.1–WS.5): thin order API, warehouse ledger, order sync, shop cleanup
+- ✅ W1.9 One database: the warehouse ledger lives in the store's database
+- ✅ W1.10 One repository for the extensions, storefront backend and storefront frontend
+- ✅ W1.11 Off-Isaac fleet rehearsal on the Mac with real Nav2, run before every push
+- ✅ W1.12 Dry run brief readable from a photo; dry run gives all five vehicles work
+- ✅ W1.13 Faster missions: higher speeds; a grant gives back the corridor already driven
+- ✅ W1.14 Separate pick-up and drop-off places for both forklifts, pallets at two ASRS conveyors, two carton loops
+
+To finish this week (by 20 Dec):
+- ⬜ W1.15 Shorter hold after a hand-back (60 s to 15 s)
+- ⬜ W1.16 Second waiting place per port
+- ⬜ W1.17 Policies tab in the Simulator window: order priority, blocked paths, safety, each with an on/off switch
+
 ## Week 2 (21–24 Dec): fleet-wide end-to-end navigation and acceptance run
 
 | # | Day | Task | Exit check |
@@ -34,6 +62,21 @@ Live faults are fixed one at a time: stop, fix, resume from there.
 | W2.6 | 23 Dec | Retail, bulk, replenishment and trolley journeys live | Each journey confirmed; ledger reconciles |
 | W2.7 | 24 Dec | 60-minute five-vehicle run with performance measurements | ≥ 100 legs, zero violations; RTF, VRAM, FMS p95 recorded |
 | W2.8 | 24 Dec | Acceptance evidence for sign-off | Pass, partial or fail for every scope row |
+
+### Key deliverables, week 2
+
+Status on 17 Dec 2026: ✅ done · 🔄 in progress · ⬜ planned. Task list with acceptance criteria and subtasks: `Phase1_Weekly_Deliverables.xlsx`.
+
+- ⬜ W2.9 Reserve only the next stretch of a path (the largest wait left: junctions held for a whole trip)
+- ⬜ W1.7 Level 5 live run with five vehicles and the storefront (moved from week 1: needs the level 4 pass)
+- ⬜ W2.1 Forklifts drive fixed, validated lanes (today Nav2 plans their paths freely)
+- ⬜ W2.2 Every Nav2 stack sees the other vehicles
+- 🔄 W2.3 Deadlock recovery: mutual blocks and chained step-asides resolved; fleet-wide circular waits open
+- ⬜ W2.4 Entry only with exit space; release only after full clearance
+- ⬜ W2.5 Precise docking, measured per vehicle and port
+- 🔄 W2.6 All four journeys work outside Isaac; to confirm live in Isaac with a reconciled ledger
+- ⬜ W2.7 60-minute five-vehicle run with performance measurements
+- ⬜ W2.8 Acceptance evidence for sign-off
 
 ## Warehouse state moves into the extensions (WS, owner 2026-12-16; WS.1–WS.5 built, the WS.4 dry run not yet run)
 

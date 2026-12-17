@@ -1,6 +1,6 @@
 # Status (update at the end of every step)
 
-Last update: 2026-12-17 (separate pick-up and drop-off places for the two forklifts, two carton loops, four fleet fixes). Plan: two weeks to 24 Dec, rows W1.1–W2.8 in `PROJECT_PLAN.md`. Next: **W1.7, the level 4 dry run in Isaac Sim
+Last update: 2026-12-17 (separate pick-up and drop-off places for the two forklifts, two carton loops, four fleet fixes). Plan: two weeks to 24 Dec, rows W1.1–W2.8 in `PROJECT_PLAN.md`; key deliverables per week in `PROJECT_PLAN.md` and `Phase1_Project_Plan.docx`, task list with acceptance criteria in `Phase1_Weekly_Deliverables.xlsx`. Next: **W1.7, the level 4 dry run in Isaac Sim
 on the workstation**.
 
 ## Works today
