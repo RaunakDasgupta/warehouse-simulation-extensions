@@ -32,6 +32,8 @@ RETRY_SECONDS = 8.0
 YIELD = "YIELD_"  # the load ID of a vehicle stepping aside
 YIELD_AFTER_SECONDS = 8.0  # how long a path must stay blocked by a parked vehicle before that vehicle is asked to step aside
 YIELD_COOLDOWN_SECONDS = 60.0
+HAND_BACK_HOLD_SECONDS = 15.0  # a handed-back load waits at least this long (W1.15; was 60 s), and until the vehicle it gave way for
+# has its grant, at most YIELD_COOLDOWN_SECONDS: sent back sooner, its vehicle stood in the same way again (Mac fleet run e2e-30)
 
 
 def _spawn(vehicle):
@@ -94,7 +96,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.missions, self.mission_sent, self.mission_future, self.mission_key = {}, set(), None, None
         self.slot_context = None
         self.stack_seen, self.pinned, self.waking = {}, None, {}
-        self.blocked_since, self.free_space, self.hand_back_since = {}, None, {}
+        self.blocked_since, self.free_space, self.hand_back_since, self.gave_back = {}, None, {}, {}
         self.worker_at = 0.0
         from warehouse_ui import hub
 
@@ -616,6 +618,19 @@ class WarehouseFmsExtension(omni.ext.IExt):
                    if field and job.state == "Waiting" and job.proposal and (job.released or job.index != 1)
                    for other in self.ops._in_the_way(job, field, self.zones) if other not in busy}  # its cells and the areas it crosses
         self.blocked_since = {key: self.blocked_since.get(key, now) for key in waiting}
+        # a vehicle that just gave its job back already blocked long enough: it steps aside as soon as it is idle, whatever its step-aside
+        # cooldown, or its load comes back to it where it stands (Mac fleet run e2e-29: handed back twice, then held 39 s)
+        giving = {vehicle for vehicle, (at, _, _) in self.gave_back.items() if now - at < HAND_BACK_HOLD_SECONDS}
+        open_jobs = {j.vehicle for j in self.ops.active}
+        for vehicle, (at, beneficiary, load) in list(self.gave_back.items()):
+            if now - at >= YIELD_COOLDOWN_SECONDS or beneficiary not in open_jobs or beneficiary in self.ops.traffic.grants:
+                del self.gave_back[vehicle]  # the load goes once its hold ends
+                continue
+            for kind in ("dispatch", "dispatch_transport"):
+                self.cooldown[(kind, load)] = max(self.cooldown.get((kind, load), 0), now + 1.0)
+        for key in waiting:
+            if key[1] in giving:
+                self.blocked_since[key] = min(self.blocked_since[key], now - YIELD_AFTER_SECONDS)
         self._hand_back(now, field)
         if any(self._is_yield(j) for j in self.ops.active):  # one step-aside at a time, unless that one waits for a parked vehicle
             waiting = {key: job for key, job in waiting.items() if self._is_yield(job)}
@@ -629,7 +644,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 self._wake(blocker)  # it steps aside once its stack is up
                 continue
             if (now - self.blocked_since[(job.vehicle, blocker)] < YIELD_AFTER_SECONDS
-                    or blocker not in controls or blocker in held or self.cooldown.get(("yield", blocker), 0) > now):
+                    or blocker not in controls or blocker in held or (self.cooldown.get(("yield", blocker), 0) > now
+                                                                       and blocker not in giving)):
                 continue
             self._hold(("yield", blocker), now, YIELD_COOLDOWN_SECONDS)
             space = self._free_space_map()
@@ -665,7 +681,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
     def _hand_back(self, now, field):
         """Two waiting vehicles, each parked on the other's path, would wait for each other for good (dry run 2026-12-16): the one whose
         turn comes later gives its job back while it is still on the way to its source with no grant, so it is idle and steps aside; the
-        dispatcher sends the load again after the cooldown. A step-aside caught like that is called off and chosen again."""
+        dispatcher sends the load again once the vehicle it gave way for has its grant (HAND_BACK_HOLD_SECONDS at least). A step-aside
+        caught like that is called off and chosen again."""
         if not field or not self._auto_live() or sum(j.state == "Waiting" and bool(j.proposal) for j in self.ops.active) < 2:
             self.hand_back_since = {}
             return
@@ -687,7 +704,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
         for (first, blocker), other in pairs.items():
             if now - self.hand_back_since[(first, blocker)] >= YIELD_AFTER_SECONDS:
                 for kind in ("dispatch", "dispatch_transport"):
-                    self._hold((kind, other.load), now, YIELD_COOLDOWN_SECONDS)
+                    self._hold((kind, other.load), now, HAND_BACK_HOLD_SECONDS)
+                self.gave_back[other.vehicle] = (now, blocker if other.vehicle == first else first, other.load)
                 self.ops.cancel(other.vehicle)  # a step-aside has nothing to give back: it is only called off, and chosen again later
                 self.auto_note = f"{other.vehicle} gives {other.load} back to step aside for {blocker if other.vehicle == first else first}"
                 return

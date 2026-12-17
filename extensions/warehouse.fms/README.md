@@ -122,8 +122,9 @@ set, or the FMS shows "The warehouse ledger is not set up"):
   `OUTBOUND_PALLET` or `OUTBOUND_PALLET_2` under the pseudo-vehicle `DISPATCH`. The slot is then free and the load's object is taken out of the scene.
 - A vehicle with no job that sits in another vehicle's waiting path is asked to step aside after 8 s (a one-goal job to a free place on the
   Nav2 map, one vehicle at a time, 60 s cooldown) as long as its own stack is running.
-- Two waiting vehicles that each stand on the other's path: after 8 s one gives its job back and steps aside (its load is held from
-  dispatch for 60 s). It is the one whose turn comes later, unless that one already carries its load; then the other gives way.
+- Two waiting vehicles that each stand on the other's path: after 8 s one gives its job back and steps aside as soon as it is idle
+  (its load is held from dispatch for at least 15 s and until the vehicle it gave way for has its grant, at most 60 s). It is the one whose turn
+  comes later, unless that one already carries its load; then the other gives way.
 - Pause, Stop, RecoveryHold, an unticked box, or a stopped timeline hold all of it. The manual buttons keep working as overrides.
 
 ## PPT route preflight (read-only, inside Kit)

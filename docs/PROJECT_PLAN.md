@@ -46,7 +46,7 @@ Added during week 1 (owner requests):
 - ✅ W1.14 Separate pick-up and drop-off places for both forklifts, pallets at two ASRS conveyors, two carton loops
 
 To finish this week (by 20 Dec):
-- ⬜ W1.15 Shorter hold after a hand-back (60 s to 15 s)
+- ✅ W1.15 Shorter hold after a hand-back: at least 15 s (was 60 s), until the other vehicle has its grant
 - ⬜ W1.16 Second waiting place per port
 - ⬜ W1.17 Policies tab in the Simulator window: order priority, blocked paths, safety, each with an on/off switch
 

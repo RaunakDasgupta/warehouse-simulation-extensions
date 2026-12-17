@@ -400,8 +400,9 @@ class Navigation:
         if start is not None:
             request.start = to_pose(start, stamp=stamp).pose
         path = self.execute(ComputePathToPose, "compute_path_to_pose", request, 60).path
-        if self.ns.startswith("amr") and path.poses:
-            # the planner may stop 0.2 m short and the controller 0.15 m before that: finish on the goal, or the arrival check fails
+        if path.poses:
+            # the planner may end off the goal and the controller stop its goal tolerance before that: finish on the goal, or the
+            # arrival check fails (forklifts too: Mac fleet run e2e-28, Smac Hybrid ended 0.064 m off and AGV_01 stopped 0.27 m away)
             end = path.poses[-1].pose.position
             if 0.02 < math.dist((end.x, end.y), goal["position"][:2]) <= XY_TOLERANCE:
                 path.poses.append(request.goal)
