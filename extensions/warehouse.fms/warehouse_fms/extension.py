@@ -97,6 +97,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.auto_busy, self.auto_at, self.auto_note = None, 0.0, ""
         self.demo_run = None
         self.timers, self.cooldown, self.carrying = {}, {}, {}
+        self.last_spawn = {}  # load kind -> the source port its last load was created at (pallets take turns between conveyors)
         self.missions, self.mission_sent, self.mission_future, self.mission_key = {}, set(), None, None
         self.slot_context = None
         self.stack_seen, self.pinned, self.waking = {}, None, {}
@@ -1013,11 +1014,12 @@ class WarehouseFmsExtension(omni.ext.IExt):
         busy = {r.load for r in self.queue} | {j.load for j in self._open_jobs()}
         data, sim_now = self.remote_data, self.timeline.get_current_time()
         for action in auto_dispatch.plan_actions(data.get("loads"), data.get("slots"), busy, sim_now, self.timers, data.get("transports"),
-                                                 self._setting("dispatchSeconds", auto_dispatch.DISPATCH_SECONDS)):
+                                                 self._setting("dispatchSeconds", auto_dispatch.DISPATCH_SECONDS), self.last_spawn):
             if self.cooldown.get((action.kind, action.load), 0) > now:
                 continue
             try:
                 if action.kind == "spawn":
+                    self.last_spawn[auto_dispatch.kind_of(action.load)] = action.port
                     self._auto_job("prepare", lambda a=action: self._prep_call(a), action)
                     return
                 if action.kind in ("dispatch", "dispatch_transport"):

@@ -9,8 +9,8 @@ PACK_SECONDS = 6.0
 DISPATCH_SECONDS = 10.0  # how long a received load stands at its port before the truck takes it
 DISPATCH = "DISPATCH"  # the slot ledger's name for the truck, like PACKING_STATION
 PACKING_STATION = "PACKING"  # the slot ledger's name for the emulated packing step (it is not a vehicle)
-# Two forklift lanes (owner, 2026-12-17: separate pick-up and drop-off places for both forklifts): a pallet is created at whichever ASRS
-# conveyor is free, and its lane's route takes it to that lane's own outbound drop.
+# Two forklift lanes (owner, 2026-12-17: separate pick-up and drop-off places for both forklifts): new pallets take turns between the two
+# ASRS conveyors (a busy one is skipped), and each lane's route takes its pallet to that lane's own outbound drop.
 SOURCES = {"carton": ("AUTOSTORE_OUT",), "pallet": ("ASRS_OUT", "ASRS_OUT_2")}
 LEGS = {("carton", "AUTOSTORE_OUT"): "RetailToPacking", ("carton", "PACKING_OUT"): "RetailToShipping", ("pallet", "ASRS_OUT"): "BulkToOutbound",
         ("pallet", "ASRS_OUT_2"): "BulkToOutbound2"}
@@ -33,9 +33,10 @@ def kind_of(load_id: str) -> str | None:
 
 
 def plan_actions(loads, slots, busy, now: float, timers: dict, transports=(),
-                 dispatch_seconds: float = DISPATCH_SECONDS) -> list[Action]:
+                 dispatch_seconds: float = DISPATCH_SECONDS, last_spawn: dict | None = None) -> list[Action]:
     """The next steps, oldest load first. `busy` holds the load/transport IDs already queued or being driven; `timers` maps a load to
-    the simulation time its packing or its wait for dispatch began, and `now` is simulation time too.
+    the simulation time its packing or its wait for dispatch began, and `now` is simulation time too. `last_spawn` maps a load kind to
+    the source it was last created at; the next one starts looking at the source after it.
     Nothing here changes state: the caller performs an action and the ledger reflects it on the next read."""
     slot = {row.get("port"): row for row in slots or []}
     actions: list[Action] = []
@@ -53,7 +54,12 @@ def plan_actions(loads, slots, busy, now: float, timers: dict, transports=(),
         if kind is None or code in busy:
             continue
         if state == "planned":
-            port = next((p for p in SOURCES[kind] if slot.get(p, {}).get("state") == "empty" and not slot.get(p, {}).get("blocked")
+            sources = SOURCES[kind]
+            last = (last_spawn or {}).get(kind)
+            if last in sources:
+                start = sources.index(last) + 1
+                sources = sources[start:] + sources[:start]
+            port = next((p for p in sources if slot.get(p, {}).get("state") == "empty" and not slot.get(p, {}).get("blocked")
                          and p not in claimed_ports), None)
             if port is not None:
                 claimed_ports.add(port)
