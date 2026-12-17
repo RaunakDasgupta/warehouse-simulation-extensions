@@ -731,6 +731,11 @@ class ForkliftNav2Extension(base.ForkliftExtension):
         self._fleet_stacks.start(specs)
         started = ", ".join(spec["vehicle"] for spec in specs)
         message = f"Nav2 stacks starting: {started}." if started else "Nav2 stacks on standby: each starts when the FMS needs its vehicle."
+        if settings.get_as_bool("/exts/warehouse.vehicles/fleetRviz"):
+            try:
+                self._fleet_stacks.open_view()
+            except Exception as error:  # the view is optional: the run goes on without it
+                message += f" Fleet RViz not opened: {error}."
         return message + (f" Could not configure: {', '.join(problems)}." if problems else "")
 
     def stop_stacks(self):

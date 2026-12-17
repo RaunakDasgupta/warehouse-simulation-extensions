@@ -1,0 +1,313 @@
+# The fleet RViz view (fleet_rviz.py): map, merged TF, each vehicle's pose and plan, and the three Carter cameras.
+# Generated layout; edit freely. Goal tools are left out on purpose: the FMS owns the fleet.
+Panels:
+- Class: rviz_common/Displays
+  Name: Displays
+  Help Height: 0
+  Tree Height: 600
+- Class: rviz_common/Views
+  Name: Views
+Visualization Manager:
+  Class: ''
+  Displays:
+  - Class: rviz_default_plugins/Map
+    Name: Map
+    Enabled: true
+    Alpha: 0.8
+    Color Scheme: map
+    Draw Behind: true
+    Topic:
+      Depth: 5
+      Durability Policy: Transient Local
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /fleet/map
+    Update Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /fleet/map_updates
+    Use Timestamp: false
+    Value: true
+  - Class: rviz_default_plugins/TF
+    Name: Fleet TF
+    Enabled: true
+    Show Arrows: false
+    Show Axes: true
+    Show Names: true
+    Marker Scale: 2
+    Frame Timeout: 15
+    Update Interval: 0
+    Frames:
+      All Enabled: true
+    Value: true
+  - Class: rviz_default_plugins/Odometry
+    Name: AGV_01 pose
+    Enabled: true
+    Keep: 1
+    Position Tolerance: 0.1
+    Angle Tolerance: 0.1
+    Shape:
+      Value: Arrow
+      Color: 245; 121; 0
+      Alpha: 1
+      Shaft Length: 1.2
+      Shaft Radius: 0.15
+      Head Length: 0.5
+      Head Radius: 0.35
+    Covariance:
+      Value: false
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /agv_01/odom
+    Value: true
+  - Class: rviz_default_plugins/Path
+    Name: AGV_01 plan
+    Enabled: true
+    Color: 245; 121; 0
+    Alpha: 1
+    Line Style: Billboards
+    Line Width: 0.12
+    Buffer Length: 1
+    Pose Style: None
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /agv_01/plan
+    Value: true
+  - Class: rviz_default_plugins/Odometry
+    Name: AGV_02 pose
+    Enabled: true
+    Keep: 1
+    Position Tolerance: 0.1
+    Angle Tolerance: 0.1
+    Shape:
+      Value: Arrow
+      Color: 237; 212; 0
+      Alpha: 1
+      Shaft Length: 1.2
+      Shaft Radius: 0.15
+      Head Length: 0.5
+      Head Radius: 0.35
+    Covariance:
+      Value: false
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /agv_02/odom
+    Value: true
+  - Class: rviz_default_plugins/Path
+    Name: AGV_02 plan
+    Enabled: true
+    Color: 237; 212; 0
+    Alpha: 1
+    Line Style: Billboards
+    Line Width: 0.12
+    Buffer Length: 1
+    Pose Style: None
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /agv_02/plan
+    Value: true
+  - Class: rviz_default_plugins/Odometry
+    Name: AMR_01 pose
+    Enabled: true
+    Keep: 1
+    Position Tolerance: 0.1
+    Angle Tolerance: 0.1
+    Shape:
+      Value: Arrow
+      Color: 118; 185; 0
+      Alpha: 1
+      Shaft Length: 1.2
+      Shaft Radius: 0.15
+      Head Length: 0.5
+      Head Radius: 0.35
+    Covariance:
+      Value: false
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /amr_01/odom
+    Value: true
+  - Class: rviz_default_plugins/Path
+    Name: AMR_01 plan
+    Enabled: true
+    Color: 118; 185; 0
+    Alpha: 1
+    Line Style: Billboards
+    Line Width: 0.12
+    Buffer Length: 1
+    Pose Style: None
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /amr_01/plan
+    Value: true
+  - Class: rviz_default_plugins/Odometry
+    Name: AMR_02 pose
+    Enabled: true
+    Keep: 1
+    Position Tolerance: 0.1
+    Angle Tolerance: 0.1
+    Shape:
+      Value: Arrow
+      Color: 52; 101; 164
+      Alpha: 1
+      Shaft Length: 1.2
+      Shaft Radius: 0.15
+      Head Length: 0.5
+      Head Radius: 0.35
+    Covariance:
+      Value: false
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /amr_02/odom
+    Value: true
+  - Class: rviz_default_plugins/Path
+    Name: AMR_02 plan
+    Enabled: true
+    Color: 52; 101; 164
+    Alpha: 1
+    Line Style: Billboards
+    Line Width: 0.12
+    Buffer Length: 1
+    Pose Style: None
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /amr_02/plan
+    Value: true
+  - Class: rviz_default_plugins/Odometry
+    Name: AMR_03 pose
+    Enabled: true
+    Keep: 1
+    Position Tolerance: 0.1
+    Angle Tolerance: 0.1
+    Shape:
+      Value: Arrow
+      Color: 173; 127; 168
+      Alpha: 1
+      Shaft Length: 1.2
+      Shaft Radius: 0.15
+      Head Length: 0.5
+      Head Radius: 0.35
+    Covariance:
+      Value: false
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /amr_03/odom
+    Value: true
+  - Class: rviz_default_plugins/Path
+    Name: AMR_03 plan
+    Enabled: true
+    Color: 173; 127; 168
+    Alpha: 1
+    Line Style: Billboards
+    Line Width: 0.12
+    Buffer Length: 1
+    Pose Style: None
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /amr_03/plan
+    Value: true
+  - Class: rviz_default_plugins/Image
+    Name: AMR_01 front camera
+    Enabled: true
+    Normalize Range: true
+    Median window: 5
+    Min Value: 0
+    Max Value: 1
+    Topic:
+      Depth: 1
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Best Effort
+      Value: /amr_01/front_camera/image_raw
+    Value: true
+  - Class: rviz_default_plugins/Image
+    Name: AMR_02 front camera
+    Enabled: true
+    Normalize Range: true
+    Median window: 5
+    Min Value: 0
+    Max Value: 1
+    Topic:
+      Depth: 1
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Best Effort
+      Value: /amr_02/front_camera/image_raw
+    Value: true
+  - Class: rviz_default_plugins/Image
+    Name: AMR_03 front camera
+    Enabled: true
+    Normalize Range: true
+    Median window: 5
+    Min Value: 0
+    Max Value: 1
+    Topic:
+      Depth: 1
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Best Effort
+      Value: /amr_03/front_camera/image_raw
+    Value: true
+  Enabled: true
+  Name: root
+  Value: true
+  Global Options:
+    Background Color: 40; 42; 45
+    Fixed Frame: map
+    Frame Rate: 15
+  Tools:
+  - Class: rviz_default_plugins/Interact
+  - Class: rviz_default_plugins/MoveCamera
+  - Class: rviz_default_plugins/Select
+  - Class: rviz_default_plugins/Measure
+  Transformation:
+    Current:
+      Class: rviz_default_plugins/TF
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Name: Current View
+      Angle: 0
+      Scale: 4
+      Target Frame: <Fixed Frame>
+      X: -5
+      Y: -130
+      Near Clip Distance: 0.01
+      Value: TopDownOrtho (rviz_default_plugins)
+    Saved: null
+Window Geometry:
+  Height: 1000
+  Width: 1600
+  Hide Left Dock: false
+  Hide Right Dock: true

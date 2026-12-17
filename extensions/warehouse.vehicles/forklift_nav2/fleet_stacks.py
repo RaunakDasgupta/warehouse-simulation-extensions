@@ -13,6 +13,8 @@ LOG_LINES = 25
 START_TIMEOUT_SECONDS, MAX_RESTARTS = 240.0, 1
 STAGGER_SECONDS = 6.0
 SCRIPT = Path(__file__).resolve().parents[1] / "config" / "fleet_nav2_launch.py"
+RVIZ_SCRIPT = SCRIPT.with_name("fleet_rviz.py")  # one RViz for the fleet: merged TF, the map, plans and the AMR camera feeds
+RVIZ_CONFIG = SCRIPT.with_name("fleet.rviz")
 ESTIMATED_RADIUS = {"pallet": 1.94, "carton": 0.8, "trolley": 1.4}  # scene envelopes (incl. margin); used until commissioning measures loadedRadius
 TURNING_RADIUS = {"pallet": 2.0, "carton": 0.5, "trolley": 0.5}  # the forklift steers; the Carters are differential-drive and can turn tightly
 
@@ -79,6 +81,7 @@ class FleetStacks:
         self._launched = {}  # vehicle -> [spec, launch time, restarts]
         self._logs = {}  # vehicle -> the last few lines the stack printed
         self._state = {}  # vehicle -> 'starting' | 'running' (Nav2 active) | 'failed: <message>'
+        self._view = None  # the fleet RViz process, while its window is open
 
     def recent_logs(self, vehicle):
         return list(self._logs.get(vehicle, ()))
@@ -132,7 +135,35 @@ class FleetStacks:
             return str(error)
         return None
 
+    def open_view(self):
+        """Open the fleet RViz window (once); it closes with the stacks or when the operator closes it."""
+        if self._view is None:
+            self._view = self._spawn(str(RVIZ_SCRIPT), ["--config", str(RVIZ_CONFIG)])
+
+    def _poll_view(self):
+        while self._view is not None:
+            try:
+                event = self._view.events.get_nowait()
+            except queue.Empty:
+                return
+            if event.get("event") == "exit":
+                self._close_view()
+            elif event.get("event") == "log" and self._report is not None:
+                try:
+                    self._report("Fleet RViz", str(event.get("message", ""))[:300], None)
+                except Exception:
+                    pass  # the log view must never break the stacks
+
+    def _close_view(self):
+        view, self._view = self._view, None
+        if view is not None:
+            try:
+                view.close()
+            except Exception:
+                pass
+
     def stop(self):
+        self._close_view()
         for vehicle in list(self._processes):
             self._close(vehicle)
         self._pending.clear()
@@ -157,6 +188,7 @@ class FleetStacks:
         self._launched[vehicle] = [spec, self._clock(), restarts + 1]
 
     def poll(self):
+        self._poll_view()
         self._launch_pending()
         for vehicle, process in list(self._processes.items()):
             while vehicle in self._processes:

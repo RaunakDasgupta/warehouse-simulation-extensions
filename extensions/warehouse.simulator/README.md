@@ -347,7 +347,16 @@ one request per robot or load may be active. See the [FMS runbook](../warehouse.
 for loaded radii, shared junctions, handoffs, and cancellation. Do not send
 independent RViz motion goals while FMS owns the fleet.
 
-To observe `AGV_01`, play the fleet scene with the ROS bridge enabled, start
+**Fleet view.** When the Nav2 stacks start, the Vehicles extension opens one RViz window for
+the whole fleet (`warehouse.vehicles/config/fleet_rviz.py` with `fleet.rviz`; setting
+`/exts/warehouse.vehicles/fleetRviz`). Each stack keeps its own `/<ns>/tf`, but the frames are
+prefixed per vehicle under the shared `map`, so the script relays the five trees onto
+`/fleet/tf` and `/fleet/tf_static`, republishes the first vehicle map on `/fleet/map`, and runs
+rviz2 on them with sim time: map, TF, each vehicle's odometry arrow and Nav2 plan, and the three
+Carter front cameras (Best Effort). It runs in the Jazzy pixi environment as a Zenoh client like
+the stacks and closes with Kit. The forklifts carry no camera.
+
+To observe one vehicle alone instead (for example `AGV_01`), play the fleet scene with the ROS bridge enabled, start
 its Nav2 stack for the map, then from a Jazzy shell on the same ROS domain run:
 
 ```powershell

@@ -308,6 +308,10 @@ shows **Graph rN active**. The AMRs then keep to the lanes; the forklifts plan t
 
 **6. Run.** At the top of the window: **Discover & Validate** ("Placement markers validated" may stay off) → **Initialize Run** → **Start**.
 **Vehicles** tab, Nav2 stacks: all five must go from *starting* to *running*; allow a few minutes. The FMS then hands out the work by itself.
+A **fleet RViz** window opens with the stacks: the map (as soon as the first stack is up), every vehicle's frames, pose arrow and planned
+path, and the three Carter front cameras in their own panels. Photograph it next to the Isaac viewport. If it does not open, the
+**Run & results** logs show the reason under *Fleet RViz*; turn it off with `--/exts/warehouse.vehicles/fleetRviz=false` if the PC
+struggles. Do not set goals in RViz: the FMS owns the fleet.
 
 **7. Trolley AMR.** Nothing in the shop asks for a trolley yet, so AMR_03 waits until you do. Terminal D, after Start (the database
 is read from the backend's `.env`, as in step 4); the first three lines are needed once per terminal, and steps 10 and 11 use them too:
