@@ -247,8 +247,16 @@ positions in the outbound area represent shipping and pallet receiving, and
 (`/World/Sortingconveyor_subassembly`, measured free in the occupancy map; the pose
 is a draft until its docking is validated). These are **vehicle approach
 poses**, not load spawn transforms.
-Only `AUTOSTORE_OUT`, `ASRS_OUT`, `INBOUND_OUT` and `SORTING_OUT` permit a new physical
-load (`warehouse:allowsNewLoad`). `PACKING_OUT` hands off the existing
+Only `AUTOSTORE_OUT`, `ASRS_OUT`, `ASRS_OUT_2`, `INBOUND_OUT` and `SORTING_OUT` permit a new physical
+load (`warehouse:allowsNewLoad`). The two forklifts each have a lane (2026-12-17):
+a pallet is created at whichever ASRS conveyor is free (`ASRS_OUT` at conveyor 05, `ASRS_OUT_2` at conveyor 11), and goes to that lane's
+own outbound place (`OUTBOUND_PALLET`, `OUTBOUND_PALLET_2`). Inbound replenishment goes to `STINGRAY_IN_2` at the north end of the Stingray
+conveyor, ASRS replenishment to `STINGRAY_IN` at its south end. Each place has its own traffic zone. A forklift unloading at
+`STINGRAY_IN_2` stands inside the J9 crossing, so other vehicles wait there until it backs out. Forklifts plan their own paths (Nav2),
+and the only way to conveyor 11 passes in front of conveyor 05: a forklift loading at `ASRS_OUT` makes one bound for `ASRS_OUT_2` wait
+until it leaves (the floor south of the conveyors is free only to y = -111).
+Carton AMRs run two loops that no longer cross (2026-12-17): AutoStore to packing through J10, J6 and J5, and packing to shipping
+west through J14, J15 (on the sorting spur) and J3, then down to J2. Before, both used the one lane between J6 and J5 and took turns on it. `PACKING_OUT` hands off the existing
 carton; `TROLLEY_STAGING` is a delivery port. This flag
 does not grant station capacity or authorize a transfer. The former
 `OUTBOUND_TROLLEY` port and `TrolleyToOutbound` mission were replaced by this

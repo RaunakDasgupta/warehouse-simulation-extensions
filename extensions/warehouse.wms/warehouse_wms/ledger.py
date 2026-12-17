@@ -23,7 +23,7 @@ from .client import ConflictError
 LIVE = ("planned", "placed", "in_transit")
 FAILED = frozenset({"mission_failed", "nav2_failed", "timed_out", "cancelled"})
 TERMINAL = FAILED | {"pickup_complete"}
-HANDOFF = {"carton": "SHIPPING_IN", "pallet": "OUTBOUND_PALLET"}
+HANDOFF = {"carton": ("SHIPPING_IN",), "pallet": ("OUTBOUND_PALLET", "OUTBOUND_PALLET_2")}  # where a load is received (2 forklift lanes)
 STATUS = re.compile(r"[a-z][a-z0-9_]{1,39}")
 RUN_MOVES = {"start": ({"ready", "paused"}, "running"), "pause": ({"running"}, "paused"), "stop": ({"ready", "running", "paused"}, "stopped")}
 PALLET_SOURCES = (("ASRS_OUT", "ASRS", "ASRS_BIN_1"), ("INBOUND_OUT", "INBOUND", "INBOUND_LANE_1"))
@@ -601,7 +601,7 @@ class Ledger:
             return _slot_out(self._slot(port))
 
     def load_receipt(self, code: str, location: str, run_id: str | None = None, epoch: int | None = None) -> dict:
-        """The load reached its handoff port (cartons SHIPPING_IN, pallets OUTBOUND_PALLET): the order is ready for dispatch."""
+        """The load reached its handoff port (cartons SHIPPING_IN, pallets OUTBOUND_PALLET or OUTBOUND_PALLET_2): the order is ready for dispatch."""
         with self._tx():
             self._check_epoch(epoch)
             load = self._load(code)
@@ -610,8 +610,8 @@ class Ledger:
                 if load["location"] != location:
                     raise ConflictError(f"{code} was already received at {load['location']}.")
                 return _load_out(load, self._mission_status(code))
-            if location != HANDOFF[load["kind"]]:
-                raise ConflictError(f"A {load['kind']} is received at {HANDOFF[load['kind']]}, not {location}.")
+            if location not in HANDOFF[load["kind"]]:
+                raise ConflictError(f"A {load['kind']} is received at {' or '.join(HANDOFF[load['kind']])}, not {location}.")
             if order["commitment"] in ("cancelling", "cancelled"):
                 raise ConflictError(f"{order['code']} is {order['commitment']}.")
             slot = self._one("SELECT * FROM slots WHERE port = %s", location)

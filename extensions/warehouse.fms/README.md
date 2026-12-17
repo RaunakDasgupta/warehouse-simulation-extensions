@@ -118,16 +118,18 @@ set, or the FMS shows "The warehouse ledger is not set up"):
   likewise at the destination. The scene object rides with the vehicle between the two. Packing is emulated for 6 s under the
   pseudo-vehicle `PACKING`; the second retail leg and the shipping receipt follow. Replenishment and trolley runs have no scene object and are
   accepted on delivery.
-- Simulated dispatch: `exts."warehouse.fms".dispatchSeconds` (default 10) simulated seconds after its receipt, a load leaves `SHIPPING_IN` or
-  `OUTBOUND_PALLET` under the pseudo-vehicle `DISPATCH`. The slot is then free and the load's object is taken out of the scene.
+- Simulated dispatch: `exts."warehouse.fms".dispatchSeconds` (default 10) simulated seconds after its receipt, a load leaves `SHIPPING_IN`,
+  `OUTBOUND_PALLET` or `OUTBOUND_PALLET_2` under the pseudo-vehicle `DISPATCH`. The slot is then free and the load's object is taken out of the scene.
 - A vehicle with no job that sits in another vehicle's waiting path is asked to step aside after 8 s (a one-goal job to a free place on the
   Nav2 map, one vehicle at a time, 60 s cooldown) as long as its own stack is running.
+- Two waiting vehicles that each stand on the other's path: after 8 s one gives its job back and steps aside (its load is held from
+  dispatch for 60 s). It is the one whose turn comes later, unless that one already carries its load; then the other gives way.
 - Pause, Stop, RecoveryHold, an unticked box, or a stopped timeline hold all of it. The manual buttons keep working as overrides.
 
 ## PPT route preflight (read-only, inside Kit)
 
 Use the **live composed stage**, not a mission JSON or a saved copy. `route_id`
-is the leaf name of one of `RetailToPacking`, `RetailToShipping`, `BulkToOutbound`,
+is the leaf name of one of `RetailToPacking`, `RetailToShipping`, `BulkToOutbound`, `BulkToOutbound2`,
 `InboundToStingray`, `AsrsToStingray`, or `TrolleyToStaging`. No other flow is inferred.
 
 ```python

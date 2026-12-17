@@ -671,23 +671,25 @@ class WarehouseFmsExtension(omni.ext.IExt):
             return
         order = self.ops._turns(field, self.zones)
         jobs = {j.vehicle: j for j in order}
-        pairs = {}  # (first, later): the later job, which stands on the first one's path while the first stands on its own
+        pairs = {}  # (first, later): the job that gives back, the later one unless it already carries its load (e2e-24: 330 s stuck)
+        can_give_back = lambda j: j.index == 0 and j.vehicle not in self.ops.traffic.grants
         for rank, job in enumerate(order):
             if job.state != "Waiting" or not job.proposal:
                 continue
             for blocker in self.ops._in_the_way(job, field, self.zones):
                 other = jobs.get(blocker)
-                if (other is not None and order.index(other) > rank and other.state == "Waiting" and other.index == 0 and other.proposal
-                        and blocker not in self.ops.traffic.grants
+                if (other is not None and order.index(other) > rank and other.state == "Waiting" and other.proposal
                         and job.vehicle in self.ops._in_the_way(other, field, self.zones)):
-                    pairs[(job.vehicle, blocker)] = other
+                    giver = other if can_give_back(other) else job if can_give_back(job) else None
+                    if giver is not None:
+                        pairs[(job.vehicle, blocker)] = giver
         self.hand_back_since = {key: self.hand_back_since.get(key, now) for key in pairs}
         for (first, blocker), other in pairs.items():
             if now - self.hand_back_since[(first, blocker)] >= YIELD_AFTER_SECONDS:
                 for kind in ("dispatch", "dispatch_transport"):
                     self._hold((kind, other.load), now, YIELD_COOLDOWN_SECONDS)
-                self.ops.cancel(blocker)  # a step-aside has nothing to give back: it is only called off, and chosen again later
-                self.auto_note = f"{blocker} gives {other.load} back to step aside for {first}"
+                self.ops.cancel(other.vehicle)  # a step-aside has nothing to give back: it is only called off, and chosen again later
+                self.auto_note = f"{other.vehicle} gives {other.load} back to step aside for {blocker if other.vehicle == first else first}"
                 return
 
     def _carry_loads(self):

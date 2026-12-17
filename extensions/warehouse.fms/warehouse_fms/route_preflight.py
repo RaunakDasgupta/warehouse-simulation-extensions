@@ -9,7 +9,7 @@ PORTS = FLEET + "/Ports"
 MISSIONS = FLEET + "/Missions"
 VEHICLES = FLEET + "/Vehicles"
 ROUTES = frozenset({
-    "RetailToPacking", "RetailToShipping", "BulkToOutbound",
+    "RetailToPacking", "RetailToShipping", "BulkToOutbound", "BulkToOutbound2",
     "InboundToStingray", "AsrsToStingray", "TrolleyToStaging",
 })
 VEHICLE_ROLES = {"AGV_01": "pallet", "AGV_02": "pallet", "AMR_01": "carton",

@@ -46,3 +46,20 @@ def poses(points, goal_yaw: float) -> list:
     x, y = points[-1]
     result.append((x, y, goal_yaw))
     return result
+
+
+def direction_pieces(points):
+    """Split a path at its cusps (where travel turns back on itself), the same test Nav2's RPP uses: [(first, last), ...] index
+    ranges that share the cusp point. Pure pursuit cannot cross a cusp on a real vehicle: its lookahead shrinks to the cusp, and a few
+    centimetres of overshoot put the target behind it, so it rocks forward and back. Driving each piece as its own goal makes the
+    vehicle stop at the cusp, then set off the other way, as a forklift changes direction."""
+    pieces, first, previous = [], 0, None  # previous: the last step longer than 1 mm (repeated points are not a change of direction)
+    for i in range(1, len(points)):
+        step = (points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1])
+        if math.hypot(*step) < 1e-3:
+            continue
+        if previous and previous[0] * step[0] + previous[1] * step[1] < 0:
+            pieces.append((first, i - 1))
+            first = i - 1
+        previous = step
+    return pieces + [(first, len(points) - 1)]

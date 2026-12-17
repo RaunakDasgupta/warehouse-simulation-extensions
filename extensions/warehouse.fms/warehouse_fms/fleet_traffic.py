@@ -79,7 +79,7 @@ def leaves(points, padded, xy, size):
 
 def started_in(zone, points, radius):
     """The path starts inside this zone: another vehicle already in it does not keep this one from leaving (Mac fleet run 2026-12-17:
-    AGV_02 and AMR_01 both in OutboundThroat, each waiting for the other to clear it). The zone stops vehicles entering it."""
+    AGV_02 and AMR_01 both in the old OutboundThroat zone, each waiting for the other to clear it). The zone stops vehicles entering it."""
     return bool(points) and zone.intersects(points[0], points[0], radius)
 
 

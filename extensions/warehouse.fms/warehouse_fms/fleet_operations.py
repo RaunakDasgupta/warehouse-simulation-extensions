@@ -5,6 +5,7 @@ import math
 from queue import Empty
 import time
 
+from .authored_route import direction_pieces
 from .fleet_traffic import TRACKING_MARGIN, DirectionConflict, FleetTraffic, corridor, leaves, started_in
 
 # The worker refuses a grant whose path starts further than this from the robot (fleet_worker XY_TOLERANCE), and that refusal
@@ -229,7 +230,9 @@ class FleetOperations:
         xy = field[j.vehicle][0]
         if j.trimmed_at is not None and math.dist(xy, j.trimmed_at) < TRIM_METRES:
             return
-        window = j.granted[j.passed:j.passed + TRIM_WINDOW]  # forward only: a path that comes back past here keeps its later part
+        # forward only, and not past the next cusp: a path that comes back alongside itself has closer points after it (e2e-23)
+        cusp = j.passed + direction_pieces(j.granted[j.passed:])[0][1]
+        window = j.granted[j.passed:min(j.passed + TRIM_WINDOW, cusp + 1)]
         j.passed += min(range(len(window)), key=lambda i: math.dist(window[i], xy))
         j.trimmed_at = xy
         try:

@@ -31,7 +31,7 @@ Select an order to inspect its actual lines, available stock, fulfilment step,
 its load (ID, state, mission status; origin, destination and vehicle only when
 the latest mission is for that order) and a fulfilment stepper derived from the
 reported mission and order step. "Ready for dispatch" is never shown until every
-load of the order is confirmed at its hand-off (a pallet at `OUTBOUND_PALLET` for bulk).
+load of the order is confirmed at its hand-off (a pallet at `OUTBOUND_PALLET` or `OUTBOUND_PALLET_2` for bulk).
 **Inventory** shows total, reserved, available and **quarantined** bay stock from the
 ledger's reservations and returns. A cancelling order reads "Cancelling:
 waiting for the warehouse" and only becomes "Cancelled" once the load has been

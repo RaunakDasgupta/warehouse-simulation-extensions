@@ -9,9 +9,12 @@ PACK_SECONDS = 6.0
 DISPATCH_SECONDS = 10.0  # how long a received load stands at its port before the truck takes it
 DISPATCH = "DISPATCH"  # the slot ledger's name for the truck, like PACKING_STATION
 PACKING_STATION = "PACKING"  # the slot ledger's name for the emulated packing step (it is not a vehicle)
-SOURCES = {"carton": "AUTOSTORE_OUT", "pallet": "ASRS_OUT"}
-LEGS = {("carton", "AUTOSTORE_OUT"): "RetailToPacking", ("carton", "PACKING_OUT"): "RetailToShipping", ("pallet", "ASRS_OUT"): "BulkToOutbound"}
-HANDOFF = {"carton": "SHIPPING_IN", "pallet": "OUTBOUND_PALLET"}
+# Two forklift lanes (owner, 2026-12-17: separate pick-up and drop-off places for both forklifts): a pallet is created at whichever ASRS
+# conveyor is free, and its lane's route takes it to that lane's own outbound drop.
+SOURCES = {"carton": ("AUTOSTORE_OUT",), "pallet": ("ASRS_OUT", "ASRS_OUT_2")}
+LEGS = {("carton", "AUTOSTORE_OUT"): "RetailToPacking", ("carton", "PACKING_OUT"): "RetailToShipping", ("pallet", "ASRS_OUT"): "BulkToOutbound",
+        ("pallet", "ASRS_OUT_2"): "BulkToOutbound2"}
+HANDOFF = {"carton": ("SHIPPING_IN",), "pallet": ("OUTBOUND_PALLET", "OUTBOUND_PALLET_2")}  # where a load is received and shipped
 TRANSPORT_ROUTES = {("replenishment", "INBOUND_OUT"): "InboundToStingray", ("replenishment", "ASRS_OUT"): "AsrsToStingray",
                     ("trolley", "SORTING_OUT"): "TrolleyToStaging"}
 
@@ -50,9 +53,9 @@ def plan_actions(loads, slots, busy, now: float, timers: dict, transports=(),
         if kind is None or code in busy:
             continue
         if state == "planned":
-            port = SOURCES[kind]
-            row = slot.get(port, {})
-            if row.get("state") == "empty" and not row.get("blocked") and port not in claimed_ports:
+            port = next((p for p in SOURCES[kind] if slot.get(p, {}).get("state") == "empty" and not slot.get(p, {}).get("blocked")
+                         and p not in claimed_ports), None)
+            if port is not None:
                 claimed_ports.add(port)
                 actions.append(Action("spawn", code, port=port, order=str(load.get("orderId", ""))))
         elif state == "placed" and slot.get(place, {}).get("loadId") == code:
@@ -60,9 +63,9 @@ def plan_actions(loads, slots, busy, now: float, timers: dict, transports=(),
                 actions.append(Action("dispatch", code, port=place, route=LEGS[(kind, place)], order=str(load.get("orderId", ""))))
             elif place == "PACKING_IN" and kind == "carton":
                 timed(code, place, "pack", PACK_SECONDS, "pack_done")
-            elif place == HANDOFF[kind]:
+            elif place in HANDOFF[kind]:
                 actions.append(Action("receipt", code, port=place, order=str(load.get("orderId", ""))))
-        elif state == "at_shipping" and place == HANDOFF[kind] and slot.get(place, {}).get("loadId") == code and slot[place]["state"] == "occupied":
+        elif state == "at_shipping" and place in HANDOFF[kind] and slot.get(place, {}).get("loadId") == code and slot[place]["state"] == "occupied":
             timed(code, place, "ship", dispatch_seconds, "ship")
     for transport in sorted(transports or [], key=lambda row: str(row.get("id"))):
         route = TRANSPORT_ROUTES.get((transport.get("kind"), transport.get("source")))

@@ -14,7 +14,8 @@ MOVEMENTS = {  # route -> (heading, what it shows); the endpoints are read from 
     "RetailToPacking": ("Carton AMR", "AutoStore to packing. The same carton goes on to shipping."),
     "RetailToShipping": ("Carton AMR", "Packing to shipping. Two missions carry the same carton."),
     "BulkToOutbound": ("Forklift", "ASRS to the outbound pallet buffer. Reserve the connecting lane."),
-    "InboundToStingray": ("Forklift", "Inbound to Stingray. Reserve the connecting lane."),
+    "BulkToOutbound2": ("Forklift", "The second ASRS conveyor to the second outbound place: the other forklift's lane."),
+    "InboundToStingray": ("Forklift", "Inbound to the Stingray conveyor's north end. Reserve the connecting lane."),
     "AsrsToStingray": ("Forklift", "ASRS to storage Stingray. Reserve the connecting lane."),
     "TrolleyToStaging": ("Trolley AMR", "Sorting to trolley staging. The AMR carries the trolley."),
 }

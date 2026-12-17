@@ -135,7 +135,7 @@ MPPI_DIFF = {
 # A differential-drive robot with a round footprint can turn on the spot without sweeping more space, so it plans without a turning radius.
 # Hybrid-A* with a 0.5 m radius gave it strings of 0.3 m forward/back shuffles that no controller follows. MPPI decides when to turn in
 # place or back up (vx_min < 0).
-SMAC_2D = {"plugin": "nav2_smac_planner::SmacPlanner2D", "tolerance": 0.2, "allow_unknown": False, "max_planning_time": 10.0,
+SMAC_2D = {"plugin": "nav2_smac_planner::SmacPlanner2D", "tolerance": 0.05, "allow_unknown": False, "max_planning_time": 10.0,
            "cost_travel_multiplier": 2.0, "use_final_approach_orientation": False}
 
 

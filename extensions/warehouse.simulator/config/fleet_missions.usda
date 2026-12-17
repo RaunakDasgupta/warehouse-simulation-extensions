@@ -12,17 +12,35 @@ over "World"
         # Capacity-one approach areas in world/map metres, not slide coordinates.
         def Scope "TrafficZones"
         {
+            # One zone per pick-up and drop-off place (owner, 2026-12-17): the carton drop and both pallet drops used to share
+            # OutboundThroat, so an AMR and a forklift always took turns there. The path checks still keep vehicles apart.
             def Scope "AsrsApproach"
             {
                 custom double4 warehouse:mapBounds = (3.4, -108, 8.5, -103)
+            }
+            def Scope "AsrsApproach2"
+            {
+                custom double4 warehouse:mapBounds = (13.3, -108, 18.4, -103)
             }
             def Scope "StingrayReceiving"
             {
                 custom double4 warehouse:mapBounds = (-10, -149, -4, -143.4)
             }
-            def Scope "OutboundThroat"
+            def Scope "StingrayReceiving2"
             {
-                custom double4 warehouse:mapBounds = (-78, -210, -72, -193)
+                custom double4 warehouse:mapBounds = (-10, -112.6, -4, -107)
+            }
+            def Scope "ShippingDrop"
+            {
+                custom double4 warehouse:mapBounds = (-78, -198.2, -72, -192.2)
+            }
+            def Scope "OutboundDrop"
+            {
+                custom double4 warehouse:mapBounds = (-78, -204.3, -72, -198.3)
+            }
+            def Scope "OutboundDrop2"
+            {
+                custom double4 warehouse:mapBounds = (-78, -210.5, -72, -204.5)
             }
         }
         def Scope "Ports"
@@ -87,6 +105,43 @@ over "World"
                 custom bool warehouse:dockingValidated = false
                 double3 xformOp:translate = (5.94, -104.97, -0.74)
                 float xformOp:rotateZ = 90
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            }
+            def Xform "ASRS_OUT_2"
+            {
+                custom token warehouse:portRole = "source_release"
+                custom string warehouse:system = "ASRS"
+                custom rel warehouse:placementXform = </World/Fleet/Placements/ASRS_OUT_2>
+                custom rel warehouse:spawnTemplate = </World/Fleet/LoadTemplates/SkuPallet>
+                custom bool warehouse:allowsNewLoad = true
+                custom rel warehouse:station = </World/ASRS_scene/conveyers/Conveyor_Pellet_New_11>
+                custom bool warehouse:dockingValidated = false
+                double3 xformOp:translate = (15.85, -104.97, -0.74)
+                float xformOp:rotateZ = 90
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            }
+            def Xform "OUTBOUND_PALLET_2"
+            {
+                custom token warehouse:portRole = "delivery"
+                custom string warehouse:system = "Outbound"
+                custom rel warehouse:placementXform = </World/Fleet/Placements/OUTBOUND_PALLET_2>
+                custom bool warehouse:allowsNewLoad = false
+                custom rel warehouse:station = </World/Inbound_outboundarea_final/OutBound_Area/Markings_1>
+                custom bool warehouse:dockingValidated = false
+                double3 xformOp:translate = (-74.77, -207.5, -0.74)
+                float xformOp:rotateZ = 180
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            }
+            def Xform "STINGRAY_IN_2"
+            {
+                custom token warehouse:portRole = "delivery"
+                custom string warehouse:system = "Stingray"
+                custom rel warehouse:placementXform = </World/Fleet/Placements/STINGRAY_IN_2>
+                custom bool warehouse:allowsNewLoad = false
+                custom rel warehouse:station = </World/Stingray_Assembly/Conveyor_Row/Long_Conveyor>
+                custom bool warehouse:dockingValidated = false
+                double3 xformOp:translate = (-7, -110.6, -0.74)
+                float xformOp:rotateZ = -90
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
             }
             def Xform "OUTBOUND_PALLET"
@@ -189,6 +244,27 @@ over "World"
                 custom bool warehouse:placementValidated = false
                 double3 xformOp:translate = (5.94, -104.97, -0.74)
                 float xformOp:rotateZ = 90
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            }
+            def Xform "ASRS_OUT_2"
+            {
+                custom bool warehouse:placementValidated = false
+                double3 xformOp:translate = (15.85, -104.97, -0.74)
+                float xformOp:rotateZ = 90
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            }
+            def Xform "OUTBOUND_PALLET_2"
+            {
+                custom bool warehouse:placementValidated = false
+                double3 xformOp:translate = (-74.77, -207.5, -0.74)
+                float xformOp:rotateZ = 180
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            }
+            def Xform "STINGRAY_IN_2"
+            {
+                custom bool warehouse:placementValidated = false
+                double3 xformOp:translate = (-7, -110.6, -0.74)
+                float xformOp:rotateZ = -90
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
             }
             def Xform "OUTBOUND_PALLET"
@@ -313,11 +389,17 @@ over "World"
                 custom rel warehouse:source = </World/Fleet/Ports/ASRS_OUT>
                 custom rel warehouse:destination = </World/Fleet/Ports/OUTBOUND_PALLET>
             }
+            def Scope "BulkToOutbound2"
+            {
+                custom token warehouse:role = "pallet"
+                custom rel warehouse:source = </World/Fleet/Ports/ASRS_OUT_2>
+                custom rel warehouse:destination = </World/Fleet/Ports/OUTBOUND_PALLET_2>
+            }
             def Scope "InboundToStingray"
             {
                 custom token warehouse:role = "pallet"
                 custom rel warehouse:source = </World/Fleet/Ports/INBOUND_OUT>
-                custom rel warehouse:destination = </World/Fleet/Ports/STINGRAY_IN>
+                custom rel warehouse:destination = </World/Fleet/Ports/STINGRAY_IN_2>
             }
             def Scope "AsrsToStingray"
             {

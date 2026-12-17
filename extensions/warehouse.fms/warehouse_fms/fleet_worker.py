@@ -13,7 +13,7 @@ import threading
 import time
 import uuid
 
-from authored_route import densify, poses, validate_routes
+from authored_route import densify, direction_pieces, poses, validate_routes
 from route_preflight import VEHICLE_ROLES
 
 
@@ -41,7 +41,7 @@ CUSP_REPLANS = 5  # per leg: before a short piece, or after a stall, the rest is
 LONG_PIECE_METRES = 8.0  # a piece this long absorbs the error made at a cusp without a replan
 STUB_METRES = 0.5  # shorter pieces are the planner overshooting a pose by one step and coming back; they are not driven
 REPLAN_CORRIDOR_METRES = 3.0  # a replan that strays further from the granted path than this is not worth asking for
-START_TOLERANCE = 0.6  # how far the robot may be from the first point of its authored route
+START_TOLERANCE = 1.5  # how far the robot may be from the first point of its authored route (a parked Carter creeps ~1 m: dry runs 11, 12)
 
 
 class Commands:
@@ -139,23 +139,6 @@ def validate(request):
     if "radius" in request and (not finite(request["radius"]) or request["radius"] <= 0):
         raise ValueError("radius must be a positive measured loaded radius in metres")
     return goals, request.get("radius")
-
-
-def direction_pieces(points):
-    """Split a path at its cusps (where travel turns back on itself), the same test Nav2's RPP uses: [(first, last), ...] index
-    ranges that share the cusp point. Pure pursuit cannot cross a cusp on a real vehicle: its lookahead shrinks to the cusp, and a few
-    centimetres of overshoot put the target behind it, so it rocks forward and back. Driving each piece as its own goal makes the
-    vehicle stop at the cusp, then set off the other way, as a forklift changes direction."""
-    pieces, first, previous = [], 0, None  # previous: the last step longer than 1 mm (repeated points are not a change of direction)
-    for i in range(1, len(points)):
-        step = (points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1])
-        if math.hypot(*step) < 1e-3:
-            continue
-        if previous and previous[0] * step[0] + previous[1] * step[1] < 0:
-            pieces.append((first, i - 1))
-            first = i - 1
-        previous = step
-    return pieces + [(first, len(points) - 1)]
 
 
 def piece_lengths(points):
@@ -492,12 +475,22 @@ class Navigation:
         from nav_msgs.msg import Path
 
         current = self.wait(self.pose, DISCOVERY_SECONDS, f"fresh map -> {self.base}")
-        if math.dist(current[:2], route[0]) > START_TOLERANCE:
-            raise ValueError("robot is not at the start of its authored route")
         if math.dist(route[-1], goal["position"][:2]) > XY_TOLERANCE:
             raise ValueError("authored route ends outside arrival tolerance")
+        # join the route where it stands, at the nearest point of its first metres: a parked Carter creeps, often along its own lane (e2e-26:
+        # 1.6 m up the packing aisle), and the FMS asks again whenever a waiting vehicle has left its path's start
+        dense, run, join = densify(route), 0.0, 0
+        for i in range(1, len(dense)):
+            run += math.dist(dense[i - 1], dense[i])
+            if run > 2 * START_TOLERANCE:
+                break
+            if math.dist(current[:2], dense[i]) < math.dist(current[:2], dense[join]):
+                join = i
+        if math.dist(current[:2], dense[join]) > START_TOLERANCE:
+            raise ValueError("robot is not at the start of its authored route")
+        points = ([tuple(current[:2])] if math.dist(current[:2], dense[join]) > 0.05 else []) + dense[join:]
         q = goal["orientation"]
-        points = densify(route)
+        points = densify(points)
         path = Path()
         path.header.frame_id = "map"
         path.header.stamp = self.node.get_clock().now().to_msg()
