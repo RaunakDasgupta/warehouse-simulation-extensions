@@ -7,8 +7,9 @@ for each part of the job.
 ## Install in Isaac Sim
 
 1. Copy the **`extensions`** folder into Isaac Sim's `exts` folder, so you get for example `C:\isaacsim\exts\extensions`.
-2. Add the 767 MB scene if it is not there (a GitHub download does not include it): copy `warehouse.vehicles\scenes\Final_Assembly.usd`
-   from `exts.zip` to `extensions\warehouse.vehicles\scenes\`.
+2. The 767 MB scene `warehouse.vehicles\scenes\Final_Assembly.usd` is in Git LFS: a `git clone` with Git LFS installed (Git for Windows
+   includes it) brings it; a ZIP download from GitHub brings only a small pointer file. Its referenced `CommonAssets` folder is not in
+   the repo: keep it from `exts.zip`.
 3. Start Isaac Sim, open **Window > Extensions** and search for `warehouse` (look under THIRD PARTY if the list is empty). Turn on
    **Warehouse Extensions (loads all six)**. Tick AUTOLOAD to have it start with Isaac Sim. Turning it off stops all six.
 

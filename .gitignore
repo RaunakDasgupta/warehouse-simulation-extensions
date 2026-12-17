@@ -7,8 +7,7 @@ __pycache__/
 .venv-test/
 .vscode/
 
-# Large scene binary (767 MB, over GitHub's file limit); get it from the project archive exts.zip
-extensions/warehouse.vehicles/scenes/Final_Assembly.usd
+# The 767 MB base scene is in Git LFS (.gitattributes, owner 2026-12-17); edit the scene in text layers where you can
 
 # Duplicate copies of the source documents; the canonical copies live in docs/source/
 /Warehouse_Simulator_Architecture_and_Runtime.pptx

@@ -47,10 +47,19 @@ C:\isaacsim                                              Isaac Sim 6.0.1
 
    Then `C:\storefront` is no longer used; delete it when everything below works.
 
-2. The 767 MB scene is not in git. From `exts.zip`, copy `warehouse.vehicles\scenes\Final_Assembly.usd` to
-   `C:\warehouse-simulation-extensions\extensions\warehouse.vehicles\scenes\Final_Assembly.usd`.
-   Cloned before 2026-12-14? The six moved into `extensions`, but git leaves the scene behind: move it from
-   `C:\warehouse-simulation-extensions\warehouse.vehicles\scenes\` to that folder.
+2. The 767 MB scene is in Git LFS since 2026-12-17 (SHA-256 `acf07facbdd75e2d4456f9edf37ba3eb84d308f84bdc00527378d8635bd8dd3b`).
+   Once, before the first pull after that date, move your copy from `exts.zip` aside, or git refuses to pull over it:
+
+   ```powershell
+   git lfs version
+   Move-Item C:\warehouse-simulation-extensions\extensions\warehouse.vehicles\scenes\Final_Assembly.usd $HOME\Final_Assembly.zip-copy.usd
+   git -C C:\warehouse-simulation-extensions pull
+   (Get-FileHash C:\warehouse-simulation-extensions\extensions\warehouse.vehicles\scenes\Final_Assembly.usd).Hash
+   ```
+
+   The hash must match the one above (in capitals), and the file must be about 767 MB, not 1 KB (1 KB means Git LFS was missing:
+   install it and run `git -C C:\warehouse-simulation-extensions lfs pull`). Keep the `CommonAssets` folder from `exts.zip` where it was;
+   it is not in the repo. Delete `$HOME\Final_Assembly.zip-copy.usd` once a run works.
 
 3. Postgres running (no-admin server from HANDOVER; skip if you use the installer's service):
 
@@ -261,7 +270,7 @@ git -C C:\warehouse-simulation-extensions pull
 Test-Path C:\warehouse-simulation-extensions\extensions\warehouse.vehicles\scenes\Final_Assembly.usd
 ```
 
-The last line must print `True` (else copy the scene, section 0 step 2). Skip the third if Postgres is already running.
+The last line must print `True` (else see section 0 step 2). Skip the third if Postgres is already running.
 
 **1. One database, the store's** (once; keep using it). `storefront_live` holds the shop: on its first start it fills itself with the
 catalog, 8 retail orders for the carton AMRs and 2 bulk orders for the forklifts (a database that already has products or orders gets none
