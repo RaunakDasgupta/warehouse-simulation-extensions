@@ -12,11 +12,11 @@ import omni.ext
 from . import fleet_console
 from . import fleet_scheduler as sch
 from . import route_network as rn
-from . import auto_dispatch, load_carry, yield_spot
+from . import auto_dispatch, fleet_status, load_carry, route_activation, yield_spot
 from .battery import BatteryBank
 from .fleet_operations import FleetOperations
 from .fleet_scene import RouteMap, chassis_heading, chassis_position, live_field, traffic_zones
-from .fleet_traffic import Zone
+from .fleet_traffic import CELL, CREEP_MARGIN, TRACKING_MARGIN, Zone
 from .route_preflight import FLEET, MISSIONS, ROUTES, VEHICLES, VEHICLE_ROLES, preflight_route
 
 
@@ -30,6 +30,7 @@ ROLE_WAIT_SECONDS = 60.0  # after the first stack is up, how long a job waits fo
 WORKER_STAGGER_SECONDS = 3.0  # between starting one vehicle's worker and the next
 RETRY_SECONDS = 8.0
 YIELD = "YIELD_"  # the load ID of a vehicle stepping aside
+TEST = "ROUTETEST_"  # the load ID of an empty guided route test (wireframe R08)
 YIELD_AFTER_SECONDS = 8.0  # how long a path must stay blocked by a parked vehicle before that vehicle is asked to step aside
 YIELD_COOLDOWN_SECONDS = 60.0
 HAND_BACK_HOLD_SECONDS = 15.0  # a handed-back load waits at least this long (W1.15; was 60 s), and until the vehicle it gave way for
@@ -83,6 +84,9 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.battery, self.battery_time = BatteryBank(), None
         self.queue, self.queue_notes, self.blocked_until = [], {}, {}
         self.route_drafts = []
+        self.activation = None  # the route revision waiting for its affected areas to clear (wireframe R07)
+        self.activated = None  # (number, gates) of the last revision this FMS switched to through the gates (R08)
+        self.route_tests = {}  # test load -> {number, route, vehicle, result}: guided route tests and their outcome (R08)
         self.reserving = None  # (request, vehicle, future) while the destination slot is being reserved
         self.slot_future = None
         self.assign_at = 0.0
@@ -115,6 +119,20 @@ class WarehouseFmsExtension(omni.ext.IExt):
     def set_visible(self, visible):
         self.visible = bool(visible)
         self.next_update = 0
+
+    def vehicle_states(self):
+        """The Simulator's fleet table (wireframe S00): one line per vehicle. Kit thread: reads the chassis positions from the stage."""
+        if self.stage is None:
+            return {}
+        zones = [{"name": z.name, "bounds": z.bounds} for z in self.zones]
+        docks = [(n.x, n.y) for n in self.network.nodes.values() if n.kind == "dock"] if self.network else []
+        jobs = {j.vehicle: j for j in self._open_jobs()}
+        states = {}
+        for vehicle in VEHICLE_ROLES:
+            record = self.stage.GetPrimAtPath(f"{VEHICLES}/{vehicle}")
+            xy = chassis_position(record) if record else None
+            states[vehicle] = fleet_status.vehicle_state(jobs.get(vehicle), xy, zones, bool(xy) and self.battery.charging(vehicle, xy, docks))
+        return states
 
     def _act(self, action):
         try:
@@ -214,7 +232,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
     def _open_jobs(self):
         """Jobs being driven, or delivered but not accepted by the ledger yet: the vehicle holds the only record and the load is not free."""
         ledger = self.wms is not None and self._api_url()
-        return [j for j in self.ops.jobs.values() if j.worker or ledger and self._awaits_placement(j) and not self._is_yield(j)]
+        return [j for j in self.ops.jobs.values() if j.worker or ledger and self._awaits_placement(j) and not self._is_drive(j)]
 
     def _states(self, field):
         from forklift_nav2.fleet_control import commissioned_fleet_ids
@@ -284,8 +302,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
         number = revision["number"] if revision else None
         if number == (self.revision or {}).get("number") and (revision or {}).get("networkHash") == (self.revision or {}).get("networkHash"):
             return
-        if self.ops.active:
-            return  # picked up on the next poll once the fleet is idle
+        if self.ops.active and not (revision and self.activated and self.activated[0] == number):
+            return  # not switched through the activation gates here: picked up once the fleet is idle
         self.revision = revision
         self.network = rn.Network.from_dict(revision["network"]) if revision else None
         if self.stage:
@@ -496,22 +514,185 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 if marker and self.stage:
                     load_carry.snap_to(self.stage, job.load, marker)  # the same object is set down on the destination's marker
 
-    def _activate_call(self, number, held, jobs):
-        revision = self.wms.activate_route(number, held, jobs)
-        self.remote_at = 0.0  # read the new active revision at once
-        return f"Revision {revision['number']} is now active"
+    # ---- route revision activation (wireframes R06-R08) ---------------------------------------------------------------------
 
     def _activate_draft(self):
-        """Activate the newest validated draft. The FMS supplies the clearance evidence: what traffic holds and how many jobs run."""
+        """The FMS console's button: request activation of the newest validated draft, or cancel the request that waits."""
+        if self.activation is not None:
+            return self.cancel_activation()
         if not self.route_drafts:
             raise ValueError("No validated draft revision to activate. Validate and save one in the Simulator first.")
-        if self.slot_future is not None:
-            raise ValueError("Another request is in progress")
-        held = sorted({name for _, names in self.ops.traffic.grants.values() for name in names})
-        number = self.route_drafts[0]["number"]
-        self.slot_future = self.executor.submit(self._activate_call, number, held, len(self.ops.active))
-        self.slot_context = None  # _poll_slot must not replay the last handoff when this finishes
-        self.status.text = f"Activating revision {number}…"
+        self.request_activation(self.route_drafts[0]["number"])
+
+    def request_activation(self, number):
+        """R07: hold new grants into the areas revision `number` changes, and switch to it once all three gates pass. Existing traffic
+        continues meanwhile; nothing is released because of a timeout or a pause."""
+        if self.wms is None or not self._api_url():
+            raise ValueError("Route revisions live in the warehouse ledger: set the storefront API URL and the ledger first")
+        if self.activation is not None:
+            raise ValueError(f"Revision {self.activation['number']} is already waiting for activation")
+        self.activation = {"number": int(number), "areas": None, "gates": [], "reconciled": (False, "Not checked yet"), "checked": 0.0,
+                           "future": self.executor.submit(self._activation_load, int(number)), "step": "load", "error": ""}
+        self.status.text = f"Revision {number}: activation requested"
+
+    def _activation_load(self, number):
+        # Worker thread: the candidate and the active network, to find what changes.
+        candidate = self.wms.route_revision(number)
+        if candidate["status"] != "draft" or not (candidate.get("validation") or {}).get("passed"):
+            raise ValueError(f"Revision {number} is {candidate['status']}; only a saved, validated revision can be activated")
+        self.wms.route_event(number, "activation requested")
+        return candidate, self.wms.active_route()
+
+    def _activation_record(self, number, gates, areas):
+        # Worker thread: the ledger switches the active graph on this evidence and records the event.
+        return self.wms.activate_route(number, gates, areas)
+
+    def cancel_activation(self):
+        """Cancel the request: saved revision kept, the active one stays (R07)."""
+        pending = self.activation
+        if pending is None:
+            return
+        if pending["step"] == "record" and not pending["future"].done():
+            raise ValueError("The activation is being recorded; it cannot be cancelled now")
+        self.activation = None
+        self.ops.traffic.held = {}
+        self.executor.submit(self.wms.route_event, pending["number"], "activation cancelled")
+        self.status.text = f"Revision {pending['number']}: activation cancelled, the active revision is unchanged"
+
+    def _poll_activation(self, now):
+        pending = self.activation
+        if pending is None:
+            return
+        future = pending["future"]
+        if future is not None and not future.done():
+            return
+        if future is not None:
+            pending["future"] = None
+            try:
+                result = future.result()
+            except Exception as error:  # noqa: BLE001 - shown to the operator; the request keeps waiting or ends
+                pending["error"] = str(error)
+                if pending["step"] == "load":
+                    self.activation = None
+                    self.status.text = f"Revision {pending['number']}: {error}"
+                    return
+                pending["step"] = "wait"  # a refused record or a failed check: keep holding and checking
+            else:
+                if pending["step"] == "load":
+                    candidate, active = result
+                    pending["areas"] = route_activation.affected_areas(active and active["network"], candidate["network"])
+                    self.ops.traffic.held = {a["name"]: Zone(a["name"], a["bounds"]) for a in pending["areas"]}
+                elif pending["step"] == "reconcile":
+                    pending["reconciled"] = (bool(result.get("ok")), "; ".join(result.get("issues") or [])[:200])
+                elif pending["step"] == "record":
+                    self.activated = (pending["number"], pending["gates"])
+                    self.activation = None
+                    self.ops.traffic.held = {}
+                    self.remote_at = 0.0  # read the new active revision at once
+                    self.status.text = f"Revision {pending['number']} is active"
+                    return
+                pending["step"] = "wait"
+        self._check_gates(pending, now)
+
+    def _check_gates(self, pending, now):
+        try:
+            field = live_field(self.stage) if self.stage else {}
+        except (ValueError, KeyError, TypeError) as error:
+            pending["gates"] = [route_activation.Gate("Full footprint clear", False, f"Vehicle positions unavailable: {error}")]
+            return
+        grants = dict(self.ops.traffic.grants)
+        paths = {j.vehicle: list(j.granted[j.passed:]) if j.granted else list(j.points or []) for j in self._open_jobs()}
+        pending["gates"] = route_activation.gates(pending["areas"], field, grants, paths, pending["reconciled"])
+        first_two = all(g.ok for g in pending["gates"][:2])
+        if first_two and now - pending["checked"] > 5.0:  # the ledger's own check, every few seconds while the area is clear
+            pending["checked"], pending["step"] = now, "reconcile"
+            pending["future"] = self.executor.submit(self.wms.reconciliation)
+        elif all(g.ok for g in pending["gates"]):
+            gates = [{"name": g.name, "ok": g.ok, "detail": g.detail} for g in pending["gates"]]
+            pending["step"], pending["gates_sent"] = "record", gates
+            pending["future"] = self.executor.submit(self._activation_record, pending["number"], gates, [a["name"] for a in pending["areas"]])
+
+    def guided_test(self, number, route):
+        """R08: every idle, dispatch-ready vehicle of the route's profile drives it empty, source to destination, under normal traffic
+        rules; each outcome is kept with the revision. `route` is the named route of the active revision."""
+        if not self.revision or self.revision["number"] != number:
+            raise ValueError(f"Revision {number} is not the active graph yet")
+        field = live_field(self.stage)
+        busy = {j.vehicle for j in self._open_jobs()}
+        label = f"{FLEET}/Routes/Test/{route['name']}"
+        plan = preflight_route(self.stage, None, time_code=self.timeline.get_current_time() * self.stage.GetTimeCodesPerSecond(),
+                               map_frame="map", endpoints=(label, route["role"], route["source"], route["destination"]))
+        started = []
+        for candidate in plan["vehicles"]:
+            vehicle = candidate["vehicle_id"]
+            if not candidate["dispatch_ready"] or vehicle in busy:
+                continue
+            load = f"{TEST}r{number}_{vehicle}"
+            routes = fleet_console.plan_routes(self.network, plan, field[vehicle][0], rn.DEFAULT_MAX_TURN) if route["role"] != "pallet" else None
+            self.ops.start(vehicle, load, plan, field, routes)
+            self.route_tests[load] = {"number": number, "route": route["name"], "vehicle": vehicle, "result": None}
+            started.append(vehicle)
+        if not started:
+            raise ValueError(f"No idle, dispatch-ready {route['role']} vehicle to test {route['name']} with")
+        self.status.text = f"Guided test of {route['name']}: {', '.join(started)}"
+        return started
+
+    def _poll_route_tests(self):
+        for load, test in self.route_tests.items():
+            job = next((j for j in self.ops.jobs.values() if j.load == load), None)
+            if test["result"] is not None or job is None:
+                continue
+            if job.state in ("At destination", "Finishing", "Delivered to approach"):
+                test["result"] = (True, "reached the destination")
+            elif job.state in ("Interlocked", "Stopped", "Cancelled"):
+                test["result"] = (False, job.detail or job.state)
+            else:
+                continue
+            self.executor.submit(self.wms.route_event, test["number"], "guided test", route=test["route"], vehicle=test["vehicle"],
+                                 passed=test["result"][0], detail=test["result"][1])
+
+    def route_test_results(self, number):
+        """(route, vehicle, result) of this revision's guided tests; result is None while it drives."""
+        return [(t["route"], t["vehicle"], t["result"]) for t in self.route_tests.values() if t["number"] == number]
+
+    def area_users(self, network, edges, resource=None):
+        """Who occupies, holds or is planned through a route's own lanes and conflict resource now: a route in use is not deleted (R01)."""
+        lanes = {e["id"]: e for e in network["edges"]}
+        areas = route_activation.affected_areas({}, {"edges": [lanes[e] for e in edges if e in lanes],
+                                                     "resources": [r for r in network["resources"] if r["name"] == resource]})
+        if not areas or not self.stage:
+            return []
+        try:
+            field = live_field(self.stage)
+        except (ValueError, KeyError, TypeError):
+            field = {}
+        paths = {j.vehicle: list(j.granted[j.passed:]) if j.granted else list(j.points or []) for j in self._open_jobs()}
+        return [g.detail for g in route_activation.gates(areas, field, dict(self.ops.traffic.grants), paths)[:3] if not g.ok]
+
+    def traffic_profile(self):
+        """Setup > Traffic profiles: the rules in force, as (rule, value, what it does)."""
+        policy = self.policy
+        return [("Corridor cell", f"{CELL:g} m", "capacity-one grid a granted path reserves"),
+                ("Tracking margin", f"{TRACKING_MARGIN:g} m", "added to the loaded radius around a granted path"),
+                ("Creep margin", f"{CREEP_MARGIN:g} m", "a parked vehicle may creep this far before it trips a grant"),
+                ("Step aside after", f"{YIELD_AFTER_SECONDS:g} s", "a parked idle vehicle blocking a waiting one moves aside"),
+                ("Step-aside cooldown", f"{YIELD_COOLDOWN_SECONDS:g} s", "before the same vehicle is asked again"),
+                ("Hold after a hand-back", f"{HAND_BACK_HOLD_SECONDS:g} s", "and until the vehicle given way to has its grant"),
+                ("Waiting priority", f"+{policy.aging_per_minute:g}/min, at most +{policy.aging_cap:g}", "the longest wait is served first"),
+                ("Battery to accept a job", f"{policy.min_battery:g} %", "energy-infeasible work stays queued"),
+                ("Charge below / leave at", f"{policy.charge_below:g} % / {policy.charge_to:g} %", "one vehicle per charging position")]
+
+    def activation_status(self):
+        """What the Simulator's route pages show (R06-R08); None when nothing waits and nothing was activated here."""
+        pending = self.activation
+        if pending is not None:
+            return {"number": pending["number"], "state": "recording" if pending["step"] == "record" else "waiting",
+                    "areas": [a["name"] for a in pending["areas"] or []],
+                    "gates": [(g.name, g.ok, g.detail) for g in pending["gates"]],
+                    "waiting": route_activation.waiting_for(pending["gates"]), "error": pending["error"]}
+        if self.activated:
+            return {"number": self.activated[0], "state": "active", "areas": [], "gates": [], "waiting": None, "error": ""}
+        return None
 
     def _release(self, vehicle=None):
         job = self.ops.jobs[vehicle or self.selected]
@@ -573,7 +754,9 @@ class WarehouseFmsExtension(omni.ext.IExt):
         if not self._auto_live() or self.slot_future is not None:
             return
         for job in list(self.ops.jobs.values()):
-            if self._is_yield(job):
+            if job.load.startswith(TEST) and job.index == 1 and job.state in ("Planning", "Waiting") and not job.released:
+                self.ops.release_source(job.vehicle)  # an empty test run: nothing to pick up at the source
+            if self._is_drive(job):
                 continue
             source, _ = fleet_console.endpoints(job.plan)
             if job.index == 1 and job.state in ("Planning", "Waiting") and not job.released:
@@ -592,6 +775,11 @@ class WarehouseFmsExtension(omni.ext.IExt):
     @staticmethod
     def _is_yield(job):
         return job.load.startswith(YIELD)
+
+    @staticmethod
+    def _is_drive(job):
+        """A movement with no load and no ledger: stepping aside, or a guided route test."""
+        return job.load.startswith((YIELD, TEST))
 
     def _free_space_map(self):
         """The Nav2 occupancy map as free-space lookups, read once (None when the scene has no map)."""
@@ -924,7 +1112,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
                         raise ValueError(f"{j.vehicle}: scoped controls are no longer installed")
                     if field[j.vehicle][1] != j.radius:
                         raise ValueError(f"{j.vehicle}: loaded radius changed from {j.radius} to {field[j.vehicle][1]} during the job")
-                    plan = self._plan(j.plan["route"].rsplit("/", 1)[-1]) if not self._is_yield(j) else j.plan
+                    plan = self._plan(j.plan["route"].rsplit("/", 1)[-1]) if not self._is_drive(j) else j.plan
                     if plan != j.plan:
                         raise ValueError("Live route or commissioning data changed")
         except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
@@ -937,6 +1125,11 @@ class WarehouseFmsExtension(omni.ext.IExt):
             self.worker_at = now + 30.0
             self.auto_note = f"worker start: {error}"
         self._advance_battery(field)
+        try:
+            self._poll_route_tests()
+            self._poll_activation(now)
+        except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
+            self.status.text = f"Route activation: {error}"
         try:
             self._assign(now)
         except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
@@ -1017,9 +1210,11 @@ class WarehouseFmsExtension(omni.ext.IExt):
 
     def _show_fleet_state(self):
         now = time.monotonic()
-        self.activate_button.enabled = bool(self.route_drafts) and self.slot_future is None
+        self.activate_button.enabled = bool(self.route_drafts) or self.activation is not None
         if self.route_drafts:
-            self.activate_button.text = f"Activate validated draft (revision {self.route_drafts[0]['number']})"
+            self.activate_button.text = f"Request activation (revision {self.route_drafts[0]['number']})"
+        if self.activation is not None:
+            self.activate_button.text = f"Cancel activation (revision {self.activation['number']})"
         if self.revision:
             check = (self.revision.get("validation") or {})
             self.revision_label.text = (f"Route revision {self.revision['number']} active  |  {self.revision['nodes']} nodes, "

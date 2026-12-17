@@ -127,6 +127,24 @@ logs and exit check (`"finished": true`, `"problems": []`) stay the same. Level 
 thin API is proved end to end.
 Decision for the owner: start WS now and accept a later W2 schedule, or after W1.7 passes.
 
+## Operator workspace per the approved wireframe (OP, owner 2026-12-17; OP.1–OP.7 built off Isaac the same day)
+
+The architecture deck's wireframe walkthrough (slides 74–87: S00, R01, R02A, R02B, R02, R03, R04, R04B, R05, R06, R07, R08) is
+the operator UI to build, and slides 88, 89, 120 and 121 are the acceptance the extension must follow. Gaps found on 17 Dec:
+five top tabs instead of eight; no Setup side navigation; no saved setups; routes exist only as one hand-authored network (no
+named routes, no in-UI editing); validation reports codes, not the five check groups with a located, fixable issue; activation
+needs the whole fleet idle instead of holding only the affected area; no activation event or guided route test.
+
+| # | Task | Exit check |
+|---|---|---|
+| OP.1 | Five top tabs: Setup, Orders & inventory, Fleet, Stations, Run & results. Setup side navigation: Overview, Assets & points, Inventory sources, Routes, Traffic profiles, Configurations; status chips (setup, active graph, vehicles) and the saved-setup footer. S00 vehicle table with live state | Every current page reachable; Kit load test |
+| OP.2 | Saved setups (configurations) in the ledger: number, route revision, traffic profile; reload restores them and never reseeds inventory | Ledger tests |
+| OP.3 | Named routes in the network (R01): New, Modify, Duplicate, Delete (blocked while occupied or referenced), Import, Export; every edit makes a draft revision | Route tests |
+| OP.4 | Route editor (R02A–R03): endpoints by access point (approach and dock pose), holding point placement with the loaded footprint, geometry on a schematic map, rules (vehicle and load profile, direction, maximum loaded speed, conflict resource); guide overlay in the session layer, excluded from occupancy | Route tests |
+| OP.5 | Validation (R04–R05): five check groups; each issue located, with Fix in editor; loaded turn radius required against available; result bound to the candidate, profile and map; an edit clears it | Route tests |
+| OP.6 | Save is not activation (R06). Activation request (R07): the FMS holds new grants into the affected areas and waits for full footprint clear, reservations released and state reconciled; cancel keeps the saved revision. Activation (R08) is a recorded event; running jobs keep their path; guided route test per allowed loaded profile | FMS and ledger tests; Mac run |
+| OP.7 | Acceptance matrix (slides 88, 89, 120, 121): each row mapped to code, test and evidence; gaps fixed or listed | `docs/ACCEPTANCE_MATRIX.md` |
+
 ## After 24 Dec
 
 | # | Task |

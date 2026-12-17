@@ -114,6 +114,7 @@ class Zone:
 class FleetTraffic:
     def __init__(self):
         self.grants = {}
+        self.held = {}  # name -> Zone: areas a route revision waits to change (wireframe R07); no new grant enters them
 
     @staticmethod
     def proposal(points, radius, zones):
@@ -133,6 +134,9 @@ class FleetTraffic:
         if math.dist(position, points[0]) > TRACKING_MARGIN:
             raise ValueError("Robot moved since planning; request a fresh path")
         cells, touched = proposal if proposal is not None else self.proposal(points, radius, zones)
+        for area in self.held.values():
+            if not started_in(area, points, radius) and any(area.intersects(a, b, radius + TRACKING_MARGIN) for a, b in zip(points, points[1:] or points)):
+                return f"Waiting for route activation at {area.name}"
         for other, (occupied, held) in self.grants.items():
             if other == robot:
                 continue  # a path planned again on the way replaces this vehicle's grant; until it is clear the old one stays

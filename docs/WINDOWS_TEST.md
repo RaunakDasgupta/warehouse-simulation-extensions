@@ -301,9 +301,10 @@ pixi run sim --ext-folder C:\warehouse-simulation-extensions\extensions --enable
 
 The **Warehouse Simulator** window opens and loads the warehouse by itself. Wait until its tabs show.
 
-**5. Route lanes** (once per database, before the run). **Setup** tab, Route network: **Load draft** → **Validate draft** (must pass) →
-**Save as revision**. **FMS** tab: **Activate validated draft**. The AMRs then keep to the lanes; the forklifts plan their own way, because
-the lanes have corners they cannot drive yet.
+**5. Route lanes** (once per database, before the run). **Setup** → **Routes**: with no active graph yet, **Load authored network**,
+then **Create routes from the scene missions** → **Validate and save the draft** → **Validate route** (all five checks must pass) →
+**Save revision** → **Request activation**. The page waits until the affected areas are clear (with nothing driving, at once) and then
+shows **Graph rN active**. The AMRs then keep to the lanes; the forklifts plan their own way (Smac Hybrid, 2.0 m turning radius).
 
 **6. Run.** At the top of the window: **Discover & Validate** ("Placement markers validated" may stay off) → **Initialize Run** → **Start**.
 **Vehicles** tab, Nav2 stacks: all five must go from *starting* to *running*; allow a few minutes. The FMS then hands out the work by itself.

@@ -47,14 +47,20 @@ def hash_of(network: dict) -> str:
     return rn.Network.from_dict(network).hash()
 
 
+def draft_of(network: dict) -> Draft:
+    """A candidate network (the authored layer, a saved revision, or one edited in Setup > Routes) with its canonical hash."""
+    _, rn, _, _ = _modules()
+    network = rn.Network.from_dict(network).to_dict()
+    return Draft(network, hash_of(network), len(network["nodes"]), len(network["edges"]),
+                 sum(1 for n in network["nodes"] if n["kind"] == "junction"))
+
+
 def load_draft(path) -> Draft:
-    _, rn, usd, _ = _modules()
+    _, _, usd, _ = _modules()
     path = Path(path)
     if not path.exists():
         raise ValueError(f"No route network draft at {path}")
-    network = rn.Network.from_dict(usd.read_usda(path)).to_dict()
-    return Draft(network, hash_of(network), len(network["nodes"]), len(network["edges"]),
-                 sum(1 for n in network["nodes"] if n["kind"] == "junction"))
+    return draft_of(usd.read_usda(path))
 
 
 @lru_cache(maxsize=2)
@@ -112,5 +118,5 @@ def controls(draft_hash: str, outcome: Outcome | None, history) -> Controls:
         revision = same[0]
         if revision["status"] == "active":
             return Controls(True, False, f"Revision {revision['number']} is active")
-        return Controls(True, False, f"Saved as revision {revision['number']} (draft); the FMS console activates it")
+        return Controls(True, False, f"Saved as revision {revision['number']}: request activation when the affected area can clear")
     return Controls(True, True, "Validated: ready to save as a revision")

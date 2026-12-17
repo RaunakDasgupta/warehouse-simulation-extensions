@@ -49,11 +49,12 @@ def _target(prim, name, parent=None):
     return _prim(prim.GetStage(), path)
 
 
-def preflight_route(stage, route_id, *, time_code, map_frame):
-    """Return candidate endpoints and ordered poses; map_frame must coincide with USD world."""
+def preflight_route(stage, route_id, *, time_code, map_frame, endpoints=None):
+    """Return candidate endpoints and ordered poses; map_frame must coincide with USD world. `endpoints` (label, role, source port,
+    destination port) plans between two ports instead of a scene mission: the guided test of an operator route (wireframe R08)."""
     from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
-    if route_id not in ROUTES:
+    if endpoints is None and route_id not in ROUTES:
         raise ValueError(f"Unknown PPT route: {route_id!r}")
     if not stage:
         raise ValueError("An open fleet USD stage is required")
@@ -92,12 +93,18 @@ def preflight_route(stage, route_id, *, time_code, map_frame):
                 "frame_id": map_frame, "position": xyz,
                 "orientation": (0.0, 0.0, math.sin(half), math.cos(half))}
 
-    mission = _prim(stage, f"{MISSIONS}/{route_id}")
-    required = role(mission)
-    source = _target(mission, "source", PORTS)
-    dest = _target(mission, "destination", PORTS)
+    if endpoints is None:
+        mission = _prim(stage, f"{MISSIONS}/{route_id}")
+        label, required = str(mission.GetPath()), role(mission)
+        source = _target(mission, "source", PORTS)
+        dest = _target(mission, "destination", PORTS)
+    else:
+        label, required, source_name, dest_name = endpoints
+        if required not in ("pallet", "carton", "trolley"):
+            raise ValueError(f"{label}: invalid role {required!r}")
+        source, dest = _prim(stage, f"{PORTS}/{source_name}"), _prim(stage, f"{PORTS}/{dest_name}")
     if source == dest:
-        raise ValueError(f"{mission.GetPath()}: source and destination must differ")
+        raise ValueError(f"{label}: source and destination must differ")
     goals = (goal(source), goal(dest))
 
     candidates, namespaces, rigs = [], set(), set()
@@ -132,6 +139,6 @@ def preflight_route(stage, route_id, *, time_code, map_frame):
                                                       and ready.Get(time_code) is True),
                                "action": f"/{ns}/navigate_to_pose"})
     if not candidates:
-        raise ValueError(f"{mission.GetPath()}: no compatible {required} vehicle")
-    return {"route": str(mission.GetPath()), "role": required, "vehicles": candidates,
+        raise ValueError(f"{label}: no compatible {required} vehicle")
+    return {"route": label, "role": required, "vehicles": candidates,
             "action_type": "nav2_msgs/action/NavigateToPose", "goals": goals}

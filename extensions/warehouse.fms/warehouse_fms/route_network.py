@@ -15,6 +15,10 @@ ROLES = ("pallet", "carton", "trolley")
 NODE_KINDS = ("port", "dock", "junction", "holding", "via")
 JUNCTION_DEGREE = 3
 DEFAULT_MAX_TURN = {"pallet": 70.0, "carton": 180.0, "trolley": 180.0}
+# the tightest loaded turn a role can steer (fleet_stacks.TURNING_RADIUS: the forklift's Smac minimum_turning_radius); the Carters turn in place
+DEFAULT_TURN_RADIUS = {"pallet": 2.0}
+# fastest loaded speed a route may set: the forklift command gate rejects more (fleet_stacks.FORKLIFT_LIMIT); AMR limits not commissioned yet
+DEFAULT_MAX_SPEED = {"pallet": 2.25}
 
 
 @dataclass(frozen=True)
@@ -46,9 +50,24 @@ class Resource:
 
 @dataclass(frozen=True)
 class Issue:
-    code: str  # structure, connectivity, direction, clearance, turns, resources, holding or docking
+    code: str  # structure, connectivity, direction, clearance, turns, permissions, resources, holding or docking
     subject: str
     message: str
+    at: tuple | None = None  # map point to highlight, when the issue has one
+
+
+@dataclass(frozen=True)
+class NamedRoute:
+    """An operator route (wireframe R01-R03): its endpoints, the lanes it owns and the rules it carries."""
+
+    name: str
+    source: str  # port node ids
+    destination: str
+    edges: tuple = ()  # lanes drawn for this route; the rest of its path runs over shared lanes
+    role: str = "pallet"  # vehicle and load profile
+    one_way: bool = True
+    max_speed: float | None = None  # loaded, m/s
+    resource: str | None = None  # the conflict resource it enters exclusively
 
 
 @dataclass(frozen=True)
@@ -72,6 +91,8 @@ class Spec:
     max_turn_deg: dict = field(default_factory=lambda: dict(DEFAULT_MAX_TURN))
     dock_tol: float = 0.25
     hold_min: float = 3.0
+    turn_radius: dict = field(default_factory=lambda: dict(DEFAULT_TURN_RADIUS))
+    max_speed: dict = field(default_factory=lambda: dict(DEFAULT_MAX_SPEED))
 
 
 def _xy(value):
@@ -83,6 +104,7 @@ class Network:
     nodes: dict
     edges: dict
     resources: dict
+    routes: dict = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, data: dict) -> "Network":
@@ -91,17 +113,25 @@ class Network:
                                tuple(e.get("roles", ROLES)), e.get("resource")) for e in data.get("edges", [])}
         resources = {r["name"]: Resource(r["name"], r["kind"], tuple(float(v) for v in r["bounds"]))
                      for r in data.get("resources", [])}
-        return cls(nodes, edges, resources)
+        routes = {r["name"]: NamedRoute(r["name"], r["source"], r["destination"], tuple(r.get("edges", ())), r.get("role", "pallet"),
+                                        bool(r.get("one_way", True)), None if r.get("max_speed") is None else float(r["max_speed"]),
+                                        r.get("resource")) for r in data.get("routes", [])}
+        return cls(nodes, edges, resources, routes)
 
     def to_dict(self) -> dict:
         """Canonical form: the same network always serializes (and hashes) the same, whatever order it was authored in."""
-        return {
+        data = {
             "nodes": [{"id": n.id, "kind": n.kind, "x": n.x, "y": n.y, "port": n.port} for n in sorted(self.nodes.values(), key=lambda n: n.id)],
             "edges": [{"id": e.id, "a": e.a, "b": e.b, "points": [list(p) for p in e.points], "one_way": e.one_way,
                        "roles": sorted(e.roles), "resource": e.resource} for e in sorted(self.edges.values(), key=lambda e: e.id)],
             "resources": [{"name": r.name, "kind": r.kind, "bounds": list(r.bounds)}
                           for r in sorted(self.resources.values(), key=lambda r: r.name)],
         }
+        if self.routes:  # only when there are any, so a network saved before named routes keeps its hash
+            data["routes"] = [{"name": r.name, "source": r.source, "destination": r.destination, "edges": sorted(r.edges), "role": r.role,
+                               "one_way": r.one_way, "max_speed": r.max_speed, "resource": r.resource}
+                              for r in sorted(self.routes.values(), key=lambda r: r.name)]
+        return data
 
     def hash(self) -> str:
         return hashlib.sha256(json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -263,11 +293,55 @@ def _crossing(p, q, r, s):
     return (p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])) if 1e-9 < t < 1 - 1e-9 and 1e-9 < u < 1 - 1e-9 else None
 
 
+def available_radius(a, b, c) -> float:
+    """The largest arc that rounds the corner at b using at most half of each lane beside it (the other half may round the next corner)."""
+    turn = math.radians(_turn_deg(a, b, c))
+    if turn < math.radians(1.0):
+        return math.inf
+    return min(math.dist(a, b), math.dist(b, c)) / 2.0 / math.tan(turn / 2.0)
+
+
+def _check_route(network: Network, spec: Spec, named: NamedRoute, add) -> None:
+    """One operator route: endpoints, lanes, rules and loaded turns, checked together with the profile and the map (one request)."""
+    for end in (named.source, named.destination):
+        if network.nodes.get(end) is None or network.nodes[end].kind != "port":
+            add("docking", named.name, f"{named.name}: {end} is not a port node of the network")
+            return
+    for edge_id in named.edges:
+        if edge_id not in network.edges:
+            add("structure", named.name, f"{named.name} owns the unknown lane {edge_id}")
+            return
+    if named.resource and named.resource not in network.resources:
+        add("resources", named.name, f"{named.name}: conflict resource {named.resource} is not in the network")
+    limit = spec.max_speed.get(named.role)
+    if named.max_speed is not None and (named.max_speed <= 0 or limit is not None and named.max_speed > limit):
+        add("permissions", named.name, f"{named.name}: maximum loaded speed {named.max_speed:g} m/s is outside the {named.role} limit"
+            + (f" of {limit:g} m/s" if limit is not None else ""))
+    required = spec.turn_radius.get(named.role)
+    for start, goal in [(named.source, named.destination)] + ([] if named.one_way else [(named.destination, named.source)]):
+        found = route(network, start, goal, named.role)
+        if found is None:
+            add("connectivity", named.name, f"No {named.role} route from {start} to {goal} that respects lane direction and roles")
+            return
+        # the turns the operator drew: corners on or next to the route's own lanes (shared lanes were checked when they were drawn)
+        segments = []
+        for node_id, edge_id in zip(found.nodes, found.edges):
+            edge = network.edges[edge_id]
+            points = _oriented(edge, edge.a == node_id)
+            segments += [(p, q, edge_id in named.edges) for p, q in zip(points, points[1:]) if p != q]
+        for (a, b, owned), (_, c, next_owned) in zip(segments, segments[1:]) if required else ():
+            if (owned or next_owned) and _turn_deg(a, b, c) < 150.0:  # sharper is a cusp: the vehicle reverses there, it does not turn
+                available = available_radius(a, b, c)
+                if available < required:
+                    where = nearest_node(network, b, 0.5) or f"({b[0]:.1f}, {b[1]:.1f})"
+                    add("turns", where, f"Loaded turn at {where}: required radius {required:.1f} m, available {available:.1f} m", tuple(b))
+
+
 def validate(network: Network, spec: Spec) -> list[Issue]:
     issues: list[Issue] = []
 
-    def add(code, subject, message):
-        issues.append(Issue(code, subject, message))
+    def add(code, subject, message, at=None):
+        issues.append(Issue(code, subject, message, at))
 
     for edge in network.edges.values():
         for end, node_id in ((edge.points[0], edge.a), (edge.points[-1], edge.b)):
@@ -374,6 +448,8 @@ def validate(network: Network, spec: Spec) -> list[Issue]:
             if turn > limit:
                 add("turns", name, f"{name} turns {turn:.0f}° at ({b[0]:.1f}, {b[1]:.1f}); a {role} can turn at most {limit:.0f}°")
                 break
+    for named in sorted(network.routes.values(), key=lambda r: r.name):
+        _check_route(network, spec, named, add)
     for name, (x, y, role) in spec.docks.items():
         node = dock_nodes.get(name)
         for source in sorted(sources.get(role, ())):

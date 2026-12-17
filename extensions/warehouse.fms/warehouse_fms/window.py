@@ -15,7 +15,7 @@ LEFT_WIDTH = 500
 def build_page(ext, title=None, legend=None):
     """Draw the FMS page into the current container (a tab of the Simulator window). The extension keeps the widgets it updates by name."""
     ext.provider = ui.ByteImageProvider()
-    ext.activate_button = w.IconButton("Activate validated draft", "check", lambda: ext._act(ext._activate_draft), primary=True)
+    ext.activate_button = w.IconButton("Request activation", "check", lambda: ext._act(ext._activate_draft), primary=True)
     ext.activate_button.enabled = False
     ext.refresh_button = w.IconButton("Refresh scene", "reset", lambda: ext._act(ext._discover))
     ext.revision_pill = w.StatusPill("Route revision: not read yet", False)

@@ -72,10 +72,12 @@ load_spawn = _load_sibling("load_spawn.py", "load_spawn")  # station_flow import
 station_flow = _load_sibling("station_flow.py", "station_flow")
 setup_view = _load_sibling("setup_view.py", "warehouse_simulator_setup_view")
 route_editor = _load_sibling("route_editor.py", "warehouse_simulator_route_editor")
+route_workspace = _load_sibling("route_workspace.py", "warehouse_simulator_route_workspace")
+route_schematic = _load_sibling("route_schematic.py", "warehouse_simulator_route_schematic")
 lidar_guard = _load_sibling("lidar_guard.py", "warehouse_simulator_lidar_guard")
 sim_commissioning = _load_sibling("sim_commissioning.py", "warehouse_simulator_sim_commissioning")
 
-TABS = ("Overview", "WMS", "FMS", "Fleet", "Logs", "Setup", "Loads and stations", "Vehicles")
+TABS = ("Setup", "Orders & inventory", "Fleet", "Stations", "Run & results")  # the approved wireframe's top tabs (deck slides 74-87)
 
 EXTENSION_TITLE = "Warehouse Simulator"
 
@@ -192,6 +194,12 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         self._route_future: Future[Any] | None = None
         self._route_job = ""
         self._route_message = ""
+        self._route_step = self._route_name = None  # Setup > Routes: None is the library (R01), else the editor step (R02A-R08)
+        self._route_selected = 0
+        self._active_revision: dict[str, Any] | None = None  # the ledger's active route revision, with its network
+        self._configuration: dict[str, Any] | None = None  # the newest saved setup, which a reload restores
+        self._configurations: list[dict[str, Any]] = []
+        self._setup_page, self._fleet_page = "Overview", "Dispatch & traffic"
         self._wms = wms_service.require(self._api_url)  # the extensions' ledger (WAREHOUSE_LEDGER_URL); without it each call says so
         from warehouse_ui import hub
 
@@ -258,6 +266,8 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         # The Kit widgets load here, not at import, so the plain-Python logic stays importable without Kit.
         self._view = _load_sibling("window.py", "warehouse_simulator_window")
         self._setup_view, self._run_control, self._route_editor, self._load_spawn = setup_view, run_control, route_editor, load_spawn
+        self._route_workspace, self._route_schematic = route_workspace, route_schematic
+        self._routes_view = _load_sibling("routes_view.py", "warehouse_simulator_routes_view")
         self._fleet_details = SimpleNamespace(text="")
         self._view.build(self, EXTENSION_TITLE, TABS)
 
@@ -577,12 +587,14 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         # Worker thread: register the scene's ports once, then read the slot ledger, the loads and the route revisions.
         if ports is not None:
             self._wms.sync_slots(ports)
-        return self._wms.slots() or [], self._wms.loads() or [], self._wms.route_history() or []
+        return (self._wms.slots() or [], self._wms.loads() or [], self._wms.route_history() or [], self._wms.active_route(),
+                self._wms.current_configuration(), self._wms.configurations() or [])
 
     def _config_dir(self):
         return Path(__file__).resolve().parents[1] / "config"
 
     def _load_route_draft(self):
+        """The authored network layer as the candidate: used until a revision is active, and by Setup > Routes on request."""
         try:
             self._draft = route_editor.load_draft(self._config_dir() / route_editor.DRAFT_FILE)
             self._route_message = (f"Loaded {self._draft.nodes} nodes, {self._draft.edges} lanes and "
@@ -594,7 +606,8 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
     def _validate_route(self):
         if self._route_future is not None or self._stage is None:
             return
-        self._load_route_draft()  # always check the file as it is now, so an edit is never validated by an old result
+        if self._draft is None:  # the candidate Setup > Routes edits; the authored layer until there is one
+            self._load_route_draft()
         if self._draft is None:
             return
         try:
@@ -624,6 +637,15 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         self._route_message = "Saving the validated draft as a revision…"
         self._setup_frame.rebuild()
 
+    def _save_setup(self):
+        """Setup > Configurations: a new saved setup (the active graph and the traffic profile); a reload restores the newest."""
+        if self._route_future is not None:
+            return
+        self._route_job = "setup"
+        self._route_future = self._executor.submit(self._wms.save_configuration, {"traffic": "Phase 1 default"})
+        self._route_message = "Saving the setup…"
+        self._setup_frame.rebuild()
+
     def _poll_route(self):
         future = self._route_future
         if future is None or not future.done():
@@ -634,8 +656,14 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
             if job == "validate":
                 self._route_outcome = result
                 self._route_message = "Validation passed" if result.passed else f"Validation failed with {len(result.issues)} issue(s)"
+            elif job == "import":
+                self._draft = route_editor.draft_of(result)
+                self._route_message = f"Imported {self._draft.nodes} nodes and {self._draft.edges} lanes as the draft: validate before saving"
+            elif job == "setup":
+                self._route_message = f"Saved setup {result['number']:02d}: reload restores it"
+                self._station_elapsed = 99.0
             else:
-                self._route_message = f"Saved as revision {result['number']} (draft). Activate it from the FMS console when the fleet is clear."
+                self._route_message = f"Saved as revision {result['number']}. Request activation when the affected area can clear."
                 self._station_elapsed = 99.0
         except Exception as error:
             self._route_message = f"Route {job} failed: {error}"
@@ -653,8 +681,11 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
             self._station_future = None
             self._station_elapsed = 0.0
             try:
-                self._slots, self._loads, self._route_history = future.result()
+                (self._slots, self._loads, self._route_history, self._active_revision, self._configuration,
+                 self._configurations) = future.result()
                 self._slots_synced, self._station_error = True, None
+                if self._draft is None and self._active_revision:  # reload restores the active graph as the candidate
+                    self._draft = route_editor.draft_of(self._active_revision["network"])
             except Exception as error:
                 self._station_error = str(error)
                 self._log("error", f"Could not read stations and loads from the storefront: {error}")
@@ -924,7 +955,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         """Redraw the Logs tab at most once a second, and only while it is showing and something new was logged."""
         self._logs_elapsed = getattr(self, "_logs_elapsed", 0.0) + dt
         frame = getattr(self, "_logs_frame", None)
-        if self._logs_elapsed < 1.0 or frame is None or getattr(self, "_tab_name", "") != "Logs":
+        if self._logs_elapsed < 1.0 or frame is None or getattr(self, "_tab_name", "") != "Run & results":
             return
         self._logs_elapsed = 0.0
         from warehouse_ui import logs as warehouse_logs

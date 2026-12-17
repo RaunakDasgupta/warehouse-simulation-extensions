@@ -52,6 +52,8 @@ CREATE TABLE IF NOT EXISTS effects (key TEXT PRIMARY KEY, run_id INTEGER REFEREN
     epoch INTEGER, observed BOOLEAN);
 CREATE TABLE IF NOT EXISTS routes (number INTEGER PRIMARY KEY, status TEXT NOT NULL, network JSONB NOT NULL, network_hash TEXT NOT NULL,
     note TEXT, validation JSONB, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS configurations (number INTEGER PRIMARY KEY, route_number INTEGER, profile JSONB, note TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS journey (id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, code TEXT NOT NULL, event TEXT NOT NULL,
     detail JSONB, at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS bays (sku TEXT NOT NULL, system_id TEXT NOT NULL, location_id TEXT NOT NULL, quantity INTEGER NOT NULL,
@@ -822,6 +824,10 @@ class Ledger:
             found = self._one("SELECT * FROM routes WHERE status = 'active'")
             return _revision_out(found) if found else None
 
+    def route_revision(self, number: int) -> dict:
+        with self._tx():
+            return _revision_out(self._revision(number))
+
     def save_route(self, network: dict, network_hash: str, note: str | None = None) -> dict:
         with self._tx():
             if not isinstance(network.get("nodes"), list) or not isinstance(network.get("edges"), list):
@@ -849,19 +855,62 @@ class Ledger:
             self._set("routes", "number", revision["number"], validation=_json({"passed": passed, "issues": issues, "at": _iso(_now())}))
             return _revision_out(self._revision(number))
 
-    def activate_route(self, number: int, held_resources: list[str], active_jobs: int) -> dict:
-        """The network is swapped only while the fleet is idle: no traffic resource held and no job running (a timeout proves nothing)."""
+    GATES = ("Full footprint clear", "Reservation released", "State reconciled")
+
+    def activate_route(self, number: int, gates: list[dict], areas: list[str] | None = None) -> dict:
+        """Switch the active graph (wireframe R08) on the FMS's evidence that the affected areas are clear: every one of the three gates
+        passed (a timeout or a pause proves nothing). Recorded as an event, and the current saved setup now restores this revision."""
         with self._tx():
             revision = self._revision(number)
             if revision["status"] == "active":
                 return _revision_out(revision)
             if revision["status"] != "draft" or not (_load_json(revision["validation"]) or {}).get("passed"):
                 raise ConflictError(f"Revision {number} must be a draft that passed validation.")
-            if held_resources or active_jobs:
-                raise ConflictError(f"Traffic still holds {', '.join(held_resources) or 'nothing'} and {active_jobs} job(s) run: activate when the fleet is idle.")
+            passed = {g.get("name") for g in gates if g.get("ok") is True}
+            missing = [name for name in self.GATES if name not in passed]
+            if missing:
+                why = "; ".join(g.get("detail") or g["name"] for g in gates if g.get("name") in missing and g.get("detail"))
+                raise ConflictError(f"Activation gate not passed: {', '.join(missing)}" + (f" ({why})" if why else "") + ".")
+            previous = self._one("SELECT number FROM routes WHERE status = 'active'")
             self._db.execute("UPDATE routes SET status = 'retired' WHERE status = 'active'")
             self._set("routes", "number", revision["number"], status="active")
+            setup = self._one("SELECT number FROM configurations ORDER BY number DESC LIMIT 1")
+            if setup is not None:
+                self._db.execute("UPDATE configurations SET route_number = %s WHERE number = %s", (revision["number"], setup["number"]))
+            self._log(f"route r{number}", "activated", previous=previous and previous["number"], areas=list(areas or []), gates=gates,
+                      configuration=setup and setup["number"])
             return _revision_out(self._revision(number))
+
+    def route_event(self, number: int, event: str, **detail) -> None:
+        """Keep a revision's activation request, cancellation and guided test results with it (R07, R08)."""
+        with self._tx():
+            self._revision(number)
+            self._log(f"route r{number}", event, **detail)
+
+    def route_events(self, number: int) -> list[dict]:
+        with self._tx():
+            return [{"event": e["event"], "at": _iso(e["at"]), "detail": _load_json(e["detail"])}
+                    for e in self._all("SELECT * FROM journey WHERE code = %s ORDER BY id", f"route r{int(number)}")]
+
+    # ---- saved setups (configurations) --------------------------------------------------------------------------------------
+
+    def save_configuration(self, profile: dict | None = None, note: str | None = None) -> dict:
+        """A new saved setup: the active route revision and the traffic profile. Reload restores the newest one."""
+        with self._tx():
+            active = self._one("SELECT number FROM routes WHERE status = 'active'")
+            number = (self._one("SELECT max(number) AS n FROM configurations")["n"] or 0) + 1
+            self._db.execute("INSERT INTO configurations VALUES (%s, %s, %s, %s, %s)",
+                             (number, active and active["number"], _json(profile or {}), note, _now()))
+            return _configuration_out(self._one("SELECT * FROM configurations WHERE number = %s", number))
+
+    def configurations(self) -> list[dict]:
+        with self._tx():
+            return [_configuration_out(c) for c in self._all("SELECT * FROM configurations ORDER BY number DESC")]
+
+    def current_configuration(self) -> dict | None:
+        with self._tx():
+            found = self._one("SELECT * FROM configurations ORDER BY number DESC LIMIT 1")
+            return _configuration_out(found) if found else None
 
     # ---- demo work ----------------------------------------------------------------------------------------------------------
 
@@ -930,6 +979,11 @@ def _transport_out(t) -> dict:
 def _return_out(r) -> dict:
     return {"id": r["code"], "orderId": r["order_code"], "lines": r["lines"], "state": r["state"], "reason": r["reason"],
             "createdAt": _iso(r["created_at"])}
+
+
+def _configuration_out(c) -> dict:
+    return {"number": c["number"], "routeNumber": c["route_number"], "profile": _load_json(c["profile"]) or {}, "note": c["note"],
+            "createdAt": _iso(c["created_at"])}
 
 
 def _revision_out(r, network: bool = True) -> dict:

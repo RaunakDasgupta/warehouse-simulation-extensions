@@ -176,12 +176,20 @@ as the starting level; the FMS console now drains it by driven distance and char
 vehicle is parked on a dock node (illustrative rates in `battery.py`), but no charger
 connection or discharge has been verified in a live run.
 
-In the Setup tab's **Route network** section: **Load draft** reads the file, **Validate draft**
-checks it against the docking poses, the journeys and the occupancy map (connectivity, lane
-direction, loaded clearance, turns, junction resources, holding points, docking links), and
-**Save as revision** stores it in the storefront once validation has passed. Any edit changes
-the file's hash, so an old validation never carries over. Activation is not done here: the FMS
-console activates a validated draft, because only the FMS knows whether traffic is clear.
+**Setup → Routes** follows the approved wireframe walkthrough (deck slides 74–87; coverage in
+`docs/ACCEPTANCE_MATRIX.md`). The candidate graph starts as the active revision (or the authored
+`fleet_routes.usda` before there is one). **R01** lists its named routes with their status against the
+active graph (New route, Import, Export, Modify, Duplicate, Delete; Delete is refused while the route
+is occupied or a mission uses it). The editor steps through **R02A** endpoints, **R02B** holding point,
+**R02** lanes (guide curves in the session layer only), **R03** rules (vehicle and load profile,
+direction, maximum loaded speed, conflict resource) and validation: the five checks of **R05**, or a
+located issue (**R04**, for example a loaded turn tighter than the forklift's 2.0 m) that **Fix in
+editor** moves (**R04B**). Every edit makes a new candidate hash, so an old validation never carries
+over. **Save revision** (**R06**) stores it in the ledger without touching live traffic. **Request
+activation** (**R07**) has the FMS hold new grants into the affected areas and wait for the full
+footprint to clear, reservations to release and state to reconcile; **R08** shows the recorded
+switch and runs the guided route test. Pure logic: `route_workspace.py`, `route_schematic.py`;
+layout: `routes_view.py`.
 
 ### Station slots and load creation
 
@@ -196,10 +204,12 @@ Source ports also name a `warehouse:spawnTemplate` under `/World/Fleet/LoadTempl
 (SkuPallet, OpenCarton, ClosedCarton, CarriedTrolley). Their geometry is a dimensioned
 placeholder box, flagged `warehouse:placeholderGeometry`, to be replaced by final art.
 
-Tabs, in order: **Overview** (the window opens here), **WMS**, **FMS**, **Fleet**, **Logs**, **Setup** (counts, access-point
-table, selected-point form with live occupancy and the placement marker, templates, the load-creation rule, validation chips),
-**Loads and stations** (station slots with state and owner, the load ledger, and a scene check for duplicates and strays) and
-**Vehicles**. **Logs** holds what the Diagnostics tab used to show (storefront URL, last load action, run and station read
+Tabs, in order (the wireframe's): **Setup** (the window opens here; side navigation Overview — S00 with the saved setup, the
+active graph and each vehicle's state —, Assets & points — counts, access-point table, selected-point form with live occupancy and
+the placement marker, templates, the load-creation rule —, Inventory sources, Routes, Traffic profiles, Configurations),
+**Orders & inventory** (the WMS page), **Fleet** (Dispatch & traffic — the FMS page —, Vehicles, Commissioning), **Stations**
+(station slots with state and owner, the load ledger, and a scene check for duplicates and strays) and **Run & results** (run,
+loads by state, logs). The logs hold what the Diagnostics tab used to show (storefront URL, last load action, run and station read
 errors) plus every warning and error from the warehouse extensions, the five Nav2 stacks and the FMS workers, plus any Kit error; repeats fold into one row, and known problems such as the Nav2 discovery stall carry a plain-language hint; rules in `warehouse_ui/logs.py`). Select a source port and press
 **Create next load at this source**: the Simulator reserves the slot (the ledger also checks
 the order's stock is still reserved), journals the scene change when a run is open, checks

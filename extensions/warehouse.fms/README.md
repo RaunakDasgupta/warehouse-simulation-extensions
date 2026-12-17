@@ -82,12 +82,18 @@ worker follows exactly that polyline instead of asking Nav2 to plan; corners ins
 are rounded to what the vehicle can turn. A robot that is not on the network, or a leg with no
 route for its role, is refused with the reason. With no revision active the console falls back to
 free Nav2 planning and the authored traffic zones, and says so. A newly activated revision is
-adopted only when no job is running.
+adopted only when no job is running, unless it was switched through the activation gates below.
 
-**Activate validated draft** activates the newest draft that passed validation. The console
-sends the evidence the storefront cannot see (which areas traffic holds and how many jobs run);
-activation is refused with the reason while anything is held, a mission is in flight or a slot
-has unknown occupancy.
+**Request activation** (the console button, or Setup → Routes in the Simulator) activates a saved,
+validated revision without stopping the fleet (wireframes R06–R08, `route_activation.py`). The FMS
+finds the areas the revision changes (resources resized, lanes added, moved or removed), holds new
+grants into them (a vehicle already inside may still drive out) and checks three gates every tick:
+no vehicle footprint in them, no grant holding them, and no open job planned through them plus a
+passing ledger reconciliation. Only then does the ledger switch the graph, recording the gates
+and areas as an event; jobs already driving keep their paths. Nothing is released on a timer.
+**Cancel activation** keeps the saved revision and the active graph. After the switch, the guided
+route test drives each idle, ready vehicle of a route's profile along it empty and keeps the
+outcome with the revision.
 
 **Dispatch** now queues the request with a **Priority**. The scheduler serves requests by
 priority plus bounded aging (one point per minute, at most ten), oldest first on ties, and gives

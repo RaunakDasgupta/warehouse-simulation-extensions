@@ -11,7 +11,20 @@ from warehouse_ui.theme import COLORS as C
 
 FLEET_PORTS = "/World/Fleet/Ports/"
 SLOT_KINDS = {"empty": "off", "occupied": "ok", "reserved": "warn", "unknown": "bad"}
-EMBEDDED = ("WMS", "FMS", "Vehicles")  # tabs drawn by the other extensions through warehouse_ui.hub; they open no window of their own
+EMBEDDED = ("WMS", "FMS", "Vehicles")  # pages drawn by the other extensions through warehouse_ui.hub; they open no window of their own
+SETUP_PAGES = ("Overview", "Assets & points", "Inventory sources", "Routes", "Traffic profiles", "Configurations")  # wireframe S00
+FLEET_PAGES = ("Dispatch & traffic", "Vehicles", "Commissioning")
+ROLE_LABELS = {"pallet": "Forklift AGV", "carton": "Carton AMR · Nova Carter", "trolley": "Trolley · iw.hub"}
+
+
+def embedded_page(sim):
+    """The other extension's page the selected tab shows, or None when the Simulator draws the tab itself."""
+    tab = getattr(sim, "_tab_name", "Setup")
+    if tab == "Orders & inventory":
+        return "WMS"
+    if tab == "Fleet":
+        return {"Dispatch & traffic": "FMS", "Vehicles": "Vehicles"}.get(getattr(sim, "_fleet_page", ""))
+    return None
 
 
 def commissioning_view():
@@ -47,8 +60,10 @@ def show_tab(sim):
     from warehouse_ui import hub
 
     fleet = getattr(sim, "_fleet_scene", False)
-    selected = getattr(sim, "_tab_name", "Overview")
-    sim._setup_frame.visible = fleet and selected not in EMBEDDED
+    selected = embedded_page(sim)
+    sim._setup_frame.visible = fleet and selected is None
+    sim._subtab_row.visible = fleet and getattr(sim, "_tab_name", "") == "Fleet"
+    sim._subtab_row.rebuild()
     for name, frame in sim._pages.items():
         frame.visible = fleet and name == selected
         owner = hub.get(name)
@@ -73,7 +88,7 @@ def build(sim, title, tabs):
     legacy_buttons = (sim._run_button, sim._pause_button, sim._reset_button)
     for button in (*fleet_buttons, *legacy_buttons):
         button.visible = False  # the mode is known once the stage is read (see set_mode)
-    sim._records, sim._selected_prim, sim._tab_name = [], None, "Overview"
+    sim._records, sim._selected_prim, sim._tab_name = [], None, "Setup"
     with sim._window.frame:
         with ui.ZStack():
             ui.Rectangle(name="window")
@@ -87,6 +102,8 @@ def build(sim, title, tabs):
                     sim._progress_label = w.StatusLabel("0%", width=ui.Pixel(150), alignment=ui.Alignment.RIGHT_CENTER)
                 sim._tab_row = ui.Frame(height=44, visible=False)
                 sim._tab_row.set_build_fn(lambda: w.TabBar(tabs, sim._tab_name, sim._set_tab).build())
+                sim._subtab_row = ui.Frame(height=44, visible=False)
+                sim._subtab_row.set_build_fn(lambda: w.TabBar(FLEET_PAGES, sim._fleet_page, lambda name: _fleet_page(sim, name)).build())
                 sim._setup_frame = ui.ScrollingFrame(visible=False, horizontal_scrollbar_policy=ui.ScrollBarPolicy.SCROLLBAR_ALWAYS_OFF)
                 sim._setup_frame.set_build_fn(sim._build_setup)
                 build_pages(sim)
@@ -127,13 +144,109 @@ def run_colors(ok):
 
 # ---- tabs ------------------------------------------------------------------------------------------------------------------
 
+def _fleet_page(sim, name):
+    sim._fleet_page = name
+    show_tab(sim)
+    sim._setup_frame.rebuild()
+
+
+def _setup_page(sim, name):
+    sim._setup_page = name
+    sim._setup_frame.rebuild()
+
+
 def tab(sim, stage):
-    name = getattr(sim, "_tab_name", "Overview")
-    if name in EMBEDDED:
+    if embedded_page(sim) is not None:
         return
-    builders = {"Setup": setup_tab, "Overview": overview_tab, "Fleet": fleet_tab, "Loads and stations": loads_and_stations_tab,
-                "Logs": logs_tab}
-    builders.get(name, overview_tab)(sim, stage)
+    builders = {"Setup": setup_shell, "Fleet": fleet_tab, "Stations": loads_and_stations_tab, "Run & results": run_results_tab}
+    builders.get(getattr(sim, "_tab_name", "Setup"), setup_shell)(sim, stage)
+
+
+def run_results_tab(sim, stage):
+    overview_tab(sim, stage)
+    logs_tab(sim, stage)
+
+
+def setup_shell(sim, stage):
+    """Setup: the MAIN WAREHOUSE navigation on the left, the chosen page on the right (wireframes S00 and R01-R08)."""
+    page = getattr(sim, "_setup_page", "Overview")
+    setup = (sim._configuration or {}).get("number")
+    with ui.HStack(spacing=12, height=0):
+        with ui.VStack(width=ui.Pixel(200), spacing=2, height=0):
+            w.label("MAIN WAREHOUSE", "small", height=26)
+            for name in SETUP_PAGES:
+                with ui.ZStack(height=34):
+                    hit = ui.Rectangle(name="selected" if name == page else "row")
+                    with ui.HStack():
+                        ui.Spacer(width=10)
+                        w.label(name, "" if name == page else "muted", height=34)
+                w._clicked(hit, lambda n=name: _setup_page(sim, n))
+            ui.Spacer(height=24)
+            w.label(f"Saved setup {setup:02d}" if setup else "No saved setup yet", "", height=22)
+            w.label("Reload restores setup", "small", height=20)
+        with ui.VStack(spacing=10, height=0):
+            {"Overview": overview_page, "Assets & points": setup_tab, "Inventory sources": inventory_page,
+             "Routes": sim._routes_view.page, "Traffic profiles": traffic_page, "Configurations": configurations_page}[page](sim, stage)
+
+
+def overview_page(sim, stage):
+    """S00: what a reload restored, the active graph and the fleet with what each vehicle is doing."""
+    from warehouse_ui import hub
+
+    setup, active = sim._configuration, sim._active_revision
+    rows = sim._setup_view.vehicle_rows(stage)
+    fms = hub.get("FMS")
+    states = fms.vehicle_states() if fms is not None and hasattr(fms, "vehicle_states") else {}
+    restored = bool(setup) and bool(active) and setup.get("routeNumber") == active.get("number")
+    with ui.HStack(height=30, spacing=10):
+        w.chip(f"Setup {setup['number']:02d} " + ("restored" if restored else "saved") if setup else "No saved setup", "ok" if restored else "warn")
+        w.chip(f"Graph r{active['number']} active" if active else "No active graph", "ok" if active else "warn")
+        w.chip(f"{len(rows)} vehicles", "ok" if rows else "warn")
+    with w.panel("Warehouse overview", height=w.table_height(len(rows) or 1, 32, 48)):
+        w.table([("Vehicle", 150), ("Role", 230), ("State", 0)],
+                [[name, ROLE_LABELS.get(role, role), states.get(name, "FMS not running")] for name, role, _, _ in rows]
+                or [["no vehicles discovered", "", ""]], row_height=32)
+        with ui.HStack(height=34, spacing=10):
+            w.IconButton("Open Routes", "pin", lambda: _setup_page(sim, "Routes"), primary=True).build()
+            w.info_line("Reload restores the saved setup. It never reseeds inventory or duplicates loads.")
+
+
+def inventory_page(sim, stage):
+    """Where loads come from: the source access points that may create a load, and the inventory owner."""
+    import carb.settings
+
+    rows = [row for row in sim._setup_view.access_point_rows(stage) if row[2] == "Allowed"]
+    csv = carb.settings.get_settings().get_as_string("/exts/warehouse.wms/inventoryCsv") or "not set"
+    with w.panel("Inventory sources", height=w.table_height(len(rows) or 1, 32, 70)):
+        w.table([("Source point", 220), ("System", 260), ("Creates", 0)],
+                [[name, sim._setup_view.point_form(stage, name, sim._slots)["System"], "one identified load per approved release"]
+                 for name, _, _ in rows] or [["no source may create loads", "", ""]], row_height=32)
+        w.info_line(f"Inventory owner: WMS ledger   |   inventory sheet: {Path(csv).name if csv != 'not set' else csv}", "doc")
+        w.info_line("A sheet whose systems, SKUs or access points do not resolve in the scene blocks initialization (Orders & inventory).")
+
+
+def traffic_page(sim, stage):
+    """The traffic rule profile in force (FMS). Rules are scenario inputs; physical limits and exclusive zones stay enforced."""
+    from warehouse_ui import hub
+
+    fms = hub.get("FMS")
+    rows = fms.traffic_profile() if fms is not None and hasattr(fms, "traffic_profile") else []
+    with w.panel("Traffic profile · Phase 1 default", height=w.table_height(len(rows) or 1, 32, 48)):
+        w.table([("Rule", 230), ("Value", 200), ("What it does", 0)], [list(row) for row in rows] or [["FMS not enabled", "", ""]],
+                row_height=32)
+        w.info_line("Editable rule profiles and policy toggles come with W1.17; numeric values need commissioning on the target layout.")
+
+
+def configurations_page(sim, stage):
+    """Saved setups: the active graph and traffic profile a reload restores."""
+    rows = [[f"{c['number']:02d}", f"r{c['routeNumber']}" if c.get("routeNumber") else "none", c["profile"].get("traffic", "default"),
+             (c.get("createdAt") or "")[:16].replace("T", " ")] for c in sim._configurations]
+    with w.panel("Configurations", height=w.table_height(len(rows) or 1, 32, 48)):
+        w.table([("Setup", 90), ("Graph", 110), ("Traffic profile", 220), ("Saved", 0)], rows or [["none saved yet", "", "", ""]],
+                row_height=32)
+        with ui.HStack(height=34, spacing=10):
+            w.IconButton("Save current setup", "doc", sim._save_setup, primary=True).build()
+            w.info_line("A reload restores the newest setup. Activating a route revision updates it; inventory is seeded only for a new scenario.")
 
 
 def loads_and_stations_tab(sim, stage):
@@ -188,7 +301,6 @@ def setup_tab(sim, stage):
             with ui.VStack(spacing=2):
                 w.label(sv.RULE_TITLE, "section", height=26)
                 w.label(sv.RULE_TEXT, "muted", height=22)
-    route_panel(sim)
 
 
 def _select_port(sim, name):
@@ -226,35 +338,6 @@ def point_panel(sim, stage, port, height):
         w.info_line("Vehicle docking uses a separate marker.", "info")
         if sim._spawn_message:
             w.TextBlock(sim._spawn_message, "amber", 60)
-
-
-def route_panel(sim):
-    from_editor = sim._route_editor
-    draft, outcome = sim._draft, sim._route_outcome
-    state = from_editor.controls(draft.hash if draft else "", outcome, sim._route_history)
-    issues = from_editor.issue_lines(outcome.issues) if outcome is not None and draft is not None and outcome.hash == draft.hash and not outcome.passed else []
-    history = sim._route_history[:5]
-    height = 10 + 24 + 8 + 22 + 22 + 34 + 8 + len(issues) * 20 + (22 if sim._route_message else 0) + len(history) * 20 + 24
-    with w.panel("Route network", height=height, subtitle="draft layer config/fleet_routes.usda"):
-        w.label("Draft not loaded yet. Press Load draft or Validate draft." if draft is None else
-                f"{draft.nodes} nodes   |   {draft.edges} lanes   |   {draft.junctions} controlled junctions   |   hash {draft.hash[:12]}…", "muted")
-        w.TextBlock(state.state, "", 120)
-        for line in issues:
-            w.TextBlock(line, "amber", 120)
-        with ui.HStack(height=34, spacing=8):
-            w.IconButton("Load draft", "file", sim._load_route_draft).build()
-            validate = w.IconButton("Validate draft", "check", sim._validate_route)
-            validate.enabled = sim._route_future is None
-            validate.build()
-            save = w.IconButton("Save as revision", "doc", sim._save_route, primary=state.save and sim._route_future is None)
-            save.enabled = state.save and sim._route_future is None
-            save.build()
-        if sim._route_message:
-            w.TextBlock(sim._route_message, "muted", 120)
-        for revision in history:
-            check = (revision.get("validation") or {}).get("passed")
-            w.label(f"Revision {revision['number']}: {revision['status']}, validated: "
-                    f"{'yes' if check else 'no' if check is False else 'not yet'}, {revision['nodes']} nodes, {revision['edges']} lanes", "small")
 
 
 def overview_tab(sim, stage):
