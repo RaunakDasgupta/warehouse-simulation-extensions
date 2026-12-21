@@ -6,6 +6,12 @@
 
 over "World"
 {
+    # Environment contract (architecture slide 119): the layout this scene implements (config/site_v8.json) and the map
+    # generated from it (the map folder named by warehouse:map below).
+    custom string warehouse:layoutId = "warehouse_v8"
+    custom string warehouse:layoutRevision = "8.0-2026-12-21"
+    custom token warehouse:mapProfileId = "map-20261202-112654-808738"
+
     def Xform "Fleet"
     {
         custom asset warehouse:map = @../../warehouse.vehicles/maps/map-20261202-112654-808738/map.yaml@
