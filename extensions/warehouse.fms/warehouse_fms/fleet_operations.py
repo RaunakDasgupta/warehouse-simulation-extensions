@@ -93,7 +93,7 @@ class FleetOperations:
                     worker.close()
                     break
 
-    def start(self, vehicle, load, plan, field, routes=None):
+    def start(self, vehicle, load, plan, field, routes=None, test_motion=False):
         if any(j.state == "Interlocked" for j in self.jobs.values()):
             raise ValueError("Fleet interlocked: verify stopped robots and clear the fault first")
         if vehicle not in field or not any(c["vehicle_id"] == vehicle and c["dispatch_ready"]
@@ -111,6 +111,8 @@ class FleetOperations:
         try:
             # With an active route revision the worker follows the authored lanes; without one Nav2 plans freely.
             extra = {"routes": [[list(p) for p in leg] for leg in routes]} if routes else {}
+            if test_motion:
+                extra["test_motion"] = True  # the guided AGV drives at the test speed (testMotion)
             worker.send("plan", goals=plan["goals"], radius=radius, **extra)
         except (OSError, RuntimeError, ValueError):
             self.workers.pop(vehicle, None)

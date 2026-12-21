@@ -183,6 +183,14 @@ def overrun_watch(pose, length):
     return check
 
 
+def validate_test_motion(request):
+    """Whether a plan asks for the fast test motion (testMotion: tests and dry runs only)."""
+    value = request.get("test_motion", False)
+    if not isinstance(value, bool):
+        raise ValueError("test_motion must be true or false")
+    return value
+
+
 def guided_controller():
     """warehouse.vehicles' guided AGV controller, loaded without its Kit extension package (the worker runs in the ROS Python)."""
     import importlib
@@ -564,7 +572,7 @@ class Navigation:
             return None
         return path if path.poses else None
 
-    def guide(self, points, goal, loaded):
+    def guide(self, points, goal, loaded, test=False):
         """Drive a granted pallet leg with the guided controller (RB.4): Twist on cmd_vel, no Nav2."""
         from geometry_msgs.msg import Twist
 
@@ -576,7 +584,7 @@ class Navigation:
         if math.dist(current[:2], points[0]) > XY_TOLERANCE:
             raise ValueError("robot moved away from granted start")
         guided = guided_controller()
-        controller = guided.GuidedController(points, guided.Limits.for_role("pallet"), loaded)
+        controller = guided.GuidedController(points, guided.Limits.for_role("pallet", test), loaded)
 
         def publish(linear, angular):
             message = Twist()
@@ -666,7 +674,7 @@ class Navigation:
             raise RuntimeError("post-result map TF outside XY/heading tolerance")
 
 
-def mission(nav, goals, commands, emit, routes=None, guided=False):
+def mission(nav, goals, commands, emit, routes=None, guided=False, test=False):
     for index, goal in enumerate(goals):
         def offer(points):
             commands.check()
@@ -678,7 +686,7 @@ def mission(nav, goals, commands, emit, routes=None, guided=False):
             points = [tuple(p) for p in routes[index]]
             while not offer([list(p) for p in points]):
                 pass
-            nav.guide(points, goal, loaded=index == 1)
+            nav.guide(points, goal, loaded=index == 1, test=test)
             commands.check()
             emit(event="arrived", index=index)
             continue
@@ -745,7 +753,7 @@ def serve(vehicle, commands, emit):
                 if radius is not None and radius != verified and not guided:  # the radius check reads the Nav2 costmap
                     nav.verify_radius(radius)
                     verified = radius
-                mission(nav, goals, commands, emit, routes, guided)
+                mission(nav, goals, commands, emit, routes, guided, validate_test_motion(request))
                 commands.check(allow_pending=True)
                 emit(event="done")
             except GoalShutdownError:

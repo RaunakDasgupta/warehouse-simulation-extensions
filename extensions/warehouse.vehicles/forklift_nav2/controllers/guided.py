@@ -16,6 +16,7 @@ WHEELBASE, MAX_STEERING = 1.3937475, math.radians(60)
 STEP = 0.05  # m between path samples
 K_LATERAL, K_HEADING = 1.0, 1.8  # per m^2, per m: critically damped (zeta 0.9) in path length, so the same at every speed
 END_TOLERANCE = 0.03  # m short of a piece end at which it counts as reached; the stop ramps in the rest
+TEST_SPEED, TEST_ACCEL = 2.5, 1.0  # tests and dry runs (owner 2026-12-21): fleet_stacks.TEST_FORKLIFT_SPEED, the forklift's tuned ax_max
 PLAN_BRAKE = 0.8  # stopping curves use 80 % of the deceleration limit, so the limited speed can follow them without lag
 
 
@@ -31,9 +32,13 @@ class Limits:
     max_curvature: float = 0.9 * math.tan(MAX_STEERING) / WHEELBASE  # 1/m, 10 % inside what the command gate accepts
 
     @classmethod
-    def for_role(cls, role):
+    def for_role(cls, role, test=False):
+        """The slide values from the parameter baseline; `test` (testMotion) drives faster, but docks at the same speed."""
         cls_name, v = robot_class(role), values()
-        return cls(v[f"motion.{cls_name}.speed_loaded"], motion(role)["speed"], motion(role)["accel"], v[f"motion.{cls_name}.docking_speed"])
+        docking = v[f"motion.{cls_name}.docking_speed"]
+        if test:
+            return cls(TEST_SPEED, TEST_SPEED, TEST_ACCEL, docking)
+        return cls(v[f"motion.{cls_name}.speed_loaded"], motion(role)["speed"], motion(role)["accel"], docking)
 
 
 @dataclass(frozen=True)

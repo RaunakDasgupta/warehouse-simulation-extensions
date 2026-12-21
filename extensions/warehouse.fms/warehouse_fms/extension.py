@@ -474,12 +474,19 @@ class WarehouseFmsExtension(omni.ext.IExt):
             raise ValueError("Scene or traffic rules changed during active dispatch")
         self.zones = zones
         routes = self._legs(plan, vehicle, field)
-        self.ops.start(vehicle, request.load, plan, field, routes)
+        self.ops.start(vehicle, request.load, plan, field, routes, self._test_motion())
         self.queue = [r for r in self.queue if r.id != request.id]
         self.mission_stage = self.stage
         self._select(vehicle, pin=False)
         how = "authored lanes of revision %s" % self.revision["number"] if routes else "free Nav2 planning (no active route revision)"
         self.status.text = f"{vehicle} assigned {request.load}: {how}. {note}. No movement before an FMS grant."
+
+    @staticmethod
+    def _test_motion():
+        try:
+            return bool(carb.settings.get_settings().get_as_bool("/exts/warehouse.vehicles/testMotion"))
+        except AttributeError:  # no settings service (unit tests)
+            return False
 
     def _legs(self, plan, vehicle, field):
         """The job's two legs: guided legs on the route graph for a pallet AGV (it never free-plans), the authored lanes for an AMR."""
@@ -651,7 +658,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 continue
             load = f"{TEST}r{number}_{vehicle}"
             routes = self._legs(plan, vehicle, field)
-            self.ops.start(vehicle, load, plan, field, routes)
+            self.ops.start(vehicle, load, plan, field, routes, self._test_motion())
             self.route_tests[load] = {"number": number, "route": route["name"], "vehicle": vehicle, "result": None}
             started.append(vehicle)
         if not started:
