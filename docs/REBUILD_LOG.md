@@ -39,5 +39,20 @@ and routes are migrated to the deck names in the robot steps that use them (RB.4
 | Tests | — | `test_parameters.py` 6 (simulator), `test_baseline.py` 6 (vehicles), `test_charging_policy.py` 2 (fms); two docking tests now use the baseline limit. Simulator 214 passed, 1 skipped; vehicles 290 passed, 6 Windows-only failures (baseline); FMS 138 passed, 23 skipped |
 
 Not done: loaded / unloaded speed switching per leg (the robot steps, RB.4–RB.6); motion values for the guided AGV controller (RB.4);
-the Kit kernel load test (Docker was not running on the Mac; FMS and Vehicles gained an import, so it is due on the next run).
+the Kit kernel load test was run afterwards on OrbStack (2026-12-21): 0 failures.
 Not verified in Isaac: slower acceleration and docking change mission times; the dry run is unaffected until it stops overriding.
+
+## RB.3 Equipment endpoints and the handshake (2026-12-21)
+| Area | Before | Now |
+|---|---|---|
+| `warehouse.stations` | An empty extension entry, plus the legacy AutoStore animation (`runtime.py`, `workflow.py`) the Simulator calls | Also `slots/` and `operations/`, the slide 52 layout. The legacy modules are untouched; they go when the robot steps replace the old mission flow |
+| Endpoints | Ports were ledger rows with a state (empty / reserved / occupied); no capacity above one, no timing, no fault | `slots/endpoint.py`: an endpoint is a finite buffer with counters, ready / busy / fault, an optional release timer (sources) and processing timer (destinations), and blocked time. `slots/register.py` builds one per register interface with its slide capacity, else one slot (arch 116) |
+| Backpressure | Only through the ledger's single-slot reservation | A full destination refuses delivery and an endpoint without a free load refuses pickup (`Blocked`); a refused request changes nothing and can be retried |
+| Transfer handshake | Implicit in the FMS job states and ledger calls (reserve, departure, placement) | `operations/transfer.py`: the six steps of slide 14 keyed by transfer ID, recording load ID, source, destination, status and event time. Repeats and late messages change nothing; out-of-order steps, timeouts, a failed interlock and cancel-after-pickup hold the transfer; a reused transfer ID or a receipt for another load quarantines it. Nothing completes by timeout (TR-21) |
+| Packing and trolley sort | Legacy ports with a reason | Owner decision 2026-12-21: existing equipment stands in. PACKING ← `PACKING_IN` (decanting tables, Z06), TROLLEY_SORT ← `SORTING_OUT` (pallet-processing sorter, Z03), marked `standIn`; the scene check lists them as stand-ins (79 m and 128 m from the slide anchors). Gaps 19 → 17 |
+| Tests | — | `test_transfer.py` 15 (stations); a contract test for the stand-ins. Simulator 215 passed, 1 skipped; stations 19 passed; Kit load test 0 failures (OrbStack) |
+
+Not done: the endpoints and the desk are not yet driven by the FMS or the ledger: the running system still uses the ledger slots.
+RB.4–RB.6 move each robot's legs onto the desk, and the ledger then records the desk's commits. H1 (slide 26) holds parked carton
+AMRs, not loads, so it is a traffic resource for RB.7, not an endpoint. Release and processing times per endpoint are not set: the
+slides give cycle and demand rates (`steady_interval` derives a release interval from them) but no station processing times.

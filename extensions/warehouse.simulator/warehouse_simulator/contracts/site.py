@@ -49,6 +49,7 @@ class Interface:
     unit: str = ""
     scene_ports: tuple = ()  # today's scene ports that play this interface
     note: str = ""
+    stand_in: bool = False  # the scene port is other equipment playing this interface (owner decision), not the real thing
 
 
 @dataclass(frozen=True)
@@ -119,7 +120,7 @@ def parse_site(data):
     types = {t["robotClass"]: VehicleType(t["robotClass"], t["loadClass"], t["batch"], t["control"], t["network"], t["chargerZone"],
                                           t["holdingZone"], t["candidate"], t["sceneRole"]) for t in data["vehicleTypes"]}
     interfaces = tuple(Interface(i["id"], i["zone"], _pair(i["anchor"]), i["robotClass"], i["loadClass"], tuple(i["roles"]),
-                                 i.get("capacity"), i.get("unit", ""), tuple(i.get("scenePorts", ())), i.get("note", ""))
+                                 i.get("capacity"), i.get("unit", ""), tuple(i.get("scenePorts", ())), i.get("note", ""), i.get("standIn", False))
                        for i in data["interfaces"])
     holding = tuple(Holding(h["id"], h["zone"], _pair(h["anchor"]), h["positions"], h["robotClass"], h.get("note", ""))
                     for h in data["holding"])

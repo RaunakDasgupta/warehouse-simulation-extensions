@@ -146,7 +146,8 @@ def _register(view, site, paths):
             if prim is None:
                 issues.append(Issue("error", "register", interface.id, f"the register binds {port}, which the scene does not have"))
             elif prim.position is not None:
-                issues.append(Issue("info", "register", prim.path, _offset_note(port, interface.id, prim.position, interface.anchor, site)))
+                note = _offset_note(port, interface.id, prim.position, interface.anchor, site)
+                issues.append(Issue("info", "register", prim.path, note + (" (stand-in)" if interface.stand_in else "")))
     for path in view.children(paths.ports):
         name = path.rsplit("/", 1)[-1]
         if name not in bound:

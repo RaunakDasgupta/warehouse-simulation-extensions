@@ -66,9 +66,11 @@
     {"id": "PICK_BATCH_3", "zone": "Z08", "anchor": [140, 92], "robotClass": "carton_amr", "loadClass": "carton", "roles": ["source_release", "pickup"], "capacity": 24, "unit": "cartons (3 ports x 8, slide 13)"},
     {"id": "PICK_BATCH_4", "zone": "Z08", "anchor": [148, 92], "robotClass": "carton_amr", "loadClass": "carton", "roles": ["source_release", "pickup"], "capacity": 24, "unit": "cartons (3 ports x 8, slide 13)"},
     {"id": "PACKING", "zone": "Z09", "anchor": [180, 98], "robotClass": "carton_amr", "loadClass": "carton", "roles": ["delivery"],
-     "capacity": 120, "unit": "cartons (input, slide 13)", "note": "Six stations K1-K6; the scene has no packing geometry at Z09."},
+     "capacity": 120, "unit": "cartons (input, slide 13)", "scenePorts": ["PACKING_IN"], "standIn": true,
+     "note": "Six stations K1-K6. Stand-in (owner, 2026-12-21): the scene has no packing geometry at Z09, so the decanting tables (Z06) play packing."},
     {"id": "TROLLEY_SORT", "zone": "Z11", "anchor": [208, 30], "robotClass": "trolley_amr", "loadClass": "trolley", "roles": ["pickup", "delivery"],
-     "capacity": 12, "unit": "destination positions", "note": "The scene has no sorter geometry at Z11."},
+     "capacity": 12, "unit": "destination positions", "scenePorts": ["SORTING_OUT"], "standIn": true,
+     "note": "Stand-in (owner, 2026-12-21): the scene has no Unbox sorter at Z11, so the pallet-processing sorter (Z03) plays it."},
     {"id": "TROLLEY_BUFFER", "zone": "Z14", "anchor": [210, 24], "robotClass": "trolley_amr", "loadClass": "trolley", "roles": ["pickup", "delivery"],
      "capacity": 30, "unit": "trolleys (18 full + 12 empty)", "scenePorts": ["TROLLEY_STAGING"]},
     {"id": "DOCK_D5", "zone": "D5", "anchor": [210, -8], "robotClass": "trolley_amr", "loadClass": "trolley", "roles": ["delivery", "pickup"]}
@@ -84,11 +86,9 @@
      "note": "The iw.hub charger model stands near Z16 in the scene."}
   ],
   "legacyPorts": {
-    "PACKING_IN": "Delivers to the decanting tables (Z06); Version 8 sends carton AMRs to packing at Z09.",
     "PACKING_OUT": "Carton pickup at the decanting tables (Z06); no Version 8 carton-AMR interface there.",
     "SHIPPING_IN": "Carton drop at the outbound area; Version 8 moves packed cartons to Z10 by conveyor.",
     "STINGRAY_IN": "Pallet drop at the storage Stingray (Z18); Version 8 feeds Z18 by conveyor from Z05.",
-    "STINGRAY_IN_2": "Pallet drop at the storage Stingray (Z18); Version 8 feeds Z18 by conveyor from Z05.",
-    "SORTING_OUT": "Trolley pickup at the pallet-processing sorter (Z03); Version 8 picks trolleys at the Unbox sorter (Z11)."
+    "STINGRAY_IN_2": "Pallet drop at the storage Stingray (Z18); Version 8 feeds Z18 by conveyor from Z05."
   }
 }
