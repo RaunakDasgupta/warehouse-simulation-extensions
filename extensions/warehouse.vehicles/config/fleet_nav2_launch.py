@@ -55,7 +55,7 @@ def map_resolution(map_yaml):
     return float(yaml.safe_load(Path(map_yaml).read_text(encoding="utf-8"))["resolution"])
 
 
-def parameter_rewrites(vehicle, map_yaml, radius, bt_xml, turning_radius=2.0, reverse=True, speed=1.5, drive="ackermann"):
+def parameter_rewrites(vehicle, map_yaml, radius, bt_xml, turning_radius=2.0, reverse=True, speed=1.5, drive="ackermann", accel=None):
     """RewrittenYaml rewrites; dotted paths are relative to the root key so the same key can differ per node."""
     odom, base = f"{vehicle}/odom", f"{vehicle}/base_link"
     return {
@@ -81,7 +81,9 @@ def parameter_rewrites(vehicle, map_yaml, radius, bt_xml, turning_radius=2.0, re
         **{f"controller_server{ROS}costmap_update_timeout": "10.0"},
         **({f"controller_server{ROS}FollowPath.{key}": value for key, value in (
             ("vx_max", str(speed)), ("vx_min", str(-min(speed, REVERSE_SPEED) if reverse else 0.0)),
-            ("AckermannConstraints.min_turning_r", str(turning_radius)))} if drive in ("diff", "mppi-ackermann") else
+            ("AckermannConstraints.min_turning_r", str(turning_radius)),
+            # acceleration from the parameter baseline (V8 slide 16); braking (ax_min) is not on the slide and stays as configured
+            *((("ax_max", str(accel)),) if accel else ()))} if drive in ("diff", "mppi-ackermann") else
            {f"controller_server{ROS}FollowPath.{key}": value for key, value in (
             # pure pursuit weaves when the point it steers at is closer than the wheelbase (forklift 1.4 m). With the fixed curvature
             # lookahead on, RPP steers at curvature_lookahead_dist (0.6 m in nav2.yaml) and lookahead_dist only sets speed and direction.
@@ -239,6 +241,7 @@ def main():
     parser.add_argument("--turning-radius", type=float, default=2.0)
     parser.add_argument("--no-reverse", action="store_true")
     parser.add_argument("--speed", type=float, default=1.5)
+    parser.add_argument("--accel", type=float, help="MPPI ax_max in m/s2, from the parameter baseline (V8 slide 16)")
     parser.add_argument("--drive", choices=("ackermann", "mppi-ackermann", "diff"), default="ackermann",
                         help="diff: differential drive (Carter AMRs), followed by MPPI; ackermann: steered forklift, Regulated Pure Pursuit")
     args = parser.parse_args()
@@ -247,6 +250,8 @@ def main():
         parser.error("--vehicle must be a lowercase ROS namespace such as agv_01")
     if not 0.2 <= args.speed <= 3.0:
         parser.error("--speed must be 0.2-3.0 m/s (AMRs; the forklift command gate rejects more than 3.0)")
+    if args.accel is not None and not 0.05 <= args.accel <= 3.0:
+        parser.error("--accel must be 0.05-3.0 m/s2")
     if not Path(args.map).is_file() or not 0 < args.radius < 10:
         parser.error("Provide an existing map.yaml and a positive vehicle radius below 10 m")
     namespace = "/" + args.vehicle
@@ -267,7 +272,7 @@ def main():
         source_file=fleet_source(folder / "nav2.yaml", args.drive),
         root_key=args.vehicle,
         param_rewrites=parameter_rewrites(args.vehicle, args.map, args.radius, folder / "nav2_no_spin.xml", args.turning_radius,
-                                          reverse=not args.no_reverse, speed=args.speed, drive=args.drive),
+                                          reverse=not args.no_reverse, speed=args.speed, drive=args.drive, accel=args.accel),
         convert_types=True,
     )
     remappings = [("/tf", "tf"), ("/tf_static", "tf_static")]

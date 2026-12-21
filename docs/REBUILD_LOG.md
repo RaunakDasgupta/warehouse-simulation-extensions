@@ -26,3 +26,18 @@ faces, packing, the Unbox sorter, the Z16 chargers). Notes worth knowing for RB.
 
 Not done in RB.1: the validator is not yet shown in the Simulator's Discover & Validate (it is a script and a library); ports, robots
 and routes are migrated to the deck names in the robot steps that use them (RB.4–RB.6).
+
+## RB.2 Parameter baseline (2026-12-21)
+| Area | Before | Now |
+|---|---|---|
+| Where tunable values live | Constants in code and Kit settings, without unit, range or source | `warehouse.simulator/config/parameters_v8.json`, read by `contracts/parameters.py`: 31 records with the slide 27 fields (unit, baseline, range, basis, confidence, owner, validation status, phase, slide). Fields the decks do not give (most ranges, every confidence and owner) are null and listed by `open_fields`, not guessed |
+| Charging thresholds (FMS) | Charge below 35 %, release at 90 %, no new work below 30 % | 30 % / 80 % / 20 % from the baseline (`Policy.from_baseline`, V8 slide 17) |
+| Cruise speed | `cruiseSpeed` setting, default 1.5 m/s for every vehicle; forklifts `forkliftSpeed` | The type's unloaded speed from the baseline (forklift and carton 1.5, trolley 1.2 m/s); `cruiseSpeed` / `forkliftSpeed` remain overrides and are unset by default. The dry run still passes its own 3.0 / 2.5 m/s (owner request of 2026-12-17) |
+| Acceleration (MPPI `ax_max`) | 3.0 m/s² (Carters), 1.0 m/s² (forklift MPPI) | From the baseline through the new `--accel` launch argument: forklift 0.3, carton 0.5, trolley 0.3 m/s² (V8 slide 16). Braking (`ax_min`) unchanged: not on the slide. The dry-run tool does not pass `--accel` yet, so its stacks keep 3.0 |
+| Docking approach | 0.36 m/s (`MAX_PRECISION_SPEED`, `nav2_docking.yaml`) | 0.2 m/s from the baseline; the yaml is held equal by a test |
+| How providers read it | — | `forklift_nav2/baseline.py` reads the Simulator's file by path (a `shortcut:` until RB.10 inverts the extension dependencies); FMS uses it through `forklift_nav2` |
+| Tests | — | `test_parameters.py` 6 (simulator), `test_baseline.py` 6 (vehicles), `test_charging_policy.py` 2 (fms); two docking tests now use the baseline limit. Simulator 214 passed, 1 skipped; vehicles 290 passed, 6 Windows-only failures (baseline); FMS 138 passed, 23 skipped |
+
+Not done: loaded / unloaded speed switching per leg (the robot steps, RB.4–RB.6); motion values for the guided AGV controller (RB.4);
+the Kit kernel load test (Docker was not running on the Mac; FMS and Vehicles gained an import, so it is due on the next run).
+Not verified in Isaac: slower acceleration and docking change mission times; the dry run is unaffected until it stops overriding.

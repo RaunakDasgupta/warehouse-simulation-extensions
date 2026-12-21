@@ -21,6 +21,7 @@ from .coarse_map import coarse_map
 from .graph import ActionGraph
 from .fleet_panel import FleetPanel
 from .fleet_roster import roster
+from .baseline import motion
 from .fleet_stacks import FleetStacks, spec_for, speed_for
 from .map_config import CHARGER_PRIM, DOCK_TARGETS, PICKUP_TARGETS, Z03_COINCIDENT_CONVEYOR, semantic_map_targets
 from .process import RosProcess
@@ -727,6 +728,7 @@ class ForkliftNav2Extension(base.ForkliftExtension):
         cruise, forklift = (settings.get_as_float(f"/exts/warehouse.vehicles/{name}") for name in ("cruiseSpeed", "forkliftSpeed"))
         for spec in specs:
             spec["speed"] = speed_for(spec["role"], cruise, forklift)
+            spec["accel"] = motion(spec["role"])["accel"]
         self._stacks_stage = stage
         self._fleet_stacks.start(specs)
         started = ", ".join(spec["vehicle"] for spec in specs)

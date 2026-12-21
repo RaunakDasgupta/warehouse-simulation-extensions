@@ -80,7 +80,9 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.run_state = None
         self.remote_error = None
         self.remote_future, self.remote_at, self.stale = None, 0.0, False
-        self.policy = sch.Policy()
+        from forklift_nav2.baseline import values
+
+        self.policy = sch.Policy.from_baseline(values())  # slide 17 thresholds
         self.battery, self.battery_time = BatteryBank(), None
         self.queue, self.queue_notes, self.blocked_until = [], {}, {}
         self.route_drafts = []

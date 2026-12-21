@@ -15,6 +15,12 @@ class Policy:
     charge_below: float = 35.0  # idle vehicles below this are sent to charge
     charge_to: float = 90.0  # charging vehicles leave the dock at this level
 
+    @classmethod
+    def from_baseline(cls, values):
+        """The running FMS's policy: slide 17's thresholds from the parameter baseline (the field defaults serve the tests)."""
+        return cls(min_battery=values["charging.mission_min_soc"], charge_below=values["charging.request_soc"],
+                   charge_to=values["charging.release_soc"])
+
 
 @dataclass(frozen=True)
 class Request:

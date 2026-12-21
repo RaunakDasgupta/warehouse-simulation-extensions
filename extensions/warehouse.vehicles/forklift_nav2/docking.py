@@ -4,11 +4,13 @@ import math
 
 import numpy as np
 
+from .baseline import ROBOT_CLASS, values
+
 FORK_TIP = 1.30
 DOCK_GAP = 0.115
 MIN_DOCK_GAP = 0.09
 MAX_DOCK_GAP = 0.14
-MAX_PRECISION_SPEED = 0.36
+MAX_PRECISION_SPEED = max(values()[f"motion.{c}.docking_speed"] for c in ROBOT_CLASS.values())  # slide 16
 STAGING_DISTANCE = 2.0
 ENVELOPE = (-1.70, -0.58, 1.34, 0.58)
 REAR_DOCK_GAP = 0.125

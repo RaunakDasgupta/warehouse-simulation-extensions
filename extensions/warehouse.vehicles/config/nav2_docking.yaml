@@ -22,7 +22,7 @@ controller_server:
       movement_time_allowance: 20.0
     FollowPath: &precision_controller
       plugin: nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController
-      desired_linear_vel: 0.36
+      desired_linear_vel: 0.2  # docking approach, V8 slide 16 (parameters_v8.json); a test keeps them equal
       use_velocity_scaled_lookahead_dist: false
       lookahead_dist: 0.4
       use_fixed_curvature_lookahead: true

@@ -6,6 +6,7 @@ from pathlib import Path
 import queue
 import time
 
+from .baseline import motion
 from .fleet_roster import ROLES, ROOT
 
 FLEET = "/World/Fleet"
@@ -34,11 +35,11 @@ FORKLIFT_LIMIT = 3.0  # m/s, as the forklift command gate (control.FORKLIFT_LIMI
 
 
 def speed_for(role, cruise, forklift):
-    """A vehicle's Nav2 cruise speed: forklifts their own (else the AMRs', capped at what their command gate accepts), the rest `cruise`."""
-    cruise = cruise or 1.5
+    """A vehicle's Nav2 cruise speed: its type's unloaded speed from the parameter baseline (V8 slide 16), unless a run overrides it
+    (`cruise` for every vehicle, `forklift` for forklifts); a forklift never exceeds what its command gate accepts."""
     if role != "pallet":
-        return cruise
-    return min(forklift or cruise, FORKLIFT_LIMIT)
+        return cruise or motion(role)["speed"]
+    return min(forklift or cruise or motion(role)["speed"], FORKLIFT_LIMIT)
 
 
 def spec_for(stage, vehicle_id):
@@ -95,6 +96,8 @@ class FleetStacks:
             arguments.append("--no-reverse")
         if "speed" in spec:
             arguments += ["--speed", str(spec["speed"])]
+        if "accel" in spec:
+            arguments += ["--accel", str(spec["accel"])]
         if "drive" in spec:
             arguments += ["--drive", spec["drive"]]
         return self._spawn(str(SCRIPT), arguments)
