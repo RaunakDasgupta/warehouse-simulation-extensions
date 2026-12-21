@@ -71,7 +71,7 @@ the order of work. Where they differ, section 3 lists it.
 ## 3 Where the sources, or the owner's earlier decisions, differ
 | Topic | Sources say | Today | Proposal |
 |---|---|---|---|
-| AGV control | Route graph and docking, project path tracking (arch 51, V8 11) | MPPI with free Smac planning for every vehicle (owner, 2026-12-11) | **Owner decides.** Proposed: guided AGV controller on the route graph; AMRs keep Nav2 (MPPI or RPP) inside their corridors |
+| AGV control | Route graph and docking, project path tracking (arch 51, V8 11) | MPPI with free Smac planning for every vehicle (owner, 2026-12-11) | **Decided 2026-12-21 (owner: go with the decks).** Guided AGV controller on the route graph with docking; AMRs keep Nav2 inside their corridors |
 | Initial fleet | Arch: 2 forklift AGVs, 2 carton AMRs, 1 trolley AMR. V8: begin with three vehicles (one per type); candidates 12 / 10 / 3 for sizing | Five vehicles | No conflict: 1B runs one of each type, 1C the five, 1E sizes. **Owner decides** how 1E runs 25 vehicles, since the scene runs at about 0.2× real time; proposed: a kinematic fast mode on the same route graph, with Isaac used to confirm samples |
 | Scene geometry | V8 positions (24, 25) | The same blocks, turned and 0.7–9.4 m off | **Owner decides.** Proposed: keep the scene, record its transform, and move ASRS and Inbound in a text layer only if the loaded-clearance review (21) needs it; the 767 MB LFS base stays untouched |
 | Platform | Arch 50: Ubuntu 24.04, Isaac 6.1.0, Fast DDS | Windows 11, Isaac 6.0.1, Zenoh (owner, 2026-12-11) | Kept; Gate 0 records it |

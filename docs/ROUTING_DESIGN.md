@@ -130,7 +130,9 @@ Two layers:
    - AGV route search is over (node, heading, gear); a gear change costs `gear_change_cost` and only happens at a node.
    - Offline fallback planner: Smac Hybrid-A* `REEDS_SHEPP` (`reverse_penalty` 2.0, `change_penalty` 0.0 → tune), not `DUBIN`.
    - AMR global planner: Smac Lattice with `allow_reverse_expansion: true`.
-4. **Controller: MPPI for every vehicle** (replaces Regulated Pure Pursuit).
+4. **Controller: MPPI for every vehicle** (replaces Regulated Pure Pursuit). **Superseded for AGVs on 2026-12-21** (owner: go with the decks,
+   architecture slide 51 and Version 8 slide 11): pallet AGVs use a guided route-graph controller with docking (project path tracking on the
+   AGV graph, step RB.6 of `REBUILD_PLAN.md`); carton and trolley AMRs keep Nav2 inside their corridors. The forklift lines below are history.
    - Forklifts: `motion_model: Ackermann` (`min_turning_r` 2.0 loaded), `vx_min` = −`vx_max`·0.5 (reverse allowed, slower),
      high `PathAlignCritic` / `PathFollowCritic` weights so the fixed path is followed, `PreferForwardCritic` kept but light,
      `CostCritic` for obstacles.
