@@ -145,6 +145,10 @@ needs the whole fleet idle instead of holding only the affected area; no activat
 | OP.6 | Save is not activation (R06). Activation request (R07): the FMS holds new grants into the affected areas and waits for full footprint clear, reservations released and state reconciled; cancel keeps the saved revision. Activation (R08) is a recorded event; running jobs keep their path; guided route test per allowed loaded profile | FMS and ledger tests; Mac run |
 | OP.7 | Acceptance matrix (slides 88, 89, 120, 121): each row mapped to code, test and evidence; gaps fixed or listed | `docs/ACCEPTANCE_MATRIX.md` |
 
+## Rebuild around the decks (owner 2026-12-21)
+The architecture deck and the Version 8 layout deck are the source of truth; the code is rebuilt around them in steps RB.1–RB.12, grouped by the
+Phase 1 steps 1A–1E: see `REBUILD_PLAN.md`.
+
 ## After 24 Dec
 
 | # | Task |

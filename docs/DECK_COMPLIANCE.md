@@ -59,7 +59,7 @@ the exact paths as a diagram; they become the route graph in the 118 schema.
 - **Milestones (124):** 1 environment and source release, 2 one retail journey, 3 ordering and bulk, 4 concurrent operation, 5 recovery
   and handover. Milestones 1–3 run off Isaac; none is demonstrated in Isaac yet (W1.7 dry run pending).
 
-## Proposed rebuild, in order (each step needs the owner's go-ahead)
+## Proposed rebuild (superseded 2026-12-21 by `REBUILD_PLAN.md`, which merges these steps into one plan)
 | Step | Deck slides | What changes | Size |
 |---|---|---|---|
 | DC.1 Route graph and path following | 118, 101, TR-02, TR-15 | Route layer rewritten in the 118 schema from the owner's path diagram; every vehicle, forklifts included, follows the graph exactly (FMS sends the polyline, Nav2 only tracks it); guides generated from the graph | Large; waits for the diagram |
