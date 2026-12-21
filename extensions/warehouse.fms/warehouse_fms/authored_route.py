@@ -13,7 +13,8 @@ def validate_routes(request: dict):
     routes = request.get("routes")
     if routes is None:
         return None
-    if not isinstance(routes, list) or len(routes) != LEGS:
+    legs = len(request.get("goals") or ()) or LEGS  # a step-aside has one goal
+    if not isinstance(routes, list) or len(routes) != legs:
         raise ValueError("routes must hold exactly one polyline per leg")
     checked = []
     for leg in routes:

@@ -492,18 +492,36 @@ class WarehouseFmsExtension(omni.ext.IExt):
         """The job's two legs: guided legs on the route graph for a pallet AGV (it never free-plans), the authored lanes for an AMR."""
         if plan["role"] != "pallet":
             return fleet_console.plan_routes(self.network, plan, field[vehicle][0], rn.DEFAULT_MAX_TURN)
-        from .route_generator import Clearance, Grid
         from .router import agv_legs
 
         if self.network is None:
             raise ValueError("A pallet AGV drives only on the route graph: activate a route revision in Setup > Routes")
+        xy, radius = field[vehicle]
+        start = (*xy, self._heading(vehicle))
+        return agv_legs.job_legs(self.network, start, plan["goals"], agv_legs.clearance_check(self._map_clearance(), radius))
+
+    def _aside_routes(self, vehicle, spot, field):
+        """A step-aside's route: one guided curve for a pallet AGV, None (Nav2 plans) for an AMR."""
+        if VEHICLE_ROLES[vehicle] != "pallet":
+            return None
+        from .router import agv_legs
+
+        xy, radius = field[vehicle]
+        clearance, skip = self._map_clearance(), int(agv_legs.DOCK_ZONE / agv_legs.STEP)  # it may stand close to equipment now
+        return [agv_legs.aside_leg((*xy, self._heading(vehicle)), spot, clear=lambda points: clearance(points[skip:]) >= radius)]
+
+    def _heading(self, vehicle):
         heading = chassis_heading(self.stage, vehicle)
         if heading is None:
             raise ValueError(f"{vehicle}: no live chassis heading")
+        return heading
+
+    def _map_clearance(self):
+        from .route_generator import Clearance, Grid
+
         if self.clearance is None:  # shortcut: built on the Kit thread once (about a second); move to the executor if it shows
             self.clearance = Clearance(Grid.from_map(self.map_path, 5))
-        xy, radius = field[vehicle]
-        return agv_legs.job_legs(self.network, (*xy, heading), plan["goals"], agv_legs.clearance_check(self.clearance, radius))
+        return self.clearance
 
     def _confirm(self, kind, job):
         if self.wms is None or not self._api_url():
@@ -876,7 +894,12 @@ class WarehouseFmsExtension(omni.ext.IExt):
             if spot is None:
                 self.auto_note = f"{blocker} blocks {job.vehicle} but no free place was found to step aside to"
                 return
-            self.ops.start(blocker, YIELD + blocker, self._yield_plan(blocker, spot), field)
+            try:
+                routes = self._aside_routes(blocker, spot, field)
+            except ValueError as error:
+                self.auto_note = f"{blocker} blocks {job.vehicle} but cannot step aside: {error}"
+                return
+            self.ops.start(blocker, YIELD + blocker, self._yield_plan(blocker, spot), field, routes, self._test_motion())
             self.auto_note = f"{blocker} steps aside for {job.vehicle}"
             return
 

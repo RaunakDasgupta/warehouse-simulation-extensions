@@ -176,10 +176,20 @@ def _resample(points):
     cuts = [0] + _cusps(points) + [len(points) - 1]
     out = []
     for first, last in zip(cuts, cuts[1:]):
-        piece = points[first:last + 1]
-        total = length(piece)
+        total = length(points[first:last + 1])
         n = max(1, math.ceil(total / STEP))
-        out += [_at(piece, total * k / n) for k in range(0 if not out else 1, n + 1)]
+        if not out:
+            out.append(points[first][:2])
+        i, passed = first, 0.0  # one walk along the piece: long legs have thousands of points
+        for k in range(1, n):
+            s = total * k / n
+            while i < last - 1 and passed + math.dist(points[i], points[i + 1]) < s:
+                passed += math.dist(points[i], points[i + 1])
+                i += 1
+            (ax, ay), (bx, by) = points[i][:2], points[i + 1][:2]
+            t = min(1.0, (s - passed) / (math.hypot(bx - ax, by - ay) or 1.0))
+            out.append((ax + (bx - ax) * t, ay + (by - ay) * t))
+        out.append(points[last][:2])
     return out
 
 
@@ -418,6 +428,21 @@ def job_legs(network, start, goals, clear=None, radius=rn.DEFAULT_TURN_RADIUS["p
     poses = [(g["position"][0], g["position"][1], 2 * math.atan2(g["orientation"][2], g["orientation"][3])) for g in goals]
     names = [g["port"].rsplit("/", 1)[-1] for g in goals]
     docked = [n.id for n in network.nodes.values() if n.kind in ("port", "dock") and math.dist((n.x, n.y), start[:2]) <= DOCKED]
-    first = agv_leg(network, start, docked[0] if docked else None, poses[0], names[0], radius, clear)
+    try:
+        first = agv_leg(network, start, docked[0] if docked else None, poses[0], names[0], radius, clear)
+    except ValueError:
+        if not docked or network.nodes[docked[0]].kind != "dock":
+            raise
+        first = agv_leg(network, start, None, poses[0], names[0], radius, clear)  # parked with its back to a wall: out forward
     second = agv_leg(network, poses[0], names[0], poses[1], names[1], radius, clear)
     return [first, second]
+
+
+def aside_leg(start, spot, radius=rn.DEFAULT_TURN_RADIUS["pallet"], clear=None):
+    """A parked AGV's step-aside from pose `start` to pose `spot`: the shorter clear curve of the two gears, off the route graph."""
+    turned = [(x, y, yaw + math.pi) for x, y, yaw in (start, spot)]
+    paths = [[p[:2] for p in dubins(*pair, radius)] for pair in ((start, spot), turned)]
+    for path in sorted(paths, key=length):
+        if clear is None or clear(path):
+            return path
+    raise ValueError(f"no clear step-aside to ({spot[0]:.1f}, {spot[1]:.1f})")

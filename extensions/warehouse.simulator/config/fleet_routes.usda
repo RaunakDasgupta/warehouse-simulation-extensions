@@ -1,6 +1,6 @@
 #usda 1.0
 (
-    doc = "Draft route network generated from the occupancy map and docking poses. Validate, save as a revision and activate before the fleet uses it."
+    doc = "Draft route network generated from the occupancy map and docking poses. Validate, save as a revision and activate before the fleet uses it. The lanes E009, E033, E040, E042, E062 and E063 into J1, J4, J8 and J9 are straightened by hand so a pallet AGV can round the corners: generate.py --write undoes that."
 )
 
 def Xform "World"
@@ -480,7 +480,7 @@ def Xform "World"
                 {
                     custom string warehouse:a = "J4"
                     custom string warehouse:b = "H33"
-                    custom double2[] warehouse:points = [(-52.87728660045843, -183.2741317329719), (-51.87728660045843, -182.2741317329719), (-48.429467069554484, -181.28904043842792)]
+                    custom double2[] warehouse:points = [(-52.87728660045843, -183.2741317329719), (-48.429467069554484, -181.28904043842792)]
                     custom bool warehouse:oneWay = false
                     custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
                 }
@@ -672,7 +672,7 @@ def Xform "World"
                 {
                     custom string warehouse:a = "H46"
                     custom string warehouse:b = "J1"
-                    custom double2[] warehouse:points = [(-72.1276969434731, -77.2866054997576), (-71.35046495034382, -77.78059879972893), (-70.37728660045843, -79.02413173297191), (-70.37728660045843, -81.52413173297191)]
+                    custom double2[] warehouse:points = [(-72.1276969434731, -77.2866054997576), (-70.37728660045843, -81.52413173297191)]
                     custom bool warehouse:oneWay = false
                     custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
                 }
@@ -728,7 +728,7 @@ def Xform "World"
                 {
                     custom string warehouse:a = "J9"
                     custom string warehouse:b = "H50"
-                    custom double2[] warehouse:points = [(-6.127286600458433, -107.52413173297191), (-8.002286600458433, -107.52413173297191), (-10.460150691577175, -108.44583076714144)]
+                    custom double2[] warehouse:points = [(-6.127286600458433, -107.52413173297191), (-10.460150691577175, -108.44583076714144)]
                     custom bool warehouse:oneWay = false
                     custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
                 }
@@ -744,7 +744,7 @@ def Xform "World"
                 {
                     custom string warehouse:a = "H51"
                     custom string warehouse:b = "J8"
-                    custom double2[] warehouse:points = [(-12.919894306086238, -145.06109320483287), (-12.752286600458433, -145.8991317329719), (-12.752286600458433, -145.8991317329719), (-13.002286600458433, -147.8991317329719), (-13.877286600458433, -149.2741317329719)]
+                    custom double2[] warehouse:points = [(-12.919894306086238, -145.06109320483287), (-13.877286600458433, -149.2741317329719)]
                     custom bool warehouse:oneWay = false
                     custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
                 }
@@ -904,7 +904,7 @@ def Xform "World"
                 {
                     custom string warehouse:a = "H63"
                     custom string warehouse:b = "J1"
-                    custom double2[] warehouse:points = [(-66.87728660045843, -77.47387920127774), (-66.87728660045843, -77.74900546712482), (-68.62728660045843, -79.77413173297191), (-70.37728660045843, -81.52413173297191)]
+                    custom double2[] warehouse:points = [(-66.87728660045843, -77.47387920127774), (-70.37728660045843, -81.52413173297191)]
                     custom bool warehouse:oneWay = false
                     custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
                 }
@@ -912,7 +912,7 @@ def Xform "World"
                 {
                     custom string warehouse:a = "J8"
                     custom string warehouse:b = "H64"
-                    custom double2[] warehouse:points = [(-13.877286600458433, -149.2741317329719), (-12.627286600458433, -148.2741317329719), (-9.73368199370218, -148.45447264772807)]
+                    custom double2[] warehouse:points = [(-13.877286600458433, -149.2741317329719), (-9.73368199370218, -148.45447264772807)]
                     custom bool warehouse:oneWay = false
                     custom token[] warehouse:roles = ["carton", "pallet", "trolley"]
                 }
