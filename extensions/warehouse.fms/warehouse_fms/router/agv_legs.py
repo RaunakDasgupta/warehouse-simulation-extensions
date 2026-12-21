@@ -396,3 +396,28 @@ def _leg_on(route, network, start, start_port, goal, radius, clear, origin, goal
         why = f"{rejected} candidates hit something" + (f"; {corner}" if corner else "")
         raise ValueError(f"no clear pallet leg from {origin} to {goal_port} ({why})")
     return best[1]
+
+
+DOCKED = 0.5  # m: an AGV this near a port or dock node stands docked there and leaves in reverse
+DOCK_ZONE = 2.5  # m at each end of a leg left to the docking checks (a docked vehicle stands close to its equipment by design)
+
+
+def clearance_check(clearance, radius):
+    """clear(points) for agv_leg: the free space along a leg, outside the docking zones, must exceed the vehicle's loaded radius.
+    `clearance(points)` -> metres (route_generator.Clearance on the fleet occupancy map)."""
+    def clear(points):
+        skip = int(round(DOCK_ZONE / STEP))
+        body = points[skip:-skip] if len(points) > 2 * skip + 2 else points
+        return clearance(body) >= radius
+    return clear
+
+
+def job_legs(network, start, goals, clear=None, radius=rn.DEFAULT_TURN_RADIUS["pallet"]):
+    """The two legs of a pallet job for the guided controller: the AGV's pose to the source port (empty), then source to destination
+    (loaded). `goals` are the plan's two port goals (position, orientation quaternion, port path)."""
+    poses = [(g["position"][0], g["position"][1], 2 * math.atan2(g["orientation"][2], g["orientation"][3])) for g in goals]
+    names = [g["port"].rsplit("/", 1)[-1] for g in goals]
+    docked = [n.id for n in network.nodes.values() if n.kind in ("port", "dock") and math.dist((n.x, n.y), start[:2]) <= DOCKED]
+    first = agv_leg(network, start, docked[0] if docked else None, poses[0], names[0], radius, clear)
+    second = agv_leg(network, poses[0], names[0], poses[1], names[1], radius, clear)
+    return [first, second]

@@ -183,6 +183,54 @@ def overrun_watch(pose, length):
     return check
 
 
+def guided_controller():
+    """warehouse.vehicles' guided AGV controller, loaded without its Kit extension package (the worker runs in the ROS Python)."""
+    import importlib
+    import types
+
+    name = "_forklift_nav2_pure"
+    if name not in sys.modules:
+        package = types.ModuleType(name)
+        package.__path__ = [str(Path(__file__).resolve().parents[2] / "warehouse.vehicles" / "forklift_nav2")]
+        sys.modules[name] = package
+    return importlib.import_module(f"{name}.controllers.guided")
+
+
+def drive_guided(controller, read_pose, publish, now, check, spin, wall=time.monotonic, pose_timeout=CALL_SECONDS):
+    """Run the guided controller to the end of its path. read_pose() -> (x, y, yaw) or None; publish(linear, angular); now() -> sim
+    seconds; check() raises when the FMS cancels or the worker stops: the vehicle then ramps to a standstill before the error is raised
+    again (a stop request is not a stopped confirmation). Whatever happens, the last command sent is zero."""
+    stopping, last, command, seen = None, now(), None, wall()
+    try:
+        while True:
+            if stopping is None:
+                try:
+                    check()
+                except Exception as error:
+                    stopping = error
+                    controller.stop()
+            pose = read_pose()
+            if pose is None:
+                if wall() - seen > pose_timeout:
+                    raise RuntimeError(f"no fresh map pose for {pose_timeout}s; vehicle stopped")
+                spin()
+                continue
+            seen, t = wall(), now()
+            command = controller.step(pose, max(t - last, 1e-3))
+            last = t
+            publish(command.linear, command.angular)
+            if command.done:
+                break
+            spin()
+    finally:
+        publish(0.0, 0.0)
+    if stopping is not None:
+        raise stopping
+    if command.outcome != "succeeded":
+        raise RuntimeError(f"guided {command.outcome}: {command.reason}")
+    return command
+
+
 class Navigation:
     def __init__(self, vehicle, node, commands):
         from nav2_msgs.action import ComputePathToPose, FollowPath
@@ -516,6 +564,37 @@ class Navigation:
             return None
         return path if path.poses else None
 
+    def guide(self, points, goal, loaded):
+        """Drive a granted pallet leg with the guided controller (RB.4): Twist on cmd_vel, no Nav2."""
+        from geometry_msgs.msg import Twist
+
+        if not hasattr(self, "cmd_vel"):
+            self.cmd_vel = self.node.create_publisher(Twist, "cmd_vel", 10)
+        clock = self.node.get_clock()
+        granted_at = clock.now().nanoseconds
+        current = self.wait(lambda: self.pose(granted_at), CALL_SECONDS, "fresh TF at grant")
+        if math.dist(current[:2], points[0]) > XY_TOLERANCE:
+            raise ValueError("robot moved away from granted start")
+        guided = guided_controller()
+        controller = guided.GuidedController(points, guided.Limits.for_role("pallet"), loaded)
+
+        def publish(linear, angular):
+            message = Twist()
+            message.linear.x, message.angular.z = float(linear), float(angular)
+            self.cmd_vel.publish(message)
+
+        def read_pose():
+            pose = self.pose()
+            return None if pose is None else (pose[0], pose[1], pose[3])
+
+        print(f"guided {sum(piece_lengths(points)):.1f} m, {'loaded' if loaded else 'empty'}", file=sys.stderr, flush=True)
+        drive_guided(controller, read_pose, publish, lambda: clock.now().nanoseconds * 1e-9, self.commands.check,
+                     lambda: self.spin(0.02))
+        measured = self.wait(self.standstill(), DISCOVERY_SECONDS, "post-result standstill")
+        q = goal["orientation"]
+        if not near_pose(measured, (*goal["position"], 2 * math.atan2(q[2], q[3])), XY_TOLERANCE, YAW_TOLERANCE):
+            raise RuntimeError("post-result map TF outside XY/heading tolerance")
+
     def follow(self, path, goal, offer=None):
         """Drive a granted path. `offer(points)` asks the FMS for a path planned again on the way: True once granted, False to plan another."""
         from nav2_msgs.action import FollowPath
@@ -587,7 +666,7 @@ class Navigation:
             raise RuntimeError("post-result map TF outside XY/heading tolerance")
 
 
-def mission(nav, goals, commands, emit, routes=None):
+def mission(nav, goals, commands, emit, routes=None, guided=False):
     for index, goal in enumerate(goals):
         def offer(points):
             commands.check()
@@ -595,6 +674,14 @@ def mission(nav, goals, commands, emit, routes=None):
             emit(event="path", index=index, points=points)
             return commands.receive(("grant", "replan"), GRANT_TIMEOUT, offered_at=offered_at, spin=nav.spin)["command"] == "grant"
 
+        if guided:  # a pallet AGV drives its leg exactly as the FMS laid it out (RB.4); index 1 carries the load
+            points = [tuple(p) for p in routes[index]]
+            while not offer([list(p) for p in points]):
+                pass
+            nav.guide(points, goal, loaded=index == 1)
+            commands.check()
+            emit(event="arrived", index=index)
+            continue
         while True:
             path, points = nav.authored(routes[index], goal) if routes else nav.plan(goal)
             if offer(points):
@@ -652,10 +739,13 @@ def serve(vehicle, commands, emit):
             try:
                 goals, radius = validate(request)
                 routes = validate_routes(request)
-                if radius is not None and radius != verified:
+                guided = VEHICLE_ROLES[vehicle] == "pallet"
+                if guided and routes is None:  # AGVs never free-plan: they drive the legs the FMS lays out on the route graph
+                    raise ValueError("a pallet AGV needs its legs from the FMS route graph (no active route revision?)")
+                if radius is not None and radius != verified and not guided:  # the radius check reads the Nav2 costmap
                     nav.verify_radius(radius)
                     verified = radius
-                mission(nav, goals, commands, emit, routes)
+                mission(nav, goals, commands, emit, routes, guided)
                 commands.check(allow_pending=True)
                 emit(event="done")
             except GoalShutdownError:

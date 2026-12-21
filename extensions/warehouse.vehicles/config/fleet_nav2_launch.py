@@ -55,6 +55,11 @@ def map_resolution(map_yaml):
     return float(yaml.safe_load(Path(map_yaml).read_text(encoding="utf-8"))["resolution"])
 
 
+def nav2_servers(drive):
+    """The Nav2 servers a stack runs: none for a pallet AGV on the guided controller (RB.4), which needs only the map -> odom transform."""
+    return () if drive == "guided" else SERVERS
+
+
 def parameter_rewrites(vehicle, map_yaml, radius, bt_xml, turning_radius=2.0, reverse=True, speed=1.5, drive="ackermann", accel=None):
     """RewrittenYaml rewrites; dotted paths are relative to the root key so the same key can differ per node."""
     odom, base = f"{vehicle}/odom", f"{vehicle}/base_link"
@@ -242,7 +247,7 @@ def main():
     parser.add_argument("--no-reverse", action="store_true")
     parser.add_argument("--speed", type=float, default=1.5)
     parser.add_argument("--accel", type=float, help="MPPI ax_max in m/s2, from the parameter baseline (V8 slide 16)")
-    parser.add_argument("--drive", choices=("ackermann", "mppi-ackermann", "diff"), default="ackermann",
+    parser.add_argument("--drive", choices=("guided", "ackermann", "mppi-ackermann", "diff"), default="ackermann",
                         help="diff: differential drive (Carter AMRs), followed by MPPI; ackermann: steered forklift, Regulated Pure Pursuit")
     args = parser.parse_args()
     folder = Path(__file__).parent
@@ -261,11 +266,23 @@ def main():
         print(json.dumps({"event": "startup_failed", "message": str(error)}), flush=True)
         raise SystemExit(1) from error
     print(json.dumps({"event": "preflight_ok"}), flush=True)
-    threading.Thread(target=watch_active, args=(args.vehicle,), daemon=True).start()
-
     from launch import LaunchDescription, LaunchService
     from launch.actions import Shutdown
     from launch_ros.actions import Node
+
+    remappings = [("/tf", "tf"), ("/tf_static", "tf_static")]
+    # The map frame is the world frame, so map -> odom is the identity. Published once and latched (static), it never goes stale; the
+    # simulator's own dynamic copy stopped refreshing a few seconds into a run (see lidar_guard.suspend_map_tf).
+    map_to_odom = Node(
+        package="tf2_ros", executable="static_transform_publisher", name="map_to_odom", namespace=args.vehicle, output="screen",
+        arguments=["--frame-id", "map", "--child-frame-id", f"{args.vehicle}/odom"], remappings=remappings,
+    )
+    if not nav2_servers(args.drive):  # a guided AGV: its worker drives cmd_vel itself and waits for a fresh TF pose before moving
+        print(json.dumps({"event": "active"}), flush=True)
+        service = LaunchService()
+        service.include_launch_description(LaunchDescription([map_to_odom]))
+        raise SystemExit(service.run())
+    threading.Thread(target=watch_active, args=(args.vehicle,), daemon=True).start()
     from nav2_common.launch import RewrittenYaml
 
     params = RewrittenYaml(
@@ -275,7 +292,6 @@ def main():
                                           reverse=not args.no_reverse, speed=args.speed, drive=args.drive, accel=args.accel),
         convert_types=True,
     )
-    remappings = [("/tf", "tf"), ("/tf_static", "tf_static")]
     nodes = [
         Node(package=package, executable=name, name=name, namespace=args.vehicle,
              parameters=[params], output="screen", remappings=remappings, on_exit=Shutdown(reason=f"{name} exited"))
@@ -287,12 +303,7 @@ def main():
         parameters=[lifecycle_parameters()],
         on_exit=Shutdown(reason="lifecycle_manager exited"),
     ))
-    # The map frame is the world frame, so map -> odom is the identity. Published once and latched (static), it never goes stale; the
-    # simulator's own dynamic copy stopped refreshing a few seconds into a run (see lidar_guard.suspend_map_tf).
-    nodes.append(Node(
-        package="tf2_ros", executable="static_transform_publisher", name="map_to_odom", namespace=args.vehicle, output="screen",
-        arguments=["--frame-id", "map", "--child-frame-id", f"{args.vehicle}/odom"], remappings=remappings,
-    ))
+    nodes.append(map_to_odom)
     service = LaunchService()
     service.include_launch_description(LaunchDescription(nodes))
     raise SystemExit(service.run())

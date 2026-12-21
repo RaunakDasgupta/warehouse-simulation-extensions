@@ -53,6 +53,11 @@ def motion_for(role, cruise, forklift, test=False):
     return {"speed": speed_for(role, cruise, forklift), "accel": motion(role)["accel"]}
 
 
+def drive_for(role):
+    """Pallet AGVs drive on the guided route-graph controller (RB.4, architecture slide 51); AMRs on Nav2 with MPPI."""
+    return "guided" if role == "pallet" else "diff"
+
+
 def spec_for(stage, vehicle_id):
     record = stage.GetPrimAtPath(f"{ROOT}/{vehicle_id}")
     if not record:
@@ -70,7 +75,7 @@ def spec_for(stage, vehicle_id):
         "role": role,
         "turning_radius": TURNING_RADIUS[role],
         "reverse": True,  # owner decision 2026-12-11; a forklift that entered a pallet port nose-first can only leave in reverse
-        "drive": "ackermann" if role == "pallet" else "diff",
+        "drive": drive_for(role),
     }
 
 

@@ -54,8 +54,8 @@ def vehicle_states(records, controls, busy, field, interlocked=(), charging=()) 
 
 
 def plan_routes(network, plan: dict, vehicle_xy, max_turn: dict):
-    """The two legs for a job, or None when Nav2 plans freely: no route revision is active, or the vehicle is a forklift."""
-    # shortcut: forklifts cannot drive the authored lanes' corners; give them lanes again when the fixed path table exists (plan W2.1)
+    """An AMR job's two legs on the authored lanes, or None when Nav2 plans freely (no route revision is active). Pallet AGVs get
+    guided legs from router.agv_legs instead (RB.4)."""
     if network is None or plan["role"] == "pallet":
         return None
     source, destination = endpoints(plan)

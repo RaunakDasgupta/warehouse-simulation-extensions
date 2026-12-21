@@ -68,6 +68,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
             self._report = None
         self.ops = FleetOperations(_spawn, report=self._report)
         self.stage = self.map = self.mission_stage = None
+        self.clearance = None  # map clearance for pallet legs, built on first use
         self.zones = ()
         self.selected = None
         self.next_update = 0
@@ -179,6 +180,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         if not asset or not asset.resolvedPath:
             raise ValueError("Fleet occupancy map is missing or unresolved")
         self.map = RouteMap(asset.resolvedPath)
+        self.map_path, self.clearance = asset.resolvedPath, None
         self.status.text = "Fleet discovered. Check the selected route for docking or dispatch blockers."
 
     def _api_url(self):
@@ -471,13 +473,30 @@ class WarehouseFmsExtension(omni.ext.IExt):
         if self.ops.active and (self.stage != self.mission_stage or self.zones != zones):
             raise ValueError("Scene or traffic rules changed during active dispatch")
         self.zones = zones
-        routes = fleet_console.plan_routes(self.network, plan, field[vehicle][0], rn.DEFAULT_MAX_TURN)
+        routes = self._legs(plan, vehicle, field)
         self.ops.start(vehicle, request.load, plan, field, routes)
         self.queue = [r for r in self.queue if r.id != request.id]
         self.mission_stage = self.stage
         self._select(vehicle, pin=False)
-        how = "authored lanes of revision %s" % self.revision["number"] if routes else "free Nav2 planning (a forklift, or no active route revision)"
+        how = "authored lanes of revision %s" % self.revision["number"] if routes else "free Nav2 planning (no active route revision)"
         self.status.text = f"{vehicle} assigned {request.load}: {how}. {note}. No movement before an FMS grant."
+
+    def _legs(self, plan, vehicle, field):
+        """The job's two legs: guided legs on the route graph for a pallet AGV (it never free-plans), the authored lanes for an AMR."""
+        if plan["role"] != "pallet":
+            return fleet_console.plan_routes(self.network, plan, field[vehicle][0], rn.DEFAULT_MAX_TURN)
+        from .route_generator import Clearance, Grid
+        from .router import agv_legs
+
+        if self.network is None:
+            raise ValueError("A pallet AGV drives only on the route graph: activate a route revision in Setup > Routes")
+        heading = chassis_heading(self.stage, vehicle)
+        if heading is None:
+            raise ValueError(f"{vehicle}: no live chassis heading")
+        if self.clearance is None:  # shortcut: built on the Kit thread once (about a second); move to the executor if it shows
+            self.clearance = Clearance(Grid.from_map(self.map_path, 5))
+        xy, radius = field[vehicle]
+        return agv_legs.job_legs(self.network, (*xy, heading), plan["goals"], agv_legs.clearance_check(self.clearance, radius))
 
     def _confirm(self, kind, job):
         if self.wms is None or not self._api_url():
@@ -631,7 +650,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
             if not candidate["dispatch_ready"] or vehicle in busy:
                 continue
             load = f"{TEST}r{number}_{vehicle}"
-            routes = fleet_console.plan_routes(self.network, plan, field[vehicle][0], rn.DEFAULT_MAX_TURN) if route["role"] != "pallet" else None
+            routes = self._legs(plan, vehicle, field)
             self.ops.start(vehicle, load, plan, field, routes)
             self.route_tests[load] = {"number": number, "route": route["name"], "vehicle": vehicle, "result": None}
             started.append(vehicle)
