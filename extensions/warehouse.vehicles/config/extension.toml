@@ -25,5 +25,7 @@ name = "forklift_nav2"
 
 [settings]
 # exts."warehouse.vehicles".cruiseSpeed / forkliftSpeed: unset = the parameter baseline (warehouse.simulator/config/parameters_v8.json); set to override
+# Tests and dry runs only: fast motion (3.0 / 2.5 m/s unless the speeds above are set, and Nav2's own acceleration). Off = the slide values.
+exts."warehouse.vehicles".testMotion = false
 # Open the fleet RViz view (config/fleet.rviz: map, merged TF, plans, the three Carter cameras) when the stacks start.
 exts."warehouse.vehicles".fleetRviz = true

@@ -148,7 +148,7 @@ def launch(args, settings, extra_env, log, heartbeat):
                "--ext-folder", str(EXTS), "--enable", "omni.pip.compute", "--enable", "warehouse.simulator", *settings,
                # the FMS seeds its demo replenishments only if the ledger has no work yet: here the driver asks for them at Start
                "--/exts/warehouse.fms/demoReplenish=0",
-               f"--/exts/warehouse.vehicles/cruiseSpeed={args.speed}", f"--/exts/warehouse.vehicles/forkliftSpeed={args.forklift_speed}",
+               "--/exts/warehouse.vehicles/testMotion=true", f"--/exts/warehouse.vehicles/cruiseSpeed={args.speed}", f"--/exts/warehouse.vehicles/forkliftSpeed={args.forklift_speed}",
                "--exec", str(HERE / "driver.py")] + (["--no-window"] if args.render == "headless" else [])
     env = dict(os.environ, DRYRUN_OUT=str(log), DRYRUN_SECONDS=str(args.minutes * 60), SHOT_HEARTBEAT=str(heartbeat),
                DRYRUN_PIXI=str(PIXI), DRYRUN_RENDER=args.render, DRYRUN_REPLENISH=str(args.replenish), DRYRUN_PROBE="1" if args.probe else "",

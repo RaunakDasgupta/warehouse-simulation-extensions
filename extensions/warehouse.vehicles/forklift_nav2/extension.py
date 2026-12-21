@@ -21,8 +21,7 @@ from .coarse_map import coarse_map
 from .graph import ActionGraph
 from .fleet_panel import FleetPanel
 from .fleet_roster import roster
-from .baseline import motion
-from .fleet_stacks import FleetStacks, spec_for, speed_for
+from .fleet_stacks import FleetStacks, motion_for, spec_for
 from .map_config import CHARGER_PRIM, DOCK_TARGETS, PICKUP_TARGETS, Z03_COINCIDENT_CONVEYOR, semantic_map_targets
 from .process import RosProcess
 from .robot import resolve_forklift, ros_namespace
@@ -726,9 +725,9 @@ class ForkliftNav2Extension(base.ForkliftExtension):
                 problems.append(row.name)
         settings = carb.settings.get_settings()
         cruise, forklift = (settings.get_as_float(f"/exts/warehouse.vehicles/{name}") for name in ("cruiseSpeed", "forkliftSpeed"))
+        test = settings.get_as_bool("/exts/warehouse.vehicles/testMotion")
         for spec in specs:
-            spec["speed"] = speed_for(spec["role"], cruise, forklift)
-            spec["accel"] = motion(spec["role"])["accel"]
+            spec.update(motion_for(spec["role"], cruise, forklift, test))
         self._stacks_stage = stage
         self._fleet_stacks.start(specs)
         started = ", ".join(spec["vehicle"] for spec in specs)

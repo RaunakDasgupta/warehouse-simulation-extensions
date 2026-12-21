@@ -42,6 +42,17 @@ def speed_for(role, cruise, forklift):
     return min(forklift or cruise or motion(role)["speed"], FORKLIFT_LIMIT)
 
 
+TEST_SPEED, TEST_FORKLIFT_SPEED = 3.0, 2.5  # m/s, the dry-run speeds of 2026-12-17
+
+
+def motion_for(role, cruise, forklift, test=False):
+    """Speed and acceleration for a vehicle's Nav2 stack: the slide values, except in tests and dry runs, which run fast (owner,
+    2026-12-21): the test speeds unless the run sets its own, and nav2.yaml's own acceleration (3.0 Carters, 1.0 forklift MPPI)."""
+    if test:
+        return {"speed": speed_for(role, cruise or TEST_SPEED, forklift or TEST_FORKLIFT_SPEED)}
+    return {"speed": speed_for(role, cruise, forklift), "accel": motion(role)["accel"]}
+
+
 def spec_for(stage, vehicle_id):
     record = stage.GetPrimAtPath(f"{ROOT}/{vehicle_id}")
     if not record:
