@@ -62,3 +62,20 @@ Not done: the endpoints and the desk are not yet driven by the FMS or the ledger
 RB.4–RB.6 move each robot's legs onto the desk, and the ledger then records the desk's commits. H1 (slide 26) holds parked carton
 AMRs, not loads, so it is a traffic resource for RB.7, not an endpoint. Release and processing times per endpoint are not set: the
 slides give cycle and demand rates (`steady_interval` derives a release interval from them) but no station processing times.
+
+## RB.4a–d Pallet AGV on the guided route-graph controller (2026-12-22, in progress)
+
+| What | Before | Now |
+|---|---|---|
+| Command lifecycle | Job states in the FMS only | `warehouse.vehicles` `controllers/lifecycle.py`: Received, Accepted, Executing, Stopping, Held, Succeeded / Cancelled / Failed (arch 35); one movement command at a time; resume only with authority and a grant. Not yet used by the worker |
+| Pallet controller | Nav2 (Smac Hybrid-A* + RPP/MPPI) planned and drove the forklift freely | `controllers/guided.py`: tracks a given path (curvature feedback within the 60° steering limit), reverse pieces at 0.5 m/s, docking at 0.2 m/s, slide loaded/unloaded speeds and acceleration; fails off-path, ramps to a stop on request |
+| Pallet legs | `plan_routes` returned None for pallets: free Nav2 planning | `warehouse.fms` `router/agv_legs.py`: gear-aware search over the active route revision's pallet edges, filleted corners (≥1 m), reverse departures from docks, Dubins staging and a straight 2 m dock run, map clearance against the loaded radius. `job_legs` gives the empty leg and the loaded leg. No active revision → the job is refused |
+| Worker | Every vehicle followed paths with Nav2 FollowPath | Pallet legs: offered for a grant, then driven by the guided controller (Twist on `cmd_vel`), arrival pose checked; cancel ramps to a stop. AMRs unchanged |
+| Pallet stacks | Full Nav2 stack per forklift | `--drive guided`: only the map → odom transform, no Nav2 servers |
+| Test speeds | — | `testMotion` reaches the guided AGV (2.5 m/s, 1 m/s²; docking stays 0.2 m/s) |
+| Tests | — | vehicles `test_lifecycle` 7, `test_guided` 12; fms `test_agv_legs` 53, `test_guided_worker` 6 (one with Jazzy message types). fms 219 under ROS, vehicles 310 (+6 Windows-only), simulator 215; Kit load test 0 failures |
+
+Not done (RB.4 continues): authored pallet lanes where the generated lanes are too tight (leaving STINGRAY_IN, all DOCK_AGV_01
+legs, INBOUND_OUT ↔ STINGRAY_IN), activated by the owner in Setup > Routes; legs on the RB.3 transfer desk; the lifecycle in the
+worker; removing the single-forklift legacy code (`ForkliftNav2Extension`'s inherited single-rig mode, `graph.py`, `nav_client.py`,
+`nav2_launch.py`) and the forklift Nav2 parameter branches; the Isaac run. Nothing of RB.4 has run in Isaac yet.
