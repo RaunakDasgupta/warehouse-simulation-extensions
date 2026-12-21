@@ -146,7 +146,7 @@ needs the whole fleet idle instead of holding only the affected area; no activat
 | OP.7 | Acceptance matrix (slides 88, 89, 120, 121): each row mapped to code, test and evidence; gaps fixed or listed | `docs/ACCEPTANCE_MATRIX.md` |
 
 ## Rebuild around the decks (owner 2026-12-21)
-The architecture deck and the Version 8 layout deck are the source of truth; the code is rebuilt around them in steps RB.1–RB.12, grouped by the
+The architecture deck and the Version 8 layout deck are the source of truth; the code is rebuilt around them in steps RB.1–RB.13: each robot type first, then all together, grouped by the
 Phase 1 steps 1A–1E: see `REBUILD_PLAN.md`.
 
 ## After 24 Dec
