@@ -12,8 +12,7 @@ from pxr import Sdf, Usd, UsdPhysics
 from .control import CommandGate, wheel_command
 from .fleet_roster import ROOT, ROLES, roster
 
-# The fleet scene runs well below real time, so a Nav2 stall of a few wall-clock seconds is a fraction of a simulated second apart; the
-# single-forklift extension keeps CommandGate's shorter default.
+# The fleet scene runs well below real time, so a Nav2 stall of a few wall-clock seconds is a fraction of a simulated second apart.
 COMMAND_TIMEOUT = 2.0
 
 
@@ -246,8 +245,8 @@ def commission_fleet_controls(stage, approved_ids):
     ids = tuple(approved_ids)
     if not ids or len(ids) != len(set(ids)) or not set(ids) <= ROLES.keys():
         raise ValueError("Explicit nonempty, unique fleet IDs required")
-    if _session is not None or stage.GetPrimAtPath("/ForkliftAGVNav2Graph"):
-        raise RuntimeError("A fleet or legacy controller already owns the scene")
+    if _session is not None:
+        raise RuntimeError("Fleet controls are already installed")
     session = _Commissioning(stage, ids)
     stage.GetSessionLayer().subLayerPaths.insert(0, session.layer.identifier)
     try:

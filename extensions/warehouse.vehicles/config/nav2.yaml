@@ -1,128 +1,122 @@
+# Nav2 parameters of an AMR stack (map, planner and controller server; the pallet AGVs drive on the guided controller).
+# fleet_nav2_launch.parameter_rewrites sets what differs per vehicle: map, frames, radius, costmap resolution, speed and acceleration.
 map_server:
   ros__parameters:
     use_sim_time: true
     yaml_filename: ""
-    frame_id: forklift_agv/map
-
-bt_navigator:
-  ros__parameters:
-    use_sim_time: true
-    navigators: [navigate_to_pose]
-    navigate_to_pose:
-      plugin: nav2_bt_navigator::NavigateToPoseNavigator
-    global_frame: forklift_agv/map
-    robot_base_frame: forklift_agv/base_link
-    odom_topic: odom
-    default_nav_to_pose_bt_xml: ""
+    frame_id: map
 
 planner_server:
   ros__parameters:
     use_sim_time: true
-    planner_plugins: [GridBased, ForwardOnly]
-    GridBased: &transit_planner
-      plugin: nav2_smac_planner::SmacPlannerHybrid
-      allow_unknown: false
+    planner_plugins: [GridBased]
+    # A differential-drive robot with a round footprint can turn on the spot without sweeping more space, so it plans without a turning
+    # radius. Hybrid-A* with a 0.5 m radius gave it strings of 0.3 m forward/back shuffles that no controller follows. MPPI decides when
+    # to turn in place or back up (vx_min < 0).
+    GridBased:
+      plugin: nav2_smac_planner::SmacPlanner2D
       # the path may end this far from the goal, and the goal checker judges against the path's end: the two together stay within the
-      # FMS worker's 0.25 m arrival check (at 0.2 a forklift stopped 0.27 m from ASRS_OUT_2 and Nav2 still reported success)
+      # FMS worker's 0.25 m arrival check
       tolerance: 0.05
-      motion_model_for_search: REEDS_SHEPP
-      minimum_turning_radius: 2.0
-      angle_quantization_bins: 72
-      max_planning_time: 10.0
-    ForwardOnly:
-      <<: *transit_planner
-      motion_model_for_search: DUBIN
-
-behavior_server:
-  ros__parameters:
-    use_sim_time: true
-    enable_stamped_cmd_vel: false
-    local_costmap_topic: local_costmap/costmap_raw
-    local_footprint_topic: local_costmap/published_footprint
-    cycle_frequency: 20.0
-    behavior_plugins: [backup]
-    backup:
-      plugin: nav2_behaviors::BackUp
-    local_frame: forklift_agv/odom
-    global_frame: forklift_agv/map
-    robot_base_frame: forklift_agv/base_link
-    transform_tolerance: 0.2
-    simulate_ahead_time: 4.0
+      allow_unknown: false
+      max_planning_time: 30.0  # across the whole warehouse
+      cost_travel_multiplier: 2.0
+      use_final_approach_orientation: false
 
 controller_server:
   ros__parameters:
     use_sim_time: true
     enable_stamped_cmd_vel: false
-    controller_frequency: 20.0
+    controller_frequency: 10.0
+    costmap_update_timeout: 10.0  # sim s; the controller aborts (error 107) on an older local costmap, and the stacks are slow to start
     controller_plugins: [FollowPath]
     goal_checker_plugins: [goal_checker, cusp_checker]
     progress_checker_plugins: [progress_checker]
-    goal_checker:
+    goal_checker:  # tight, to leave room inside the FMS worker's 0.25 m / 0.35 rad for the drift of turning on the spot after arriving
       plugin: nav2_controller::SimpleGoalChecker
-      xy_goal_tolerance: 0.2
-      yaw_goal_tolerance: 0.35
+      xy_goal_tolerance: 0.15
+      yaw_goal_tolerance: 0.15
       stateful: true
     cusp_checker:  # where the FMS worker changes direction mid-path: position only, the next piece is planned from the real heading
       plugin: nav2_controller::SimpleGoalChecker
-      # within the worker's start tolerance (0.25 m): at 0.4 a forklift stopped 0.46 m short and drove the next piece off its corridor
-      xy_goal_tolerance: 0.2
+      xy_goal_tolerance: 0.2  # within the worker's start tolerance (0.25 m)
       yaw_goal_tolerance: 3.15
       stateful: true
     progress_checker:
       plugin: nav2_controller::SimpleProgressChecker
       required_movement_radius: 0.5  # 0.5 m in 10 s, as in the reference DWB setup: a vehicle rocking in place is caught in 10 s, not 20
       movement_time_allowance: 10.0
+    # MPPI can reverse *and* turn on the spot. Regulated Pure Pursuit cannot do both (allow_reversing excludes use_rotate_to_heading), so an
+    # AMR that ended up facing away from its path drove a whole leg backwards and then could not turn to the port heading.
     FollowPath:
-      plugin: nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController
-      desired_linear_vel: 1.5
-      lookahead_dist: 0.6
-      use_velocity_scaled_lookahead_dist: true
-      min_lookahead_dist: 0.6
-      max_lookahead_dist: 1.5
-      lookahead_time: 1.0
-      use_fixed_curvature_lookahead: true
-      curvature_lookahead_dist: 0.6
-      interpolate_curvature_after_goal: true
-      use_rotate_to_heading: false
-      allow_reversing: true
-      use_collision_detection: true
-      max_allowed_time_to_collision_up_to_carrot: 2.0
-      regulated_linear_scaling_min_radius: 5.0
-      regulated_linear_scaling_min_speed: 0.15
-      approach_velocity_scaling_dist: 1.5  # ~1.3 m/s2 braking from 2 m/s, gentle enough for a loaded fork
-      min_approach_linear_velocity: 0.25
+      plugin: nav2_mppi_controller::MPPIController
+      motion_model: DiffDrive
+      time_steps: 40
+      model_dt: 0.1  # one controller period
+      batch_size: 1000
+      iteration_count: 1
+      temperature: 0.3
+      gamma: 0.015
+      vx_std: 0.2
+      vy_std: 0.2
+      wz_std: 0.4
+      vx_max: 1.5
+      vx_min: -0.5
+      vy_max: 0.0
+      wz_max: 1.9
+      ax_max: 3.0
+      ax_min: -3.0
+      ay_max: 3.0
+      az_max: 3.5
+      prune_distance: 9.0  # longer than the 4 s horizon at 2 m/s, or MPPI sees the path end early and slows
       transform_tolerance: 0.2
+      enforce_path_inversion: true
+      inversion_xy_tolerance: 0.2
+      inversion_yaw_tolerance: 0.4
+      critics: [ConstraintCritic, CostCritic, GoalCritic, GoalAngleCritic, PathAlignCritic, PathFollowCritic, PathAngleCritic, PreferForwardCritic]
+      ConstraintCritic: {enabled: true, cost_power: 1, cost_weight: 4.0}
+      GoalCritic: {enabled: true, cost_power: 1, cost_weight: 5.0, threshold_to_consider: 1.4}
+      GoalAngleCritic: {enabled: true, cost_power: 1, cost_weight: 3.0, threshold_to_consider: 0.5}
+      PreferForwardCritic: {enabled: true, cost_power: 1, cost_weight: 5.0, threshold_to_consider: 0.5}
+      CostCritic: {enabled: true, cost_power: 1, cost_weight: 3.81, critical_cost: 300.0, consider_footprint: false, collision_cost: 1000000.0,
+                   near_goal_distance: 1.0, trajectory_point_step: 2}
+      # offset_from_furthest counts path points. Ours are 0.15-0.2 m apart (FMS lanes, coarse planning map), not the 0.05 m Nav2's defaults
+      # assume: with 20 points PathAlign needed 4 m of horizon, so below 1 m/s it was off and the vehicle left its lane at corners
+      PathAlignCritic: {enabled: true, cost_power: 1, cost_weight: 14.0, max_path_occupancy_ratio: 0.05, trajectory_point_step: 4,
+                        threshold_to_consider: 0.5, offset_from_furthest: 5, use_path_orientations: false}
+      PathFollowCritic: {enabled: true, cost_power: 1, cost_weight: 5.0, offset_from_furthest: 2, threshold_to_consider: 1.4}
+      PathAngleCritic: {enabled: true, cost_power: 1, cost_weight: 2.0, offset_from_furthest: 1, threshold_to_consider: 0.5,
+                        max_angle_to_furthest: 1.0, mode: 0}
 
 local_costmap:
   local_costmap:
     ros__parameters:
       use_sim_time: true
-      global_frame: forklift_agv/odom
-      robot_base_frame: forklift_agv/base_link
+      global_frame: ""
+      robot_base_frame: ""
       rolling_window: true
       width: 16
       height: 16
       resolution: 0.05
-      robot_radius: 1.79
+      robot_radius: 0.0
       footprint_padding: 0.15
-      plugins: [static_layer, inflation_layer]
-      static_layer:
-        plugin: nav2_costmap_2d::StaticLayer
-        map_subscribe_transient_local: true
+      # Inflation only. No obstacle sensor feeds this costmap, and the static layer waits for the map over a transient-local topic, which is
+      # not reliably delivered while the machine is busy; the controller aborts until the costmap is current.
+      plugins: [inflation_layer]
       inflation_layer:
         plugin: nav2_costmap_2d::InflationLayer
-        inflation_radius: 2.25
+        inflation_radius: 0.0
         cost_scaling_factor: 3.0
 
 global_costmap:
   global_costmap:
     ros__parameters:
       use_sim_time: true
-      global_frame: forklift_agv/map
-      robot_base_frame: forklift_agv/base_link
+      global_frame: map
+      robot_base_frame: ""
       resolution: 0.05
       track_unknown_space: true
-      robot_radius: 1.79
+      robot_radius: 0.0
       footprint_padding: 0.15
       plugins: [static_layer, inflation_layer]
       static_layer:
@@ -130,5 +124,5 @@ global_costmap:
         map_subscribe_transient_local: true
       inflation_layer:
         plugin: nav2_costmap_2d::InflationLayer
-        inflation_radius: 2.25
+        inflation_radius: 0.0
         cost_scaling_factor: 3.0

@@ -1,7 +1,4 @@
-"""Commissioned scene identities shared by GUI and offline map generation."""
-
-import math
-
+"""Prim paths the occupancy map export needs."""
 
 FORKLIFT_PRIM = "/World/Forklift_B01_PR_V_NVD_01"
 FLOOR_PRIM = "/World/Refrence_plane"
@@ -22,11 +19,6 @@ Z03_COINCIDENT_CONVEYOR = (
     "/World/Sortingconveyor_subassembly/Sorting_Assembly/Conveyors_Pallets/"
     "Conveyor_Pallets/Conveyor_Pellet_New_22"
 )
-DOCK_TARGETS = {
-    "z02": ("/World/ASRS_scene/conveyers/Conveyor_Pellet_New_05", math.pi / 2),
-    "z03": (PICKUP_TARGETS["z03"][0], math.pi),
-}
-
 
 def semantic_map_targets(stage, charger_prim=CHARGER_PRIM):
     component, pallet = PICKUP_TARGETS["z03"]

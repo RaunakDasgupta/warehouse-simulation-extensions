@@ -1,3 +1,3 @@
-from .extension import ForkliftNav2Extension
+from .extension import WarehouseVehiclesExtension
 
-__all__ = ["ForkliftNav2Extension"]
+__all__ = ["WarehouseVehiclesExtension"]

@@ -68,11 +68,11 @@ def main():
     processes, logs = {}, {}
     started = time.monotonic()
     try:
-        for vehicle, (radius, turning) in VEHICLES.items():
+        for vehicle, (radius, _) in VEHICLES.items():
             logs[vehicle] = open(Path(tempfile.gettempdir()) / f"probe_{vehicle}.log", "w", encoding="utf-8")
             processes[vehicle] = subprocess.Popen(
-                [sys.executable, "-u", str(LAUNCH), "--vehicle", vehicle, "--map", map_path, "--radius", radius, "--turning-radius", turning,
-                 "--drive", "ackermann" if vehicle.startswith("agv") else "diff"],
+                [sys.executable, "-u", str(LAUNCH), "--vehicle", vehicle, "--map", map_path, "--radius", radius,
+                 "--drive", "guided" if vehicle.startswith("agv") else "diff"],
                 stdout=logs[vehicle], stderr=subprocess.STDOUT, text=True, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
             time.sleep(args.stagger)
         import rclpy

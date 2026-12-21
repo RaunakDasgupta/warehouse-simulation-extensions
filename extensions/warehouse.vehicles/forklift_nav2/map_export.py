@@ -14,12 +14,10 @@ import yaml
 
 if __package__:
     from .map_config import map_config_for_stage
-    from .shared import load
+    from . import occupancy
 else:
     from map_config import map_config_for_stage
-    from shared import load
-
-occupancy = load("occupancy")
+    import occupancy
 
 
 def source_fingerprint(stage):

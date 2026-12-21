@@ -11,8 +11,7 @@ from dataclasses import dataclass
 
 from ..baseline import motion, robot_class, values
 
-# commissioned/physics.py (it imports pxr, which the ROS worker has not); a test keeps them equal
-WHEELBASE, MAX_STEERING = 1.3937475, math.radians(60)
+WHEELBASE, MAX_STEERING = 1.3937475, math.radians(60)  # the forklift rig; the command gate (control.py) uses the same
 STEP = 0.05  # m between path samples
 K_LATERAL, K_HEADING = 1.0, 1.8  # per m^2, per m: critically damped (zeta 0.9) in path length, so the same at every speed
 END_TOLERANCE = 0.03  # m short of a piece end at which it counts as reached; the stop ramps in the rest
@@ -27,7 +26,7 @@ class Limits:
     accel: float  # m/s^2, also used to brake
     docking_speed: float
     reverse_speed: float = 0.5  # m/s; not on the slides: the reversing speed kept since 2026-12-17
-    dock_distance: float = 2.0  # m of final approach at docking speed (docking.STAGING_DISTANCE)
+    dock_distance: float = 2.0  # m of final approach at docking speed
     off_path: float = 0.75  # m from the path at which the controller fails rather than drive on
     max_curvature: float = 0.9 * math.tan(MAX_STEERING) / WHEELBASE  # 1/m, 10 % inside what the command gate accepts
 

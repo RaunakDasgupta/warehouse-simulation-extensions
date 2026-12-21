@@ -22,9 +22,8 @@ So the split the user asked for matches the frozen design: **AGVs never improvis
 - `route_generator.py`: draft from the occupancy map (A* on a distance-transform grid, simplification, holding points).
 - `fleet_console.plan_routes` → `plan_legs`: two legs (vehicle→source, source→destination). With an active revision the worker
   sends the polyline to Nav2 `FollowPath` (`fleet_worker.authored`); without one Nav2 plans freely (`planner_id="GridBased"`).
-- Nav2 per vehicle (`extensions/warehouse.vehicles/config/fleet_nav2_launch.py`): planner `GridBased` = Smac Hybrid-A*,
-  `motion_model_for_search` DUBIN for forklifts (forward only), `minimum_turning_radius` 2.0 m pallet / 0.5 m AMRs;
-  controller Regulated Pure Pursuit (`lookahead_dist` 1.5, min 1.2, max 3.0; `allow_reversing` false) — to be replaced by MPPI (§6); local costmap has only an
+- Nav2 per vehicle (`extensions/warehouse.vehicles/config/fleet_nav2_launch.py`): AMRs only: planner `GridBased` = Smac 2D,
+  controller MPPI DiffDrive (`config/nav2.yaml`). Pallet AGVs drive guided legs without Nav2 since 2026-12-22 (RB.4). Local costmap has only an
   inflation layer (no obstacle layer: lidar is off); map → odom is a static transform (ground-truth pose, no AMCL).
 - `fleet_traffic.py`: capacity-one grants on the actual path corridor (0.5 m cells, radius + 0.6 m tracking margin).
 

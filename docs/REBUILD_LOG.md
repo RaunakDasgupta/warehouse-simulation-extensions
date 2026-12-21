@@ -63,11 +63,11 @@ RB.4–RB.6 move each robot's legs onto the desk, and the ledger then records th
 AMRs, not loads, so it is a traffic resource for RB.7, not an endpoint. Release and processing times per endpoint are not set: the
 slides give cycle and demand rates (`steady_interval` derives a release interval from them) but no station processing times.
 
-## RB.4a–d Pallet AGV on the guided route-graph controller (2026-12-22, in progress)
+## RB.4 Pallet AGV on the guided route-graph controller (2026-12-22, code done; Isaac run open)
 
 | What | Before | Now |
 |---|---|---|
-| Command lifecycle | Job states in the FMS only | `warehouse.vehicles` `controllers/lifecycle.py`: Received, Accepted, Executing, Stopping, Held, Succeeded / Cancelled / Failed (arch 35); one movement command at a time; resume only with authority and a grant. Not yet used by the worker |
+| Command lifecycle | Job states in the FMS only | `warehouse.vehicles` `controllers/lifecycle.py`: Received, Accepted, Executing, Stopping, Held, Succeeded / Cancelled / Failed (arch 35); one movement command at a time; resume only with authority and a grant. |
 | Pallet controller | Nav2 (Smac Hybrid-A* + RPP/MPPI) planned and drove the forklift freely | `controllers/guided.py`: tracks a given path (curvature feedback within the 60° steering limit), reverse pieces at 0.5 m/s, docking at 0.2 m/s, slide loaded/unloaded speeds and acceleration; fails off-path, ramps to a stop on request |
 | Pallet legs | `plan_routes` returned None for pallets: free Nav2 planning | `warehouse.fms` `router/agv_legs.py`: gear-aware search over the active route revision's pallet edges, filleted corners (≥1 m), reverse departures from docks, Dubins staging and a straight 2 m dock run, map clearance against the loaded radius. `job_legs` gives the empty leg and the loaded leg. No active revision → the job is refused |
 | Worker | Every vehicle followed paths with Nav2 FollowPath | Pallet legs: offered for a grant, then driven by the guided controller (Twist on `cmd_vel`), arrival pose checked; cancel ramps to a stop. AMRs unchanged |
@@ -75,7 +75,19 @@ slides give cycle and demand rates (`steady_interval` derives a release interval
 | Test speeds | — | `testMotion` reaches the guided AGV (2.5 m/s, 1 m/s²; docking stays 0.2 m/s) |
 | Tests | — | vehicles `test_lifecycle` 7, `test_guided` 12; fms `test_agv_legs` 53, `test_guided_worker` 6 (one with Jazzy message types). fms 219 under ROS, vehicles 310 (+6 Windows-only), simulator 215; Kit load test 0 failures |
 
-Not done (RB.4 continues): authored pallet lanes where the generated lanes are too tight (leaving STINGRAY_IN, all DOCK_AGV_01
-legs, INBOUND_OUT ↔ STINGRAY_IN), activated by the owner in Setup > Routes; legs on the RB.3 transfer desk; the lifecycle in the
-worker; removing the single-forklift legacy code (`ForkliftNav2Extension`'s inherited single-rig mode, `graph.py`, `nav_client.py`,
-`nav2_launch.py`) and the forklift Nav2 parameter branches; the Isaac run. Nothing of RB.4 has run in Isaac yet.
+Second half of the step:
+
+| What | Before | Now |
+|---|---|---|
+| Pallet lanes | Generated lanes too tight at J1, J4, J8, J9: several legs impossible, DOCK → outbound 260 m | Six lanes in `fleet_routes.usda` straightened; DOCK → outbound 174–186 m. 54 of 56 port pairs pass a kinematic check; ASRS_OUT ↔ ASRS_OUT_2 fails and no mission uses it |
+| One leg, one command | The worker followed a path; the lifecycle existed but was unused | Each pallet leg runs as one command with its ID; the job list shows its state |
+| Pallet AGV asked to step aside | Refused by the worker (a regression of RB.4d) | A guided step-aside to the spot in either gear, or a note why it is impossible |
+| Transfer handshake | RB.3's desk existed, nothing used it | Every load movement has one transfer (`warehouse_fms/transfers.py`): opened at the job start, picked up when the ledger accepts the departure, committed when it accepts the placement; cancel after pickup or a fault holds it. The ledger still owns the slots; each step is one Kit log line |
+| Vehicles extension | 1,032 lines plus 749 inherited: a single-forklift demo (own mission, docking, Nav2 stack) beside the fleet code | 169 lines, fleet only (`WarehouseVehiclesExtension`). Removed: `nav_client`, `graph`, `docking`, `routing`, `robot`, `shared`, `commissioned/` (its `occupancy.py` moved up; `rear_drive` is now `control.wheel_command`), `nav2_launch.py`, `nav2_docking.yaml`, both behavior trees, and the Simulator's unused standalone `config/fleet_nav2.py` |
+| Nav2 parameters | A forklift file patched at launch into AMR or forklift variants | `config/nav2.yaml` is the AMR file as it runs; the launch fills in map, frames, radius, speed, acceleration. Effective AMR values compared before and after: identical |
+| Tests | — | fms 232 under ROS, vehicles 147 (+6 Windows-only; the demo's tests went with it), simulator 211, stations 20; Kit load test 0 failures |
+
+A scene without `/World/Fleet/Missions` no longer gets forklift controls or automatic map discovery from this extension.
+
+Open: the owner saves and activates the new route draft in Setup > Routes; then the Isaac run (one pallet AGV ASRS → processing → D4 and
+Inbound → ASRS, back to H2). Nothing of RB.4 has run in Isaac yet.

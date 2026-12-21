@@ -66,7 +66,7 @@ The full operating guide (who does what, the WMS and FMS usage, settings and tro
    - The map -> odom transform: the simulator's dynamic `MapTF` stops refreshing a few seconds into a run, so tf2 rejects it ("Transform data
      too old") and Nav2's commands reach the forklift's gate about once per simulated second. Each stack now publishes it as a static
      transform and `lidar_guard.suspend_map_tf` switches the dynamic nodes off. With that, AGV stacks reach ACTIVE within about 10 s of Start.
-   - The fleet command gate times out after 2 simulated seconds (the single-forklift default stays 0.5 s): the scene runs at about 0.2x real time.
+   - The fleet command gate times out after 2 simulated seconds: the scene runs at about 0.2x real time.
    - The FMS can make an idle vehicle that blocks a waiting path step aside (`yield_spot.py`, one-goal jobs). It triggered live once; its
      worker then hit the discovery timeouts below, so a completed step-aside has not been seen.
 4. **Where the live runs stop (open):** new ROS processes (the FMS worker for each job, `ros2` CLI, a probe) discover the Nav2 services and

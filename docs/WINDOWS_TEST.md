@@ -162,9 +162,8 @@ the stacks cannot see their own nodes. Check that `pixi run zenoh` is up and tha
 
 ### Before trusting a forklift leg in Isaac
 
-Measure the Isaac forklift's tightest turn and its braking. The Nav2 settings assume it can turn at 1.75 m or tighter (planner radius
-2.0 m) and brake at 1 m/s2. If it turns wider, raise the planner's turning radius; if it brakes slower, raise
-`approach_velocity_scaling_dist` in `fleet_nav2_launch.py`. The AMR stacks need the MPPI controller: if a stack log says
+Measure the Isaac forklift's tightest turn and its braking. The guided controller (`forklift_nav2/controllers/guided.py`) steers within
+60 degrees and brakes at the slide's 0.3 m/s2 (test speeds: 1 m/s2). The AMR stacks need the MPPI controller: if a stack log says
 `nav2_mppi_controller` is missing, run `pixi add ros-jazzy-nav2-mppi-controller` in `C:\IsaacSim-ros_workspaces\jazzy_ws`.
 
 ## Level 4: dry run, orders to dispatch with vehicles (about 50 min)

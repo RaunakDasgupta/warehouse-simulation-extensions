@@ -147,8 +147,7 @@ the ports and transport legs to that geometry. Use the map identified by
 `/World/Fleet.warehouse:map`; the collected December scene is a different layout.
 The [vehicle layer](config/fleet_vehicles.usda) supplies the fleet roster.
 Each record under `/World/Fleet/Vehicles` binds a robot prim, load role and
-ROS namespace. Use that vehicle's `/<namespace>/navigate_to_pose`, never the
-single-demo `/navigate_to_pose` endpoint or `/forklift_agv` controller.
+ROS namespace.
 Both physical forklift articulations are children of `/World/Fleet/Vehicles`
 (`AGV_01` and `AGV_02`). The original top-level forklift is inactive in this
 scene; the standalone Vehicles assembly is unchanged.
@@ -223,8 +222,7 @@ placement and shipping receipts is the FMS's job (see the operating guide above,
 
 The Simulator's is the only window (Vehicles shows its own only when enabled without the Simulator). WMS, FMS and Vehicles stay active as extensions but draw their pages
 as the **WMS**, **FMS** and **Vehicles** tabs of the Simulator window. They register with `warehouse_ui.hub`; the Simulator builds each page once and tells it when its tab is showing.
-The tabs appear in the fleet scene. Stations has no UI. (In the legacy single-forklift scene the Vehicles extension still
-shows its own small window for that scene.)
+The tabs appear in the fleet scene. Stations has no UI.
 
 ### Run controls
 
@@ -304,24 +302,10 @@ transitions. The Z02/Z03/charger demonstration is not a production route.
 
 ### Namespaced ROS 2 / Nav2 bringup
 
-In the normal flow you do not start these yourself: **Start** launches one namespaced Nav2 stack per vehicle through the Vehicles
-extension (`config/fleet_nav2_launch.py`, see the [Vehicles README](../warehouse.vehicles/README.md)). The manual route below is for
-running a stack outside Isaac.
+You do not start these yourself: the FMS starts a vehicle's stack through the Vehicles extension when it first needs that vehicle
+(`config/fleet_nav2_launch.py`, see the [Vehicles README](../warehouse.vehicles/README.md)).
 
-From the extensions root, run [fleet_nav2.py](config/fleet_nav2.py) in a
-Jazzy ROS shell, once per vehicle. It reads the packaged map and creates
-separate planners, controllers, costmaps, lifecycle managers and action
-servers. AGVs use a rear-steer hybrid planner and AMRs use a differential
-drive 2D plan. **Supply the measured enclosing radius with the intended
-load**, not an empty-robot radius. For example, with the measured value in
-`WAREHOUSE_LOADED_RADIUS_M`:
-
-```powershell
-python .\warehouse.simulator\config\fleet_nav2.py AGV_01 --loaded-radius $env:WAREHOUSE_LOADED_RADIUS_M --print-config
-```
-
-Omit `--print-config` to start that stack. Use a simulation-only ROS domain
-shared with Isaac. Launching Nav2 does not move a vehicle. Before commissioning
+Use a simulation-only ROS domain shared with Isaac. Launching a stack does not move a vehicle. Before commissioning
 its motion, verify a single global `/clock`, fresh `/<ns>/odom`,
 `/<ns>/scan` (`LaserScan`, including transforms from the sensor frame), and
 the world-aligned `map → <ns>/odom → <ns>/base_link` chain on `/<ns>/tf`
@@ -331,9 +315,6 @@ Do not run a second localization or clock publisher on top of them.
 Check scan delivery and TF timing separately for each loaded asset before
 arming controls. The [FMS interface](../warehouse.fms/README.md)
 resolves approved source and destination poses from the live USD.
-An isolated Jazzy smoke test advertised `/agv_02/navigate_to_pose` and
-`/amr_03/navigate_to_pose` simultaneously using fixture TF, clock, and scans.
-This tests ROS names and planner startup, not the physical rigs or a loaded delivery.
 
 ### Operating independently and observing a robot
 

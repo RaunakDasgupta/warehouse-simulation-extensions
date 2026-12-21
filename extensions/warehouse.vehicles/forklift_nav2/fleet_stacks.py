@@ -17,7 +17,6 @@ SCRIPT = Path(__file__).resolve().parents[1] / "config" / "fleet_nav2_launch.py"
 RVIZ_SCRIPT = SCRIPT.with_name("fleet_rviz.py")  # one RViz for the fleet: merged TF, the map, plans and the AMR camera feeds
 RVIZ_CONFIG = SCRIPT.with_name("fleet.rviz")
 ESTIMATED_RADIUS = {"pallet": 1.94, "carton": 0.8, "trolley": 1.4}  # scene envelopes (incl. margin); used until commissioning measures loadedRadius
-TURNING_RADIUS = {"pallet": 2.0, "carton": 0.5, "trolley": 0.5}  # the forklift steers; the Carters are differential-drive and can turn tightly
 
 
 def _map_path(stage):
@@ -47,7 +46,7 @@ TEST_SPEED, TEST_FORKLIFT_SPEED = 3.0, 2.5  # m/s, the dry-run speeds of 2026-12
 
 def motion_for(role, cruise, forklift, test=False):
     """Speed and acceleration for a vehicle's Nav2 stack: the slide values, except in tests and dry runs, which run fast (owner,
-    2026-12-21): the test speeds unless the run sets its own, and nav2.yaml's own acceleration (3.0 Carters, 1.0 forklift MPPI)."""
+    2026-12-21): the test speeds unless the run sets its own, and nav2.yaml's own acceleration (3.0)."""
     if test:
         return {"speed": speed_for(role, cruise or TEST_SPEED, forklift or TEST_FORKLIFT_SPEED)}
     return {"speed": speed_for(role, cruise, forklift), "accel": motion(role)["accel"]}
@@ -73,8 +72,6 @@ def spec_for(stage, vehicle_id):
         "map": _map_path(stage),
         "radius": float(measured) if usable else ESTIMATED_RADIUS[role],
         "role": role,
-        "turning_radius": TURNING_RADIUS[role],
-        "reverse": True,  # owner decision 2026-12-11; a forklift that entered a pallet port nose-first can only leave in reverse
         "drive": drive_for(role),
     }
 
@@ -105,17 +102,11 @@ class FleetStacks:
 
     def _launch(self, spec):
         map_path = self._coarsen(spec["map"]) if self._coarsen else spec["map"]
-        arguments = ["--vehicle", spec["namespace"], "--map", map_path, "--radius", str(spec["radius"])]
-        if "turning_radius" in spec:
-            arguments += ["--turning-radius", str(spec["turning_radius"])]
-        if spec.get("reverse") is False:
-            arguments.append("--no-reverse")
+        arguments = ["--vehicle", spec["namespace"], "--map", map_path, "--radius", str(spec["radius"]), "--drive", spec["drive"]]
         if "speed" in spec:
             arguments += ["--speed", str(spec["speed"])]
         if "accel" in spec:
             arguments += ["--accel", str(spec["accel"])]
-        if "drive" in spec:
-            arguments += ["--drive", spec["drive"]]
         return self._spawn(str(SCRIPT), arguments)
 
     def start(self, specs):

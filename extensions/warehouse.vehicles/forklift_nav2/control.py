@@ -3,14 +3,24 @@
 import collections
 import math
 
-from .shared import load
-
+from .controllers.guided import MAX_STEERING, WHEELBASE
 
 FORKLIFT_LIMIT = 3.0  # m/s; forklifts cruise at 2.5 (2026-12-17), the rest is room for the controller's overshoot
+REAR_RADIUS = 0.1578989  # m, the driven rear wheel
 
-physics = load("physics")
-REAR_RADIUS, WHEELBASE, MAX_STEERING = physics.REAR_RADIUS, physics.WHEELBASE, physics.MAX_STEERING
-wheel_command = physics.rear_drive
+
+def wheel_command(linear, angular):
+    """Convert the front-axle base_link twist into rear steering radians and wheel rad/s."""
+    if not all(math.isfinite(v) for v in (linear, angular)):
+        raise ValueError("cmd_vel must contain finite values")
+    if abs(linear) < 1e-6:
+        if abs(angular) > 1e-6:
+            raise ValueError("Rear-steered forklift cannot rotate in place")
+        return 0.0, 0.0
+    steering = math.atan(-WHEELBASE * angular / linear)
+    if abs(steering) > MAX_STEERING + 1e-9:
+        raise ValueError("cmd_vel exceeds the forklift's 60-degree steering limit")
+    return steering, linear / (REAR_RADIUS * math.cos(steering))
 
 
 class CommandGate:

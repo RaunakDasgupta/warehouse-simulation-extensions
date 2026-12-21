@@ -10,12 +10,10 @@ from pxr import Sdf, Usd, UsdGeom
 
 if __package__:
     from .map_config import FLOOR_PRIM, FORKLIFT_PRIM, LANDMARKS
-    from .shared import load
+    from . import occupancy
 else:
     from map_config import FLOOR_PRIM, FORKLIFT_PRIM, LANDMARKS
-    from shared import load
-
-occupancy = load("occupancy")
+    import occupancy
 
 
 def external_layers(layer):
