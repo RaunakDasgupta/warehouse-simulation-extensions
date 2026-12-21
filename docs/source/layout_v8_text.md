@@ -1,9 +1,31 @@
 # Warehouse simulation, Version 8: slide text (owner photos)
 
-Transcribed from the owner's photos of the "Warehouse simulation / Version 8" deck, received 2026-12-21 (slides 04–27, in two parts).
+Transcribed from the owner's photos of the "Warehouse simulation / Version 8" deck, received 2026-12-21 (slides 02–27; 02 and 03 sent last).
 The owner made these slides part of the primary source of truth together with `architecture_deck_text.md`. Diagrams are described in
 words; read positions are approximate (the photos are taken at an angle). Coordinates: X east along the south wall (0–230 m), Y north
 (0–140 m), all dock faces at Y = 0.
+
+<!-- Slide number: 02 -->
+Phase 1: AGV and AMR simulation
+The complete warehouse remains the target. Vehicle behaviour is the first working release.
+First demonstration: one pallet AGV, one carton AMR, one trolley AMR.
+Pickup, navigate, deliver and return. Then add mixed-fleet coordination, charging and disruptions.
+Equipment provides meaningful work: timed material sources and destinations; finite buffers and inventory counters; ready, busy and
+fault states; transfer requests and acknowledgements.
+A full destination blocks delivery. An unavailable load blocks pickup.
+Candidate scale for later testing: 12 pallet AGVs, 10 carton AMRs and 3 trolley AMRs. Fleet sizing follows validation.
+
+<!-- Slide number: 03 -->
+Design basis and current status
+Functional flows are agreed. Numerical values remain traceable simulation assumptions.
+| Agreed concept | Design baseline 1 | To validate during implementation |
+| --- | --- | --- |
+| South-facing inbound and outbound docks | 230 × 140 m interior, 32,200 m² | Loaded swept paths and approach poses |
+| Storage Stingray before decanting | 600 order cartons/hour | SKU mix, process variation and sustained throughput |
+| ASRS supplies replenishment and bulk dispatch | 6 decanting, 12 picking, 6 packing positions | Actual asset geometry and transfer timing |
+| Human picking with empty-carton conveyor | 12 AGVs, 10 carton AMRs, 3 trolley AMRs | Fleet size and mission cycle times |
+| Maintenance access to every system | 3 + 3 + 1 charging positions | Battery runtime, charging queues and route conflicts |
+Modular building, docks and trailers are fixed simulation assets. Building engineering and electrical simulation stay outside scope.
 
 <!-- Slide number: 04 -->
 Warehouse master layout: Version 8
