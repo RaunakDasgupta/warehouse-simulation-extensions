@@ -1251,7 +1251,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.clear_button.enabled = bool(job and not job.worker and job.state == "Interlocked"
                                          and self.timeline.is_stopped() and self.verified.model.as_bool)
         if job:
-            self.selection.text = f"{job.vehicle}  |  {job.state}  |  {job.detail}"
+            command = f"  |  command {job.command['state']}" if job.command else ""
+            self.selection.text = f"{job.vehicle}  |  {job.state}{command}  |  {job.detail}"
         self._show_fleet_state()
         if self.map and self.visible:
             signature = (tuple(sorted((v, round(p[0], 1), round(p[1], 1)) for v, p in poses.items())),

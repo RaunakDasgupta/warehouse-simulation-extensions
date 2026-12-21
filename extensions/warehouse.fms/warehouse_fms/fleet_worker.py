@@ -191,8 +191,8 @@ def validate_test_motion(request):
     return value
 
 
-def guided_controller():
-    """warehouse.vehicles' guided AGV controller, loaded without its Kit extension package (the worker runs in the ROS Python)."""
+def vehicle_controllers(module):
+    """A pure module of warehouse.vehicles' controllers/, loaded without its Kit extension package (the worker runs in the ROS Python)."""
     import importlib
     import types
 
@@ -201,10 +201,14 @@ def guided_controller():
         package = types.ModuleType(name)
         package.__path__ = [str(Path(__file__).resolve().parents[2] / "warehouse.vehicles" / "forklift_nav2")]
         sys.modules[name] = package
-    return importlib.import_module(f"{name}.controllers.guided")
+    return importlib.import_module(f"{name}.controllers.{module}")
 
 
-def drive_guided(controller, read_pose, publish, now, check, spin, wall=time.monotonic, pose_timeout=CALL_SECONDS):
+def guided_controller():
+    return vehicle_controllers("guided")
+
+
+def drive_guided(controller, read_pose, publish, now, check, spin, wall=time.monotonic, pose_timeout=CALL_SECONDS, on_stop=None):
     """Run the guided controller to the end of its path. read_pose() -> (x, y, yaw) or None; publish(linear, angular); now() -> sim
     seconds; check() raises when the FMS cancels or the worker stops: the vehicle then ramps to a standstill before the error is raised
     again (a stop request is not a stopped confirmation). Whatever happens, the last command sent is zero."""
@@ -217,6 +221,8 @@ def drive_guided(controller, read_pose, publish, now, check, spin, wall=time.mon
                 except Exception as error:
                     stopping = error
                     controller.stop()
+                    if on_stop:
+                        on_stop(str(error))
             pose = read_pose()
             if pose is None:
                 if wall() - seen > pose_timeout:
@@ -572,12 +578,27 @@ class Navigation:
             return None
         return path if path.poses else None
 
-    def guide(self, points, goal, loaded, test=False):
+    def localized(self):
+        """A map pose, waiting for TF discovery; None when there is none."""
+        try:
+            return self.wait(self.pose, DISCOVERY_SECONDS, "a map pose")
+        except TimeoutError:
+            return None
+
+    def stopped(self):
+        """Whether the vehicle was measured standing still (a stop command alone does not prove it)."""
+        try:
+            return bool(self.wait(self.standstill(), CALL_SECONDS, "standstill after a stop", interruptible=False))
+        except TimeoutError:
+            return False
+
+    def guide(self, points, goal, loaded, test=False, on_stop=None):
         """Drive a granted pallet leg with the guided controller (RB.4): Twist on cmd_vel, no Nav2."""
         from geometry_msgs.msg import Twist
 
         if not hasattr(self, "cmd_vel"):
             self.cmd_vel = self.node.create_publisher(Twist, "cmd_vel", 10)
+        self.wait(lambda: self.cmd_vel.get_subscription_count() > 0, DISCOVERY_SECONDS, "the forklift's command gate on cmd_vel")
         clock = self.node.get_clock()
         granted_at = clock.now().nanoseconds
         current = self.wait(lambda: self.pose(granted_at), CALL_SECONDS, "fresh TF at grant")
@@ -597,7 +618,7 @@ class Navigation:
 
         print(f"guided {sum(piece_lengths(points)):.1f} m, {'loaded' if loaded else 'empty'}", file=sys.stderr, flush=True)
         drive_guided(controller, read_pose, publish, lambda: clock.now().nanoseconds * 1e-9, self.commands.check,
-                     lambda: self.spin(0.02))
+                     lambda: self.spin(0.02), on_stop=on_stop)
         measured = self.wait(self.standstill(), DISCOVERY_SECONDS, "post-result standstill")
         q = goal["orientation"]
         if not near_pose(measured, (*goal["position"], 2 * math.atan2(q[2], q[3])), XY_TOLERANCE, YAW_TOLERANCE):
@@ -674,6 +695,45 @@ class Navigation:
             raise RuntimeError("post-result map TF outside XY/heading tolerance")
 
 
+def guided_leg(nav, command_id, emit, offer, points, goal, loaded, test):
+    """One pallet leg as one vehicle command (architecture slide 35), each state change reported to the FMS. Raises what stopped it."""
+    lifecycle = vehicle_controllers("lifecycle")
+    vehicle = lifecycle.VehicleCommands(nav.ns)
+
+    def tell(command):
+        emit(event="command", id=command.id, kind=command.kind, state=command.state, reason=command.reason, final=command.final)
+
+    def end(outcome, reason="", moving=False):
+        pose = nav.pose()
+        tell(vehicle.finish(command_id, outcome, pose and (pose[0], pose[1], pose[3]), moving, loaded, reason))
+
+    def stopping(reason):
+        tell(vehicle.request_stop(command_id, reason))
+
+    tell(vehicle.receive(command_id, "navigate"))
+    # the FMS preflight checked the scene binding and the load before it sent the plan; the command gate is awaited before driving
+    ready = lifecycle.Readiness(scene=True, controller=True, route_revision=True, localized=nav.localized() is not None, load_known=True)
+    command = vehicle.accept(command_id, ready, "fms")
+    tell(command)
+    if command.state == "rejected":
+        raise RuntimeError(f"command rejected: {command.reason}")
+    try:
+        while not offer([list(p) for p in points]):
+            pass
+        tell(vehicle.start(command_id))
+        nav.guide(points, goal, loaded=loaded, test=test, on_stop=stopping)
+    except InterruptedError as error:
+        standing = command.state != "stopping" or nav.stopped()  # before its grant it never moved
+        if command.state == "stopping" and standing:
+            tell(vehicle.confirm_stopped(command_id))
+        end("cancelled", str(error), moving=False if standing else None)
+        raise
+    except Exception as error:
+        end("failed", str(error), moving=None)  # a zero command was sent, but no standstill was measured
+        raise
+    end("succeeded")
+
+
 def mission(nav, goals, commands, emit, routes=None, guided=False, test=False):
     for index, goal in enumerate(goals):
         def offer(points):
@@ -683,10 +743,7 @@ def mission(nav, goals, commands, emit, routes=None, guided=False, test=False):
             return commands.receive(("grant", "replan"), GRANT_TIMEOUT, offered_at=offered_at, spin=nav.spin)["command"] == "grant"
 
         if guided:  # a pallet AGV drives its leg exactly as the FMS laid it out (RB.4); index 1 carries the load
-            points = [tuple(p) for p in routes[index]]
-            while not offer([list(p) for p in points]):
-                pass
-            nav.guide(points, goal, loaded=index == 1, test=test)
+            guided_leg(nav, f"{commands.job_seq}-{index}", emit, offer, [tuple(p) for p in routes[index]], goal, index == 1, test)
             commands.check()
             emit(event="arrived", index=index)
             continue

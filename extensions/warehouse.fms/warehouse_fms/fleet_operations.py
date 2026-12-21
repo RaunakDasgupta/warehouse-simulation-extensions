@@ -35,6 +35,7 @@ class Movement:
     retry_at: float = 0
     attempts: int = 0
     since: float = 0  # when this leg was asked for: the longest wait is served first
+    command: dict | None = None  # the vehicle command's last lifecycle report (id, kind, state, reason, final), pallet AGVs
     trail: list = dataclass_field(default_factory=list)  # the worker's last "drive ..." lines: which piece, how far, replans left
 
 
@@ -168,6 +169,9 @@ class FleetOperations:
 
     def _event(self, j, e, field, zones):
         kind = e["event"]
+        if kind == "command":  # a report for the operator; the job's own state follows path / arrived / done / failed
+            j.command = {k: v for k, v in e.items() if k != "event"}
+            return
         if kind in ("exit", "idle"):
             if kind == "exit":
                 # The process itself ended (a long-lived worker only ends when told to, or when something went wrong).
