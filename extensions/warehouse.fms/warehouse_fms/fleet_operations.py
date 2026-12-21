@@ -36,6 +36,7 @@ class Movement:
     attempts: int = 0
     since: float = 0  # when this leg was asked for: the longest wait is served first
     command: dict | None = None  # the vehicle command's last lifecycle report (id, kind, state, reason, final), pallet AGVs
+    transfer: object = None  # transfers.JobTransfer, the slide 14 handshake; None for a movement without a load
     trail: list = dataclass_field(default_factory=list)  # the worker's last "drive ..." lines: which piece, how far, replans left
 
 
@@ -151,9 +152,9 @@ class FleetOperations:
             except (OSError, RuntimeError) as exc:
                 message += f"; cancel not confirmed: {exc}"
         j.state, j.detail = "Interlocked", message
-        self._tell(j, message, "error")
+        self.tell(j, message, "error")
 
-    def _tell(self, j, text, level=None):
+    def tell(self, j, text, level=None):
         if self.report is not None:
             try:
                 self.report(f"FMS {j.vehicle}", text, level)
@@ -194,11 +195,11 @@ class FleetOperations:
                 j.state, j.detail = "Cancelled", message
             else:
                 j.state, j.detail = "Stopped", message
-                self._tell(j, message, "error")
+                self.tell(j, message, "error")
         elif kind == "log":
             if str(e.get("message", "")).startswith("drive "):
                 j.trail = [*j.trail, e["message"]][-6:]
-            self._tell(j, str(e.get("message", "")))  # kept only if it is a ROS warning/error or a known problem
+            self.tell(j, str(e.get("message", "")))  # kept only if it is a ROS warning/error or a known problem
             return
         elif kind == "ready":
             return

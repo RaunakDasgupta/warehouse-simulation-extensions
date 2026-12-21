@@ -135,6 +135,11 @@ class TransferDesk:
         transfer.reason = ""
         return self._set(transfer, transfer.last_good, now, "resumed")
 
+    def hold(self, transfer_id, now, reason):
+        """A vehicle or station fault: keep the last good step for reconciliation."""
+        transfer = self.transfers[transfer_id]
+        return transfer if transfer.status in STOPPED else self._hold(transfer, now, reason)
+
     def cancel(self, transfer_id, now):
         transfer = self.transfers[transfer_id]
         if transfer.status in STOPPED:

@@ -12,7 +12,7 @@ import omni.ext
 from . import fleet_console
 from . import fleet_scheduler as sch
 from . import route_network as rn
-from . import auto_dispatch, fleet_status, load_carry, route_activation, yield_spot
+from . import auto_dispatch, fleet_status, load_carry, route_activation, transfers, yield_spot
 from .battery import BatteryBank
 from .fleet_operations import FleetOperations
 from .fleet_scene import RouteMap, chassis_heading, chassis_position, live_field, traffic_zones
@@ -474,7 +474,9 @@ class WarehouseFmsExtension(omni.ext.IExt):
             raise ValueError("Scene or traffic rules changed during active dispatch")
         self.zones = zones
         routes = self._legs(plan, vehicle, field)
-        self.ops.start(vehicle, request.load, plan, field, routes, self._test_motion())
+        job = self.ops.start(vehicle, request.load, plan, field, routes, self._test_motion())
+        job.transfer = transfers.open_transfer((self.run_state or {}).get("runId", ""), request.load, *fleet_console.endpoints(plan), vehicle,
+                                               self.timeline.get_current_time())
         self.queue = [r for r in self.queue if r.id != request.id]
         self.mission_stage = self.stage
         self._select(vehicle, pin=False)
@@ -1172,6 +1174,11 @@ class WarehouseFmsExtension(omni.ext.IExt):
             field, unavailable = {}, str(error)
             self.status.text = unavailable
         self.ops.poll(field, self.zones, unavailable)
+        for job in self.ops.jobs.values():
+            for status in transfers.follow(job, self.timeline.get_current_time()):  # the slide 14 record, one Kit log line per step
+                carb.log_info(f"[warehouse.fms] transfer {job.transfer.id} {status}")
+                if status == "held":
+                    self.ops.tell(job, f"transfer {job.transfer.id} held: {job.transfer.reason}", "error")
         try:
             self._manage_workers(now)
         except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
