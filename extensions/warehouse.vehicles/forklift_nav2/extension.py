@@ -64,9 +64,10 @@ class WarehouseVehiclesExtension(omni.ext.IExt):
     def set_visible(self, visible):
         pass
 
-    def start_stacks(self, names=None):
+    def start_stacks(self, names=None, corridors=None):
         """Launch one namespaced Nav2 stack per fleet vehicle, or only those in `names` (running ones are left alone). With `names` empty
-        the fleet is put on standby: the FMS then starts a vehicle's stack when it first needs it (dry run 6: five stacks starved the PC)."""
+        the fleet is put on standby: the FMS then starts a vehicle's stack when it first needs it (dry run 6: five stacks starved the PC).
+        `corridors`: vehicle -> [(lane points, half width)], the only floor its Nav2 may plan on; without one it is the whole map."""
         stage = self._context.get_stage()
         if not _is_fleet(stage):
             raise ValueError("Open the fleet scene to start its Nav2 stacks.")
@@ -83,6 +84,7 @@ class WarehouseVehiclesExtension(omni.ext.IExt):
         cruise, forklift = (settings.get_as_float(f"/exts/warehouse.vehicles/{name}") for name in ("cruiseSpeed", "forkliftSpeed"))
         test = settings.get_as_bool("/exts/warehouse.vehicles/testMotion")
         for spec in specs:
+            spec["corridor"] = (corridors or {}).get(spec["vehicle"])
             spec.update(motion_for(spec["role"], cruise, forklift, test))
         self._stacks_stage = stage
         self._fleet_stacks.start(specs)

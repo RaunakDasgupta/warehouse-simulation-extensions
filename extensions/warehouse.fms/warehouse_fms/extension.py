@@ -31,6 +31,9 @@ WORKER_STAGGER_SECONDS = 3.0  # between starting one vehicle's worker and the ne
 RETRY_SECONDS = 8.0
 YIELD = "YIELD_"  # the load ID of a vehicle stepping aside
 TEST = "ROUTETEST_"  # the load ID of an empty guided route test (wireframe R08)
+HOME = "HOME_"  # the load ID of an empty vehicle going back to its holding position (H1 / H2, V8 slides 07 and 08)
+HOME_AFTER_SECONDS = 15.0  # simulation seconds without a job before it goes: longer than the packing step, so it can take the next leg
+HOME_NEAR = 1.0  # m: this close to its dock node a vehicle is on its holding position
 YIELD_AFTER_SECONDS = 8.0  # how long a path must stay blocked by a parked vehicle before that vehicle is asked to step aside
 YIELD_COOLDOWN_SECONDS = 60.0
 HAND_BACK_HOLD_SECONDS = 15.0  # a handed-back load waits at least this long (W1.15; was 60 s), and until the vehicle it gave way for
@@ -105,6 +108,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.slot_context = None
         self.stack_seen, self.pinned, self.waking = {}, None, {}
         self.blocked_since, self.free_space, self.hand_back_since, self.gave_back = {}, None, {}, {}
+        self.homes, self.idle_since = {}, {}  # vehicle -> (x, y, heading) on its holding position; -> sim time it last had a job
         self.worker_at = 0.0
         from warehouse_ui import hub
 
@@ -416,7 +420,9 @@ class WarehouseFmsExtension(omni.ext.IExt):
     def _start_stack(self, vehicle):
         from warehouse_ui import hub
 
-        hub.get("Vehicles").start_stacks([vehicle])
+        # shortcut: a stack keeps the corridor it started with; stop and start it after activating a revision that moves carton lanes
+        corridors = {vehicle: rn.corridor(self.network, "carton")} if self.network and VEHICLE_ROLES.get(vehicle) == "carton" else {}
+        hub.get("Vehicles").start_stacks([vehicle], corridors=corridors)
 
     def _wake(self, vehicle):
         """Start one vehicle's Nav2 stack: on standby only the vehicles the FMS needs run one (dry run 6: five stacks starved the PC)."""
@@ -476,7 +482,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
         routes = self._legs(plan, vehicle, field)
         job = self.ops.start(vehicle, request.load, plan, field, routes, self._test_motion())
         job.transfer = transfers.open_transfer((self.run_state or {}).get("runId", ""), request.load, *fleet_console.endpoints(plan), vehicle,
-                                               self.timeline.get_current_time())
+                                               self.timeline.get_current_time(),
+                                               transfers.cartons(self.remote_data.get("loads", []), request.load))
         self.queue = [r for r in self.queue if r.id != request.id]
         self.mission_stage = self.stage
         self._select(vehicle, pin=False)
@@ -827,8 +834,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
 
     @staticmethod
     def _is_drive(job):
-        """A movement with no load and no ledger: stepping aside, or a guided route test."""
-        return job.load.startswith((YIELD, TEST))
+        """A movement with no load and no ledger: stepping aside, going home, or a guided route test."""
+        return job.load.startswith((YIELD, TEST, HOME))
 
     def _free_space_map(self):
         """The Nav2 occupancy map as free-space lookups, read once (None when the scene has no map)."""
@@ -892,7 +899,12 @@ class WarehouseFmsExtension(omni.ext.IExt):
             xy, radius = field[blocker]
             avoid = [(other.points, other.radius) for other in self.ops.active if other.points]
             others = [(position, size) for vehicle, (position, size) in field.items() if vehicle != blocker]
-            spot = yield_spot.aside_spot(xy, radius, avoid, others, space, steer=self._step_aside_heading(blocker))
+            if self.network and VEHICLE_ROLES.get(blocker) == "carton":  # its Nav2 plans only inside the corridor
+                lanes = {end for e in self.network.edges.values() if "carton" in e.roles for end in (e.a, e.b)}
+                holding = [(n.x, n.y) for n in self.network.nodes.values() if n.id in lanes and n.kind == "holding"]
+                spot = yield_spot.aside_node(xy, radius, avoid, others, holding)
+            else:
+                spot = yield_spot.aside_spot(xy, radius, avoid, others, space, steer=self._step_aside_heading(blocker))
             if spot is None:
                 self.auto_note = f"{blocker} blocks {job.vehicle} but no free place was found to step aside to"
                 return
@@ -904,6 +916,69 @@ class WarehouseFmsExtension(omni.ext.IExt):
             self.ops.start(blocker, YIELD + blocker, self._yield_plan(blocker, spot), field, routes, self._test_motion())
             self.auto_note = f"{blocker} steps aside for {job.vehicle}"
             return
+
+    def _go_home(self, now):
+        """A vehicle with nothing to do goes back to the holding position it started on, so the ports and lanes stay free.
+        shortcut: it takes no job on the way (90 s at most in this building); make the drive interruptible if vehicles run short."""
+        if now < self.cooldown.get(("home", ""), 0) or self.network is None or not self._auto_live():
+            return
+        self._hold(("home", ""), now, ASSIGN_SECONDS)
+        from forklift_nav2.fleet_control import commissioned_fleet_ids
+
+        field, sim_now = live_field(self.stage), self.timeline.get_current_time()
+        busy = {j.vehicle for j in self._open_jobs()}
+        for vehicle, (xy, _) in field.items():
+            dock = self.network.nodes.get(f"DOCK_{vehicle}")
+            if dock and vehicle not in self.homes and vehicle not in busy and math.dist(xy, (dock.x, dock.y)) <= HOME_NEAR:
+                self.homes[vehicle] = (*xy, self._heading(vehicle))
+            if vehicle in busy or sim_now < self.idle_since.get(vehicle, 0):  # working, or the timeline went back to zero
+                self.idle_since[vehicle] = sim_now
+            self.idle_since.setdefault(vehicle, sim_now)
+        if self.reserving or self.activation or any(j.state in ("Waiting", "Interlocked") for j in self.ops.jobs.values()):
+            return
+        wanted = {request.role for request in self.queue}
+        controls, held = commissioned_fleet_ids(self.stage), self._stacks_not_ready(now)
+        standby = {v for v, state in self._stack_status().items() if state == "standby"}
+        for vehicle, home in self.homes.items():
+            if (vehicle not in field or vehicle in busy or vehicle not in controls or vehicle in held or vehicle in standby
+                    or VEHICLE_ROLES[vehicle] in wanted or self.cooldown.get(("home", vehicle), 0) > now
+                    or sim_now - self.idle_since[vehicle] < HOME_AFTER_SECONDS):
+                continue
+            xy, radius = field[vehicle]
+            if math.dist(xy, home[:2]) <= HOME_NEAR or any(math.dist(other, home[:2]) < radius + size
+                                                           for v, (other, size) in field.items() if v != vehicle):
+                continue
+            self._hold(("home", vehicle), now, YIELD_COOLDOWN_SECONDS)
+            try:
+                spot, routes = self._home_leg(vehicle, home, field)
+                self.ops.start(vehicle, HOME + vehicle, self._yield_plan(vehicle, spot), field, routes, self._test_motion())
+            except ValueError as error:
+                self.auto_note = f"{vehicle} cannot return to its holding position: {error}"
+                continue
+            self.auto_note = f"{vehicle} returns to its holding position"
+            return
+
+    def _home_leg(self, vehicle, home, field):
+        """(pose, [route]) back to the holding position. An AGV may park facing either way: it cannot turn on the spot."""
+        (xy, radius), dock = field[vehicle], f"DOCK_{vehicle}"
+        role = VEHICLE_ROLES[vehicle]
+        if role != "pallet":
+            here = rn.nearest_node(self.network, xy, 3.0, role)
+            route = here and rn.route(self.network, here, dock, role, rn.DEFAULT_MAX_TURN[role])
+            if not route:
+                raise ValueError(f"no {role} route to {dock}")
+            points = [tuple(xy), *map(tuple, route.points), tuple(home[:2])]
+            return home, [[p for i, p in enumerate(points) if i == 0 or math.dist(p, points[i - 1]) > 0.05]]
+        from .router import agv_legs
+
+        start, clear, problem = (*xy, self._heading(vehicle)), agv_legs.clearance_check(self._map_clearance(), radius), None
+        for heading in (home[2], home[2] + math.pi):
+            pose = (*home[:2], heading)
+            try:
+                return pose, [agv_legs.first_leg(self.network, start, pose, dock, clear)]
+            except ValueError as error:
+                problem = error
+        raise problem
 
     def _step_aside_heading(self, vehicle):
         """Which way a forklift (it cannot turn on the spot) really faces, for a step-aside it reaches in one arc. From PhysX; failing
@@ -1176,7 +1251,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.ops.poll(field, self.zones, unavailable)
         for job in self.ops.jobs.values():
             for status in transfers.follow(job, self.timeline.get_current_time()):  # the slide 14 record, one Kit log line per step
-                carb.log_info(f"[warehouse.fms] transfer {job.transfer.id} {status}")
+                carb.log_info(f"[warehouse.fms] transfer {job.transfer.label()} {status}")
                 if status == "held":
                     self.ops.tell(job, f"transfer {job.transfer.id} held: {job.transfer.reason}", "error")
         try:
@@ -1196,6 +1271,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
             self.status.text = f"Queue: {error}"
         try:
             self._yield_idle(now, field)
+            self._go_home(now)
             self._auto(now)
             self._handoffs(now)
             self._mission_progress(now)

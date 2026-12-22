@@ -480,7 +480,7 @@ class Ledger:
     # ---- slots and loads ----------------------------------------------------------------------------------------------------
 
     def _load(self, code):
-        load = self._one("SELECT * FROM loads WHERE id = %s", code)
+        load = self._one("SELECT l.*, o.lines FROM loads l JOIN orders o ON o.code = l.order_code WHERE l.id = %s", code)
         if load is None:
             raise LedgerError(f"No load {code}.")
         return load
@@ -501,7 +501,8 @@ class Ledger:
 
     def loads(self) -> list[dict]:
         with self._tx():
-            return [_load_out(l, self._mission_status(l["id"])) for l in self._all("SELECT * FROM loads ORDER BY id")]
+            return [_load_out(l, self._mission_status(l["id"])) for l in self._all(
+                "SELECT l.*, o.lines FROM loads l JOIN orders o ON o.code = l.order_code ORDER BY l.id")]
 
     def sync_slots(self, ports: list[dict]) -> list[dict]:
         """Register the scene's ports. A port already known keeps its state: only its role and system are updated."""
@@ -965,9 +966,31 @@ def _slot_out(s) -> dict:
             "blocked": bool(s["blocked"]), "note": s["note"]}
 
 
+CARTONS_PER_BATCH = 4  # one retail order travels as one batch of four cartons (owner, 2026-12-22; V8 slides 08 and 16)
+
+
+def _contents(load) -> list[dict]:
+    """What a load holds, from its order's lines (they never change, so the carton IDs are stable): a pallet the lines themselves, a retail
+    load its units dealt over four cartons in line order. An order of fewer than four units fills that many cartons, none is empty."""
+    lines = load["lines"]
+    if load["kind"] != "carton":
+        return [dict(line) for line in lines]
+    total = sum(line["qty"] for line in lines)
+    count, rows = min(CARTONS_PER_BATCH, total), []
+    for k in range(count):
+        first, last = k * total // count, (k + 1) * total // count
+        start = 0
+        for line in lines:
+            qty = min(last, start + line["qty"]) - max(first, start)
+            if qty > 0:
+                rows.append({"carton": f"{load['id']}_{k + 1}", **line, "qty": qty})
+            start += line["qty"]
+    return rows
+
+
 def _load_out(l, mission_status=None) -> dict:
     return {"id": l["id"], "orderId": l["order_code"], "kind": l["kind"], "state": l["state"], "location": l["location"],
-            "vehicle": l["vehicle"], "receivedAt": _iso(l["received_at"]), "missionStatus": mission_status}
+            "vehicle": l["vehicle"], "receivedAt": _iso(l["received_at"]), "missionStatus": mission_status, "contents": _contents(l)}
 
 
 def _transport_out(t) -> dict:

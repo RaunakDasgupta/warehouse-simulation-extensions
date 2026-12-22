@@ -2,7 +2,7 @@
 Pure Python, so pytest covers it."""
 from __future__ import annotations
 
-YIELD, TEST = "YIELD_", "ROUTETEST_"
+YIELD, TEST, HOME = "YIELD_", "ROUTETEST_", "HOME_"
 
 
 def zone_at(xy, zones) -> str | None:
@@ -23,6 +23,8 @@ def vehicle_state(job, xy, zones, charging: bool = False) -> str:
         return "Charging" if charging else "Available"
     if str(job.load).startswith(YIELD):
         return "Stepping aside"
+    if str(job.load).startswith(HOME):
+        return "Returning to its holding position" + where
     if str(job.load).startswith(TEST):
         return "Route test" + where
     if job.state == "Waiting":

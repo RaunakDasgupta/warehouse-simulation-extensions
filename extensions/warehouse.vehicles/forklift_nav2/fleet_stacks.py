@@ -7,6 +7,7 @@ import queue
 import time
 
 from .baseline import motion
+from .coarse_map import corridor_map
 from .fleet_roster import ROLES, ROOT
 
 FLEET = "/World/Fleet"
@@ -102,6 +103,8 @@ class FleetStacks:
 
     def _launch(self, spec):
         map_path = self._coarsen(spec["map"]) if self._coarsen else spec["map"]
+        if spec.get("corridor"):  # keep-out: this vehicle's Nav2 sees everything outside its lanes as occupied (V8 slide 08)
+            map_path = corridor_map(map_path, spec["corridor"], spec["namespace"])
         arguments = ["--vehicle", spec["namespace"], "--map", map_path, "--radius", str(spec["radius"]), "--drive", spec["drive"]]
         if "speed" in spec:
             arguments += ["--speed", str(spec["speed"])]

@@ -22,6 +22,16 @@ def aside_spot(origin, radius, avoid, others, free, margin=0.6, gap=0.5, steer=N
     return _search(origin, radius, avoid, others, free, margin, gap, None)
 
 
+def aside_node(origin, radius, avoid, others, nodes, margin=0.6, gap=0.5):
+    """Like aside_spot, for a vehicle that must stay on its own lanes: the nearest of their holding places `nodes` [(x, y)]."""
+    for x, y in sorted(nodes, key=lambda xy: math.dist(origin, xy)):
+        if any(math.dist((x, y), other) < radius + size + 1.0 for other, size in others):
+            continue
+        if all(math.dist((x, y), p) - radius - size >= margin + gap for points, size in avoid for p in points):
+            return x, y, math.atan2(y - origin[1], x - origin[0])
+    return None
+
+
 def _search(origin, radius, avoid, others, free, margin, gap, steer):
     for ring in RINGS:
         best = None

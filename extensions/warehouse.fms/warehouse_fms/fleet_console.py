@@ -11,8 +11,8 @@ except ImportError:  # loaded by path: the caller registers both modules first
 
 
 MOVEMENTS = {  # route -> (heading, what it shows); the endpoints are read from the scene
-    "RetailToPacking": ("Carton AMR", "AutoStore to packing. The same carton goes on to shipping."),
-    "RetailToShipping": ("Carton AMR", "Packing to shipping. Two missions carry the same carton."),
+    "RetailToPacking": ("Carton AMR", "AutoStore to packing: one order, a batch of four cartons. The same batch goes on to shipping."),
+    "RetailToShipping": ("Carton AMR", "Packing to shipping. Two missions carry the same batch."),
     "BulkToOutbound": ("Forklift", "ASRS to the outbound pallet buffer. Reserve the connecting lane."),
     "BulkToOutbound2": ("Forklift", "The second ASRS conveyor to the second outbound place: the other forklift's lane."),
     "InboundToStingray": ("Forklift", "Inbound to the Stingray conveyor's north end. Reserve the connecting lane."),

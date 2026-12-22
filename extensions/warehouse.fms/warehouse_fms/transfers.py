@@ -7,10 +7,10 @@ from warehouse_stations.slots.endpoint import Endpoint
 class JobTransfer:
     """The transfer of one job, on a desk of its own: the job starts only once the ledger has the load and reserved the destination."""
 
-    def __init__(self, transfer_id, load, source, destination, vehicle, now):
+    def __init__(self, transfer_id, load, source, destination, vehicle, now, cartons=()):
         at_source = Endpoint(source, releases=True)
         at_source.put(load)
-        self.id, self.load = transfer_id, load
+        self.id, self.load, self.cartons = transfer_id, load, cartons
         self.desk = TransferDesk({source: at_source, destination: Endpoint(destination, accepts=True)})
         self.desk.request(transfer_id, load, source, destination, now)
         self.desk.reserve(transfer_id, now)
@@ -20,12 +20,22 @@ class JobTransfer:
     def reason(self):
         return self.desk.transfers[self.id].reason
 
+    def label(self):
+        """The transfer for the log, with the cartons of a batch: they move, are received and are held together."""
+        return self.id + (f" ({len(self.cartons)} cartons: {', '.join(self.cartons)})" if self.cartons else "")
+
     def record(self):
         return self.desk.transfers[self.id].record()
 
 
-def open_transfer(run, load, source, destination, vehicle, now):
-    return JobTransfer(f"{run}:{load}:{source}>{destination}", load, source, destination, vehicle, now)
+def cartons(loads, load_id):
+    """The carton IDs of a batch in the ledger's load rows; empty for a pallet, a trolley or a load without a row."""
+    row = next((row for row in loads if row.get("id") == load_id), {})
+    return tuple(dict.fromkeys(item["carton"] for item in row.get("contents") or [] if item.get("carton")))
+
+
+def open_transfer(run, load, source, destination, vehicle, now, cartons=()):
+    return JobTransfer(f"{run}:{load}:{source}>{destination}", load, source, destination, vehicle, now, cartons)
 
 
 def follow(job, now):

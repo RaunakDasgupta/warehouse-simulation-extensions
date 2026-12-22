@@ -422,18 +422,23 @@ def clearance_check(clearance, radius):
     return clear
 
 
+def first_leg(network, start, goal, goal_port, clear=None, radius=rn.DEFAULT_TURN_RADIUS["pallet"]):
+    """From where the AGV stands (docked at a port or dock, or on open floor) to the docked pose `goal` at `goal_port`."""
+    docked = [n.id for n in network.nodes.values() if n.kind in ("port", "dock") and math.dist((n.x, n.y), start[:2]) <= DOCKED]
+    try:
+        return agv_leg(network, start, docked[0] if docked else None, goal, goal_port, radius, clear)
+    except ValueError:
+        if not docked or network.nodes[docked[0]].kind != "dock":
+            raise
+        return agv_leg(network, start, None, goal, goal_port, radius, clear)  # parked with its back to a wall: out forward
+
+
 def job_legs(network, start, goals, clear=None, radius=rn.DEFAULT_TURN_RADIUS["pallet"]):
     """The two legs of a pallet job for the guided controller: the AGV's pose to the source port (empty), then source to destination
     (loaded). `goals` are the plan's two port goals (position, orientation quaternion, port path)."""
     poses = [(g["position"][0], g["position"][1], 2 * math.atan2(g["orientation"][2], g["orientation"][3])) for g in goals]
     names = [g["port"].rsplit("/", 1)[-1] for g in goals]
-    docked = [n.id for n in network.nodes.values() if n.kind in ("port", "dock") and math.dist((n.x, n.y), start[:2]) <= DOCKED]
-    try:
-        first = agv_leg(network, start, docked[0] if docked else None, poses[0], names[0], radius, clear)
-    except ValueError:
-        if not docked or network.nodes[docked[0]].kind != "dock":
-            raise
-        first = agv_leg(network, start, None, poses[0], names[0], radius, clear)  # parked with its back to a wall: out forward
+    first = first_leg(network, start, poses[0], names[0], clear, radius)
     second = agv_leg(network, poses[0], names[0], poses[1], names[1], radius, clear)
     return [first, second]
 

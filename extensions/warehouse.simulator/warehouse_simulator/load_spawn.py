@@ -68,14 +68,29 @@ def spawn_load(stage: Usd.Stage, port_name: str, load_id: str, contents: list[di
     if not stage.GetPrimAtPath(LOADS):
         UsdGeom.Xform.Define(stage, LOADS)
     prim = UsdGeom.Xform.Define(stage, path).GetPrim()
-    prim.GetReferences().AddInternalReference(template.GetPath())
     UsdGeom.Xformable(prim).AddTransformOp().Set(_world(stage, info.placement))
+    cartons = list(dict.fromkeys(row["carton"] for row in contents if row.get("carton")))
+    if cartons:
+        _stand_cartons(stage, prim, template, cartons)
+    else:
+        prim.GetReferences().AddInternalReference(template.GetPath())
     prim.CreateAttribute("warehouse:loadId", STRING).Set(load_id)
     prim.CreateAttribute("warehouse:port", STRING).Set(port_name)
     prim.CreateAttribute("warehouse:templateKind", STRING).Set(str(_attribute(template, "templateKind") or ""))
     prim.CreateAttribute("warehouse:contents", STRING).Set(json.dumps(contents, sort_keys=True))
     _no_collisions(prim)
     return path
+
+
+def _stand_cartons(stage: Usd.Stage, prim: Usd.Prim, template: Usd.Prim, cartons: list[str]) -> None:
+    """A batch: its cartons two by two at half the template's size, so all four stand on one tote's footprint and the vehicle's loaded
+    radius stays as measured."""
+    length, width, _ = _attribute(template, "sizeMeters")
+    for k, carton in enumerate(cartons):
+        part = UsdGeom.Xform.Define(stage, prim.GetPath().AppendChild(carton)).GetPrim()
+        part.GetReferences().AddInternalReference(template.GetPath())
+        at = Gf.Vec3d((k % 2 - 0.5) * length / 2, (k // 2 - 0.5) * width / 2, 0)
+        UsdGeom.Xformable(part).AddTransformOp().Set(Gf.Matrix4d().SetScale(0.5) * Gf.Matrix4d().SetTranslate(at))
 
 
 def _no_collisions(prim: Usd.Prim) -> None:

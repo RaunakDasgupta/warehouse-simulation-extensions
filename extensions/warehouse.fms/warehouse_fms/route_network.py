@@ -171,9 +171,21 @@ class Network:
                 for r in sorted(self.resources.values(), key=lambda r: r.name)]
 
 
-def nearest_node(network: Network, xy, max_distance: float) -> str | None:
-    best = min(network.nodes.values(), key=lambda n: math.dist((n.x, n.y), xy), default=None)
+def nearest_node(network: Network, xy, max_distance: float, role: str | None = None) -> str | None:
+    """The nearest node, or with `role` the nearest one on a lane that vehicle type may use."""
+    allowed = None if role is None else {end for e in network.edges.values() if role in e.roles for end in (e.a, e.b)}
+    best = min((n for n in network.nodes.values() if allowed is None or n.id in allowed), key=lambda n: math.dist((n.x, n.y), xy), default=None)
     return best.id if best and math.dist((best.x, best.y), xy) <= max_distance else None
+
+
+CORRIDOR_HALF_WIDTH, SPUR_HALF_WIDTH = 2.0, 1.5  # m: a 4 m main corridor and 3 m spurs to the ports and docks (V8 slide 08)
+
+
+def corridor(network: Network, role: str) -> list:
+    """The floor a vehicle type may use: [(lane points, half width)]."""
+    ends = {n.id for n in network.nodes.values() if n.kind in ("port", "dock")}
+    return [(list(e.points), SPUR_HALF_WIDTH if {e.a, e.b} & ends else CORRIDOR_HALF_WIDTH)
+            for e in sorted(network.edges.values(), key=lambda e: e.id) if role in e.roles]
 
 
 def _oriented(edge: Edge, forward: bool):
@@ -261,7 +273,7 @@ def plan_legs(network: Network, role: str, vehicle_xy, source: str, destination:
     for name in (source, destination):
         if name not in network.nodes:
             raise ValueError(f"Unknown port node {name} in the route network")
-    here = nearest_node(network, vehicle_xy, snap)
+    here = nearest_node(network, vehicle_xy, snap, role)
     if here is None:
         raise ValueError(f"The vehicle is not on the route network (no node within {snap:g} m of ({vehicle_xy[0]:.1f}, {vehicle_xy[1]:.1f}))")
     legs = []
