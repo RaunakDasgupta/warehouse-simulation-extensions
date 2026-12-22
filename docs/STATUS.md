@@ -1,7 +1,6 @@
 # Status (update at the end of every step)
 
-Last update: 2026-12-22. Rebuild around the decks (`REBUILD_PLAN.md`; before/now per step in `REBUILD_LOG.md`): RB.1–RB.3 done; RB.4 (pallet AGV) and RB.5 (carton AMR) code done, tested outside Isaac, their Isaac runs open until the owner activates the route draft (Setup > Routes). Next: **RB.6, the trolley AMR**. The owner's two-week plan was rewritten on 2026-12-22 by the decks' Phase 1 sections: `Phase1_Project_Plan.docx`, `Phase1_Weekly_Deliverables.xlsx`, `PROJECT_PLAN.md`. Next:
-on the workstation**.
+Last update: 2026-12-22. Rebuild around the decks (`REBUILD_PLAN.md`; before/now per step in `REBUILD_LOG.md`): RB.1–RB.3 done; RB.4 (pallet AGV) and RB.5 (carton AMR) code done, tested outside Isaac, their Isaac runs open until the owner activates the route draft (Setup > Routes). Next: **RB.6, the trolley AMR**. The owner's two-week plan was rewritten on 2026-12-22 by the decks' Phase 1 sections: `Phase1_Project_Plan.docx`, `Phase1_Weekly_Deliverables.xlsx`, `PROJECT_PLAN.md`.
 
 ## Works today
 | Extension | Functional |
