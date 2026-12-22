@@ -339,3 +339,25 @@ running); then the three tests (AGV_01, AMR_01, AMR_03 all arrived), **Start ord
 changed an AGV lane while running: saved and active 3 s after the press, then a pallet delivered and dispatched. The pages were looked at
 through an HTML stand-in for omni.ui, not in Isaac. Not checked: the look and the buttons in Isaac itself.
 Limits: a test drives one fixed mission per type (`TEST_ROUTES`); a test that ends in a fault is cleared under Fleet > Dispatch & traffic.
+
+## A run that is running but moves nobody (owner, 2026-12-23)
+Owner, with two photos: "the run isn't actually moving the robots". The window said *Run RUN_0001 running*, **Start simulation** was greyed
+out, all lanes were active, and the forklifts stood at their places. Nothing said why. The photos do not show which cause it was; these are
+the ones found in the code, each now covered by a test.
+
+| Area | Before | Now |
+|---|---|---|
+| Pause (the Simulator's or Isaac's own) while a robot has a job | The FMS took the standing clock for lost robots and locked each one. After **Resume** the run was "running" and nobody moved | The jobs wait as they are and go on at **Resume** |
+| Stop, then Start in the same Isaac session | Locks, grants and carried loads of the old run stayed | A clock back at zero clears them: every robot stands at its place again |
+| A run left open (Isaac closed or crashed, or its own Stop pressed) | Start greyed out, robots not set up in the new session, no way forward but a **Stop** nobody was told about | **Start simulation** stays available, closes that run and starts a new one. **Test** and **Use these lanes** do the same |
+| Isaac's own pause during a run | The window went on saying "running" | "Isaac's own clock is paused", with **Resume** |
+| Why nobody drives | Only in the Logs and Fleet pages; a locked robot was listed as *Available* | The box on the Overview says it: locked robot, failed or starting navigation, last failure, what a job or order waits for, automatic work off, no order, ledger down |
+| ROS router not running | Robots waited 90 s and failed in the log | Start refuses and names terminal A |
+| Isaac's own ROS bridge | Depended on a setting only the automated runs made (`ZENOH_CONFIG_OVERRIDE`) | The Vehicles extension sets it, unless it is set already |
+| Obstacle rays | At 0.31 and 0.9 m in absolute height, although the floor lies at −0.74 m: they passed over everything lower than 1.05 m | Measured from the floor the vehicle stands on. Checked with rays through the real scene's collision outlines along all job legs: the building blocks nothing |
+| Forklift speed after a pause | The controller's ramp ran on while the clock stood | It waits with the clock |
+
+Checked: Gazebo with the real Nav2, the real buttons and the vehicles at the places measured in the real scene. A forklift and a carton AMR
+were each paused for 20 s with the Simulator's Pause and 8 s with Isaac's own, stood still with their job, and drove on; then Isaac's Stop,
+one press, and each type reached its destination in the new run. Kit load test: 0 failures. Not checked: in Isaac itself.
+Limit: a load that was on a vehicle when the run ended keeps its destination reserved until `ledger_cli.py put-down` (`WINDOWS_TEST.md` step 11).

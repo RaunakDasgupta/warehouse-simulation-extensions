@@ -46,11 +46,11 @@ def physx_raycast():
     return cast
 
 
-def scan(pose, radius, peers, raycast, on_map, robots, own=None):
+def scan(pose, radius, peers, raycast, on_map, robots, own=None, floor=0.0):
     """The obstacles around a vehicle at pose (x, y, heading): [(beam, metres from its centre, name)], one per beam that hit something.
     `radius`: its loaded size, inside which everything is the vehicle itself. `peers`: the other vehicles, name -> ((x, y), loaded
     radius); they count at that size even where their asset has no collision shape. `on_map(x, y)`: a wall or rack the lanes were
-    already validated against. `robots`: prim path -> vehicle, to name what a ray hit."""
+    already validated against. `robots`: prim path -> vehicle, to name what a ray hit. `floor`: the height of the floor it stands on."""
     x, y, heading = pose
     near = [(name, px - x, py - y, size) for name, ((px, py), size) in peers.items() if math.hypot(px - x, py - y) - size < RANGE]
     hits = []
@@ -58,7 +58,7 @@ def scan(pose, radius, peers, raycast, on_map, robots, own=None):
         c, s = math.cos(heading + math.tau * beam / BEAMS), math.sin(heading + math.tau * beam / BEAMS)
         best = None
         for z in HEIGHTS:
-            found = raycast((x + radius * c, y + radius * s, z), (c, s, 0.0), RANGE - radius)
+            found = raycast((x + radius * c, y + radius * s, floor + z), (c, s, 0.0), RANGE - radius)
             if found is None:
                 continue
             metres, path = radius + found[0], found[1]

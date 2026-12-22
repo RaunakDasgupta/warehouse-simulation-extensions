@@ -59,6 +59,15 @@ def chassis_heading(stage, vehicle):
     return heading if math.isfinite(heading) else None
 
 
+def chassis_floor(stage, vehicle):
+    """The height of the floor a vehicle stands on: its chassis' origin lies there (the warehouse floor is at z = -0.74, not 0)."""
+    from omni.physx import get_physx_interface
+
+    target = stage.GetPrimAtPath(f"{VEHICLES}/{vehicle}").GetRelationship("warehouse:robot").GetTargets()[0]
+    chassis = target.AppendChild("Chassis" if VEHICLE_ROLES[vehicle] == "pallet" else "chassis_link")
+    return float(get_physx_interface().get_rigidbody_transformation(str(chassis))["position"][2])
+
+
 def live_field(stage):
     from pxr import UsdGeom
     scale = UsdGeom.GetStageMetersPerUnit(stage)

@@ -19,7 +19,7 @@ from . import route_network as rn
 from . import auto_dispatch, disruptions, fleet_status, load_carry, route_activation, transfers, wait_graph, yield_spot
 from .battery import BatteryBank, Rates
 from .fleet_operations import FleetOperations
-from .fleet_scene import RouteMap, chassis_heading, chassis_position, live_field, traffic_zones
+from .fleet_scene import RouteMap, chassis_floor, chassis_heading, chassis_position, live_field, traffic_zones
 from .fleet_traffic import CELL, CREEP_MARGIN, TRACKING_MARGIN, Zone
 from .route_preflight import FLEET, MISSIONS, ROUTES, VEHICLES, VEHICLE_ROLES, preflight_route
 
@@ -43,6 +43,9 @@ STILL_SECONDS, STILL_METRES = 2.0, 0.05  # a vehicle that moved less than this f
 CONNECT_NEAR = 1.0  # m: this close to a charging position, with no movement open, a vehicle is docked
 HOME_AFTER_SECONDS = 15.0  # simulation seconds without a job before it goes: longer than the packing step, so it can take the next leg
 HOME_NEAR = 1.5  # m: this close to its dock node a vehicle is on its holding position (the forklifts stand 0.8 m from theirs)
+# what a robot reports when none of its ROS messages come through (fleet_worker's waits, and a command refused for want of a pose)
+UNHEARD = ("waiting for fresh map", "waiting for an obstacle scan", "needs localization", "command gate on cmd_vel", "lifecycle service",
+           "costmap parameters")
 ON_MAP = 0.2  # m from an occupied map cell within which a solid thing counts as part of the building
 APPROACH_ROOM = {"pallet": 2.9, "trolley": 2.5, "carton": 1.9}  # m: loaded radius (V8 slide 16) and both margins of a grant
 YIELD_AFTER_SECONDS = 8.0  # how long a path must stay blocked by a parked vehicle before that vehicle is asked to step aside
@@ -114,6 +117,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.drives = {}  # role -> {vehicle, load, note, result}: the operator's test buttons, one robot of a type at a time
         self.driven = []  # the robots already tested, the latest last: the next test takes another one
         self.orders_held = False  # the run was started to test robots: no order work until the operator starts it
+        self.failures = {}  # vehicle -> why its last job failed, until it drives again
         self.reserving = None  # (request, vehicle, future) while the destination slot is being reserved
         self.slot_future = None
         self.assign_at = 0.0
@@ -155,14 +159,47 @@ class WarehouseFmsExtension(omni.ext.IExt):
             return {}
         zones = [{"name": z.name, "bounds": z.bounds} for z in self.zones]
         charging = {c.vehicle: c.state for c in self.chargers.values() if c.in_use}
-        jobs = {j.vehicle: j for j in self._open_jobs()}
-        states = {}
+        jobs = {j.vehicle: j for j in [*self._open_jobs(), *(j for j in self.ops.jobs.values() if j.state == "Interlocked")]}
+        states, stacks = {}, self._stack_status()
         for vehicle in VEHICLE_ROLES:
             record = self.stage.GetPrimAtPath(f"{VEHICLES}/{vehicle}")
             xy = chassis_position(record) if record else None
             states[vehicle] = fleet_status.vehicle_state(jobs.get(vehicle), xy, zones, charging.get(vehicle), vehicle in self.charge_since,
-                                                         vehicle in self.out)
+                                                         vehicle in self.out, stacks.get(vehicle, ""))
         return states
+
+    def holdup(self):
+        """Why no robot drives, for the Overview: (one line, whether that is normal); None while one drives or the clock stands."""
+        if not self._running() or any(j.state == "Moving" for j in self.ops.active):
+            return None
+        if self.remote_error:
+            return f"The warehouse ledger does not answer: {self.remote_error}", False
+        for job in self.ops.jobs.values():
+            if job.state == "Interlocked":
+                return (f"{job.vehicle} stopped for safety: {job.detail}. Look at it, then press Inspected: go on under Run & results > "
+                        "Disruptions", False)
+        stacks = self._stack_status()
+        for vehicle, state in stacks.items():
+            if state.startswith("failed"):
+                return f"{vehicle}: its navigation failed{state.removeprefix('failed')}. Press Stop, then Start simulation, to try again", False
+        for vehicle, why in self.failures.items():
+            if any(words in why for words in UNHEARD):
+                why = "no ROS messages reach it. Is the ROS router running (pixi run zenoh, terminal A)?"
+            return f"{vehicle}: {why}", False
+        for job in self.ops.active:
+            return f"{job.vehicle}: {job.detail or job.state}", True
+        for request in self.queue:
+            return f"{request.load}: {self.queue_notes.get(request.id) or 'waiting for a robot'}", True
+        for vehicle, state in stacks.items():
+            if state == "starting":
+                return f"{vehicle}: starting its navigation", True
+        if self.orders_held:
+            return None
+        if not self._auto_on():
+            return "Automatic work is switched off under Fleet > Dispatch & traffic", False
+        if not self._work_exists():
+            return "No order is waiting. Place one in the shop", True
+        return self.auto_note or "Preparing the next order", True
 
     def battery_levels(self):
         """vehicle -> percent, for the operator's fleet table."""
@@ -277,6 +314,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
             self.chargers.clear()
             self.charge_since.clear()
             self.still.clear()
+            self._start_over()
             self.closures = {name: c for name, c in self.closures.items() if c.kind != "crossing"}
         if last is None or now <= last or not self.timeline.is_playing() or not self.stage:
             return
@@ -1365,6 +1403,18 @@ class WarehouseFmsExtension(omni.ext.IExt):
             self.auto_note = f"{other.vehicle} gives {other.load} back to step aside for {first}"
             return
 
+    def _start_over(self):
+        """The timeline went back to zero, so every vehicle stands at its parking place again: no job, grant or fault of the run before is
+        left. What the ledger says about the loads stays."""
+        self.ops.close_all()
+        for old in (self.ops.jobs, self.ops.traffic.grants, self.carrying, self.timers, self.failures, self.idle_since, self.blocked_since,
+                    self.hand_back_since, self.gave_back):
+            old.clear()
+
+    def _halted(self):
+        """The scene is the same and only its clock stands: nobody moves, so nobody has lost anything (Pause, or Isaac's own pause)."""
+        return self.stage is not None and self.stage == self.mission_stage == self.usd.get_stage() and not self.timeline.is_playing()
+
     def _carry_loads(self):
         """Every frame a picked-up load rides on its vehicle; the ledger and the scene object keep the same load ID."""
         if not self.carrying or not self.stage or not self.timeline.is_playing():
@@ -1757,7 +1807,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
                     continue
                 pose = [*field[j.vehicle][0], heading]
                 hits = obstacles.scan(pose, j.radius, {v: at for v, at in field.items() if v != j.vehicle}, self._raycast,
-                                      lambda x, y: space is not None and not space(x, y, ON_MAP), robots, j.vehicle)
+                                      lambda x, y: space is not None and not space(x, y, ON_MAP), robots, j.vehicle, floor=chassis_floor(self.stage, j.vehicle))
                 j.worker.send("scan", pose=pose, hits=[[beam, round(metres, 3), name] for beam, metres, name in hits])
                 sensing.add(j.vehicle)
         except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError, AttributeError) as error:
@@ -1801,8 +1851,13 @@ class WarehouseFmsExtension(omni.ext.IExt):
         except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
             field, unavailable = {}, str(error)
             self.status.text = unavailable
-        self.ops.poll(field, self.zones, unavailable)
+        if not self._halted():  # else the jobs wait as they are: Resume goes on with them, a clock set back to zero ends them
+            self.ops.poll(field, self.zones, unavailable)
         for job in self.ops.jobs.values():
+            if job.state == "Stopped":
+                self.failures[job.vehicle] = job.detail
+            elif job.state == "Moving":
+                self.failures.pop(job.vehicle, None)
             for status in transfers.follow(job, self.timeline.get_current_time()):  # the slide 14 record, one Kit log line per step
                 carb.log_info(f"[warehouse.fms] transfer {job.transfer.label()} {status}")
                 if status == "held":

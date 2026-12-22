@@ -269,6 +269,9 @@ def drive_guided(controller, read_pose, publish, now, check, spin, wall=time.mon
                 spin()
                 continue
             seen, t = wall(), now()
+            if t <= last and stopping is None and command is not None:  # the simulation is paused: nothing moves, so the ramp waits too
+                spin()
+                continue
             command = controller.step(pose, max(t - last, 1e-3), room(controller.ahead(), pose) if room else math.inf)
             last = t
             publish(command.linear, command.angular)

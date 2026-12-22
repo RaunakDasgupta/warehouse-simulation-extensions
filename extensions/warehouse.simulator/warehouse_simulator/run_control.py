@@ -26,27 +26,32 @@ class Chip:
     ok: bool
 
 
-def controls(run: dict[str, Any] | None, setup_ready: bool, starting: bool = False, held: bool = False) -> Controls:
-    """held: the run was started to test robots, so its orders still wait for a press of the same button."""
+def controls(run: dict[str, Any] | None, setup_ready: bool, starting: bool = False, held: bool = False, clock: str = "") -> Controls:
+    """clock: "lost" when the open run's robots are not set up here (Isaac was started again, or its own Stop put them back), "halted" when
+    only Isaac's clock is paused. held: the run was started to test robots, so its orders still wait for a press of the same button."""
     state = run["state"] if run else "stopped"
     open_run = state != "stopped"
     return Controls(
         discover=True,
         initialize=not open_run and setup_ready,
-        start=starting or state in ("ready", "paused") or state == "running" and held or not open_run and setup_ready,
+        start=starting or state in ("ready", "paused") or state == "running" and held or bool(clock) or not open_run and setup_ready,
         pause=state == "running",
         stop=open_run,
         reset=open_run,
-        start_label="Cancel start" if starting else "Resume" if state == "paused" else "Start orders" if state == "running" and held else "Start simulation",
+        start_label="Cancel start" if starting else "Start simulation" if clock == "lost" else "Resume" if state == "paused" or clock == "halted" else "Start orders" if state == "running" and held else "Start simulation",
     )
 
 
-def run_chip(run: dict[str, Any] | None, error: str | None) -> Chip:
+def run_chip(run: dict[str, Any] | None, error: str | None, clock: str = "") -> Chip:
     if error:
         return Chip(f"Run state unavailable: {error}", False)
     if not run:
         return Chip("No run", False)
     head = f"Run {run['runId']}"
+    if clock == "lost":
+        return Chip(f"{head} is still open, but its robots are not set up in this session. Press Start simulation: it closes that run and starts a new one", False)
+    if clock == "halted":
+        return Chip(f"{head}: Isaac's own clock is paused, press Resume", False)
     if run["state"] == "recovery_hold":
         waiting = len(run.get("inFlightMissions", []))
         noun = "mission" if waiting == 1 else "missions"
@@ -93,7 +98,7 @@ def providers_error(missing) -> str | None:
     return "extension not running: " + ", ".join(f"warehouse.{name.lower()}" for name in missing) if missing else None
 
 
-def next_step(run, *, error, setup_ready, synced, active, saved, has_draft, passed, activation, stopped) -> Step:
+def next_step(run, *, error, setup_ready, synced, active, saved, has_draft, passed, activation, stopped, clock="") -> Step:
     """What still stands between this state and a running simulation (deck slides 74-86: author, validate, save, activate). The Simulator
     carries the steps out one by one after a single press of Start. active / saved: the active revision's number and that of a saved,
     validated one; passed: the draft's validation (None: not validated); stopped: the timeline is stopped. The graph is activated after
@@ -107,6 +112,10 @@ def next_step(run, *, error, setup_ready, synced, active, saved, has_draft, pass
         return Step("stop", "the scene has no vehicles or access points (Setup > Assets & points > Open prepared scene)")
     if not synced:
         return Step("wait", "reading the warehouse ledger")
+    if clock == "lost":
+        return Step("close", f"closing run {run['runId']}, which an earlier session left open")
+    if clock == "halted":
+        return Step("play", "letting Isaac's clock run again")
     if active is None and saved is None:
         if not has_draft:
             return Step("load", "loading the authored lanes")
@@ -132,9 +141,9 @@ def next_step(run, *, error, setup_ready, synced, active, saved, has_draft, pass
                 else f"route graph r{activation['number']}: checking clearance")
 
 
-def guide(run, *, error, starting, problem, held) -> tuple[str, str, bool]:
+def guide(run, *, error, starting, problem, held, clock="", holdup=None) -> tuple[str, str, bool]:
     """Setup > Overview: (title, what is going on and what to press, fine), in plain words. starting: the step of a start under way;
-    problem: the message of a button press that failed."""
+    problem: the message of a button press that failed; holdup: (why no robot drives, whether that is normal), from the FMS."""
     state = run["state"] if run else "stopped"
     if starting:
         return "Starting", f"Now {starting}. The other steps follow by themselves.", True
@@ -144,8 +153,12 @@ def guide(run, *, error, starting, problem, held) -> tuple[str, str, bool]:
         return "Needs your attention", problem, False
     if state == "recovery_hold":
         return "Stopped to be safe", run_chip(run, None).label, False
+    if clock:
+        return "The robots stand still", f"{run_chip(run, None, clock).label}.", False
     if state == "paused":
         return "Paused", "Everything stands still. Press Resume to go on.", True
+    if state == "running" and holdup:
+        return ("Running, nobody drives yet" if holdup[1] else "Needs your attention"), holdup[0].rstrip(".") + ("" if holdup[0].endswith("?") else "."), holdup[1]
     if state == "running" and held:
         return "Running: robot tests only", "No orders are served. Test the robots below, or press Start orders to serve the shop's orders.", True
     if state == "running":

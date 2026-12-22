@@ -201,11 +201,13 @@ def _fms():
 
 def _guide(sim):
     """(title, text, fine) of the box at the top of the Overview: what is going on and what to press."""
-    notice = sim._run_notice
+    notice, fms = sim._run_notice, _fms()
     starting = sim._starting is not None
     return sim._run_control.guide(
         sim._run, error=sim._start_error(), starting=(notice.label.removeprefix("Starting: ") if notice else "starting") if starting else None,
-        problem=notice.label if notice is not None and not notice.ok else None, held=getattr(_fms(), "orders_held", False))
+        problem=notice.label if notice is not None and not notice.ok else None, held=getattr(fms, "orders_held", False),
+        clock=sim._clock(),
+        holdup=fms.holdup() if hasattr(fms, "holdup") else None)
 
 
 def _robot_tests():
@@ -429,7 +431,7 @@ def point_panel(sim, stage, port, height):
 def overview_tab(sim, stage):
     sv = sim._setup_view
     counts = sv.summary(stage)
-    chip = sim._run_control.run_chip(sim._run, sim._run_error)
+    chip = sim._run_control.run_chip(sim._run, sim._run_error, sim._clock())
     by_state = {}
     for load in sim._loads:
         by_state[load.get("state")] = by_state.get(load.get("state"), 0) + 1

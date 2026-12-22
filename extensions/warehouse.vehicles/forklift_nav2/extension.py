@@ -1,5 +1,7 @@
 """The Warehouse Vehicles extension: the fleet panel, commissioning and the per-vehicle ROS stacks."""
 
+import os
+
 import carb
 import omni.ext
 import omni.kit.app
@@ -11,6 +13,7 @@ from .coarse_map import coarse_map
 from .fleet_panel import FleetPanel
 from .fleet_roster import roster
 from .fleet_stacks import FleetStacks, motion_for, spec_for
+from .process import ZENOH_CLIENT, router_problem
 
 # Applied while the extension runs and put back on shutdown: light viewport shading for the large scene, and Fabric poses for the renderer.
 SETTINGS = {
@@ -31,6 +34,8 @@ class WarehouseVehiclesExtension(omni.ext.IExt):
     _window = None
 
     def on_startup(self, ext_id):
+        # Isaac's own ROS bridge reads this when it first publishes, on Play: through the router, like every robot process (process.py)
+        os.environ.setdefault("ZENOH_CONFIG_OVERRIDE", ZENOH_CLIENT)
         self._context = omni.usd.get_context()
         self._timeline = omni.timeline.get_timeline_interface()
         settings = carb.settings.get_settings()
@@ -71,6 +76,8 @@ class WarehouseVehiclesExtension(omni.ext.IExt):
         stage = self._context.get_stage()
         if not _is_fleet(stage):
             raise ValueError("Open the fleet scene to start its Nav2 stacks.")
+        if problem := router_problem():
+            raise ValueError(problem)
         specs, problems = [], []
         for row in roster(stage):
             if names is not None and row.name not in names:

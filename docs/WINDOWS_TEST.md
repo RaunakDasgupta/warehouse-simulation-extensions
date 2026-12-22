@@ -299,6 +299,8 @@ cd C:\IsaacSim-ros_workspaces\jazzy_ws
 pixi run zenoh
 ```
 
+Without it no robot hears anything and none moves. **Start simulation** checks for it and says so.
+
 **3. Terminal C, shop API** on port 8001 (8000 is taken on this PC). http://localhost:8001/docs must open.
 
 ```powershell
@@ -380,8 +382,8 @@ a few seconds. More forklift work, in terminal D as set up in step 7:
 & $py -B ledger_cli.py replenish 1
 ```
 
-**11. If you stop halfway.** Finished orders stay finished. Start Isaac again; if the line under the title still shows an open run press
-**Stop**; then **Start simulation**. The vehicles begin at their parking places and the open orders continue. Only a load that was
+**11. If you stop halfway.** Finished orders stay finished. Start Isaac again and press **Start simulation**: it closes the run that was left
+open and starts a new one. The vehicles begin at their parking places and the open orders continue. Only a load that was
 *on* a vehicle (`in_transit` in the WMS tab) does not continue by itself yet. Tell the ledger it was put down at its destination,
 which is `PACKING_IN` or `SHIPPING_IN` for a carton and `OUTBOUND_PALLET` for a pallet (the port the WMS tab shows reserved for it).
 In terminal D as set up in step 7:
@@ -417,6 +419,9 @@ If it fails:
 
 | You see | Do |
 |---|---|
+| The run is running, but no robot moves | Read the box at the top of **Setup > Overview**: it names the reason and what to press. Photograph it, with the **Logs** tab |
+| "The robots stand still" on the Overview | Isaac's own clock was paused or stopped, or Isaac was started again: press the green button there (**Resume** or **Start simulation**) |
+| "no ROS messages reach it" or "The ROS router is not running" | Start terminal A (step 2), then **Stop** and **Start simulation** |
 | A vehicle stays *starting* | Check terminal A is still running. It is restarted once after about 4 minutes, then marked failed |
 | `nav2_mppi_controller` missing in a stack log | `pixi add ros-jazzy-nav2-mppi-controller` in `C:\IsaacSim-ros_workspaces\jazzy_ws`, then restart Isaac |
 | `nav2_collision_monitor is not installed` in a stack log | `pixi add ros-jazzy-nav2-collision-monitor` in the same folder, then restart Isaac. Optional: the AMRs drive without this extra layer |

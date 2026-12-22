@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import queue
 import shutil
+import socket
 import subprocess
 import threading
 
@@ -77,6 +78,18 @@ class _ProcessJob:
 # Every ROS process a client of the local router: on the workstation some direct peer links never formed ("Unable to connect to any
 # locator of scouted peer"), and that pair alone went silent (AGV_01's cmd_vel in dry run 6, AGV_02's planner in run 7).
 ZENOH_CLIENT = 'mode="client";connect/endpoints=["tcp/localhost:7447"]'
+
+
+def router_problem():
+    """Why no ROS message can arrive, or None. Only for the setup this package uses: an operator's own Zenoh or RMW settings are theirs."""
+    if (os.environ.get("ZENOH_CONFIG_OVERRIDE", ZENOH_CLIENT) != ZENOH_CLIENT
+            or os.environ.get("RMW_IMPLEMENTATION", "rmw_zenoh_cpp") != "rmw_zenoh_cpp"):
+        return None
+    try:
+        socket.create_connection(("localhost", 7447), timeout=0.5).close()
+    except OSError:
+        return "The ROS router is not running: open a terminal in the ROS workspace and leave `pixi run zenoh` running (terminal A)"
+    return None
 
 
 class RosProcess:

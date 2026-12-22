@@ -31,6 +31,7 @@ from pxr import Gf, Sdf, Usd, UsdGeom
 
 
 SIM_STEP = 1.0 / 30.0  # simulated seconds per Kit frame
+CLOCK_SECONDS = 2.0  # how long Isaac's clock must stand before an open run counts as paused or stopped from outside: play() takes a few frames
 
 
 def fix_sim_step(dt=SIM_STEP):
@@ -135,6 +136,8 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
 
     _use_draft = False  # the start under way has to put the draft of Setup > Routes in use, not only the lanes that are active
     _overview_elapsed = 0.0
+    _run_started = None  # the run whose robots were set up and set going in this session
+    _clock_stood, _clock_shown = 0.0, ""  # seconds Isaac's clock has stood during an open run; what the header says about it
 
     def on_startup(self, ext_id: str) -> None:
         self._ext_id = ext_id
@@ -410,10 +413,12 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
             if fms is not None:
                 fms.cancel_robot_tests()
             self._run_notice = run_control.Chip("Start cancelled: the steps already done are kept", True)
-        elif (self._run or {}).get("state") == "running" and getattr(fms, "orders_held", False):
+        elif self._clock() == "halted":
+            self._play()
+        elif self._clock() == "" and (self._run or {}).get("state") == "running" and getattr(fms, "orders_held", False):
             fms.orders_held = False
             self._run_notice = run_control.Chip("The orders are being served", True)
-        elif (self._run or {}).get("state") == "paused":
+        elif self._clock() == "" and (self._run or {}).get("state") == "paused":
             self._run_action("start")
         else:
             if fms is not None:
@@ -443,9 +448,11 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         else:
             fms.test_robot(role)
             state = (self._run or {}).get("state", "stopped")
-            if state == "paused":
+            if self._clock() == "halted":
+                self._play()
+            elif state == "paused" and not self._clock():
                 self._run_action("start")
-            elif state != "running" and self._starting is None:
+            elif (state != "running" or self._clock()) and self._starting is None:
                 fms.orders_held = True
                 self._begin_start()
         self._render_run()
@@ -469,7 +476,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
             self._run, error=self._start_error(), setup_ready=self._setup_ready(), synced=self._slots_synced,
             active=active.get("number"), saved=self._saved_lanes(), has_draft=self._draft is not None,
             passed=outcome.passed if outcome is not None and self._draft is not None and outcome.hash == self._draft.hash else None,
-            activation=fms.activation_status() if fms is not None else None, stopped=self._timeline.is_stopped())
+            activation=fms.activation_status() if fms is not None else None, stopped=self._timeline.is_stopped(), clock=self._clock())
         if self._use_draft and step.name != "stop":  # Setup > Routes follows along
             self._route_step = "validate" if step.name in ("validate", "save") else "revision"
         if step.name == "wait" or step.name == "rewind" and step.name in self._starting:
@@ -496,6 +503,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
                 fms.request_activation(self._saved_lanes())
             else:
                 {"load": self._load_route_draft, "validate": self._validate_route, "save": self._save_route,
+                 "close": self._close_run, "play": self._play,
                  "rewind": self._timeline.stop}[step.name]()
         except (ValueError, RuntimeError, OSError) as error:
             self._starting, self._use_draft = None, False
@@ -632,7 +640,34 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
             return action, self._wms.create_run(manifest, scene)
         return action, self._wms.run_action("stop" if action == "reset" else action)
 
+    def _clock(self) -> str:
+        """Whether the open run can move anybody: "lost" when its robots are not set up here (Isaac was started again, or its own Stop put
+        them back at their places), "halted" when Isaac's clock is paused although the run is running, else ""."""
+        state = (self._run or {}).get("state")
+        if state not in ("running", "paused"):
+            return ""
+        if self._run["runId"] != self._run_started:
+            return "lost"
+        if self._clock_stood < CLOCK_SECONDS:
+            return ""
+        return "lost" if self._timeline.is_stopped() else "halted" if state == "running" else ""
+
+    def _play(self) -> None:
+        if not fix_sim_step():
+            carb.log_warn("[warehouse.simulator] fixed simulation step unavailable; slow frames can jump simulation time")
+        self._clock_stood = 0.0
+        self._timeline.play()
+
+    def _close_run(self) -> None:
+        """A step of Start: end the run an earlier session left open. Not the Stop button, which would end this start as well."""
+        self._run_pending = "stop"
+        self._run_future = self._executor.submit(self._call_run_api, "stop")
+
     def _poll_run(self, dt: float) -> None:
+        self._clock_stood = 0.0 if self._timeline.is_playing() else self._clock_stood + dt
+        if self._clock() != self._clock_shown:
+            self._clock_shown = self._clock()
+            self._render_run()
         self._run_elapsed += dt
         future = self._run_future
         if future is not None:
@@ -669,9 +704,8 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         # Simulation time follows the run: it plays only while the run is running.
         state = (self._run or {}).get("state")
         if action == "start" and state == "running":
-            if not fix_sim_step():
-                carb.log_warn("[warehouse.simulator] fixed simulation step unavailable; slow frames can jump simulation time")
-            self._timeline.play()
+            self._run_started = self._run["runId"]
+            self._play()
         elif state in ("paused", "recovery_hold", "stopped", None) and self._timeline.is_playing():
             self._timeline.pause()
 
@@ -679,7 +713,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         if not getattr(self, "_fleet_scene", False) or not hasattr(self, "_run_label"):
             return
         enabled = run_control.controls(self._run, self._setup_ready(), self._starting is not None,
-                                       getattr(self._fms_page(), "orders_held", False))
+                                       getattr(self._fms_page(), "orders_held", False), self._clock())
         self._initialize_button.enabled = enabled.initialize
         self._start_button.enabled = enabled.start
         self._start_button.text = enabled.start_label
@@ -687,7 +721,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         self._stop_button.enabled = enabled.stop
         self._reset_run_button.enabled = enabled.reset
         error = self._run_error or (None if self._api_url() else "storefront API URL is not set")
-        chip = run_control.run_chip(self._run, error)
+        chip = run_control.run_chip(self._run, error, self._clock())
         notice = self._run_notice
         text = f"{chip.label}   |   {notice.label}" if notice else chip.label  # the run state comes first: a long notice must not push it off the line
         ok = notice.ok and chip.ok if notice else chip.ok
