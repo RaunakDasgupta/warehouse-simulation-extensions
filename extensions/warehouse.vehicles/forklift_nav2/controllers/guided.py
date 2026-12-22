@@ -113,6 +113,10 @@ class GuidedController:
         """Ramp to a standstill; the command reports `stopped` once the speed is zero (the lifecycle's motion-stop confirmation)."""
         self.stopping = True
 
+    def ahead(self):
+        """The points still to drive in the current direction (up to the next cusp)."""
+        return self.pieces[self.current].points[self.index or 0:]
+
     def _nearest(self, piece, x, y):
         if self.index is None:  # first look: the whole piece
             candidates = range(len(piece.points))
@@ -124,7 +128,8 @@ class GuidedController:
         self.index = min(candidates, key=lambda i: (piece.points[i][0] - x) ** 2 + (piece.points[i][1] - y) ** 2)
         return self.index
 
-    def step(self, pose, dt):
+    def step(self, pose, dt, clear=math.inf):
+        """`clear`: metres it may drive before an obstacle; it brakes to a stand there and drives on once there is room (TR-16: AGVs wait)."""
         if self.finished:
             return self.finished
         x, y, theta = pose
@@ -157,11 +162,13 @@ class GuidedController:
             if self.current + 1 == len(self.pieces):
                 dd, docking = self.limits.dock_distance, self.limits.docking_speed
                 target = min(target, docking if final_left <= dd else math.sqrt(docking ** 2 + 2 * brake * (final_left - dd)))
+            target = min(target, math.sqrt(2 * brake * max(clear, 0.0)))
+        waiting = target <= 0.0 and not self.stopping and left > END_TOLERANCE  # for an obstacle: not the end of a piece
         self.speed = max(self.speed - self.limits.accel * dt, min(self.speed + self.limits.accel * dt, target))
         sign = -1.0 if self.gear == "reverse" else 1.0
         # the vehicle turns the same way whichever way it drives: in reverse the curvature is about the direction of travel
         command = Command(sign * self.speed, self.speed * curvature, self.gear, cross, progress, final_left)
-        if self.speed > 0.0 or target > 0.0:
+        if self.speed > 0.0 or target > 0.0 or waiting:
             return command
         if self.stopping:
             self.finished = Command(0.0, 0.0, self.gear, cross, progress, final_left, True, "stopped")

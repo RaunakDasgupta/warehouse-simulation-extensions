@@ -392,6 +392,97 @@
    "validationStatus": "to_validate",
    "phase": "1",
    "slide": "V8 16"
+  },
+  {
+   "name": "obstacles.scan_rate",
+   "unit": "Hz",
+   "baseline": 10,
+   "range": null,
+   "basis": "assumption",
+   "confidence": null,
+   "owner": null,
+   "validationStatus": "to_validate",
+   "phase": "1",
+   "slide": "arch 70",
+   "note": "Scan rate in simulation time."
+  },
+  {
+   "name": "obstacles.scan_timeout",
+   "unit": "s",
+   "baseline": 1.0,
+   "range": null,
+   "basis": "assumption",
+   "confidence": null,
+   "owner": null,
+   "validationStatus": "to_validate",
+   "phase": "1",
+   "slide": "arch 57",
+   "note": "Stale scan data stops the vehicle; the value is a commissioning choice."
+  },
+  {
+   "name": "obstacles.stop_distance",
+   "unit": "m",
+   "baseline": 1.0,
+   "range": null,
+   "basis": "assumption",
+   "confidence": null,
+   "owner": null,
+   "validationStatus": "to_validate",
+   "phase": "1",
+   "slide": "arch 109",
+   "note": "Room left between the loaded vehicle and an obstacle; the slide names the parameter, the value is a commissioning choice."
+  },
+  {
+   "name": "obstacles.slowdown_distance",
+   "unit": "m",
+   "baseline": 4.0,
+   "range": null,
+   "basis": "assumption",
+   "confidence": null,
+   "owner": null,
+   "validationStatus": "to_validate",
+   "phase": "1",
+   "slide": "arch 109",
+   "note": "From here an AMR drives at obstacles.slowdown_speed; an AGV brakes along its own stopping curve. Commissioning choice."
+  },
+  {
+   "name": "obstacles.slowdown_speed",
+   "unit": "m/s",
+   "baseline": 0.5,
+   "range": null,
+   "basis": "assumption",
+   "confidence": null,
+   "owner": null,
+   "validationStatus": "to_validate",
+   "phase": "1",
+   "slide": "arch 109",
+   "note": "Commissioning choice."
+  },
+  {
+   "name": "obstacles.clear_time",
+   "unit": "s",
+   "baseline": 1.0,
+   "range": null,
+   "basis": "assumption",
+   "confidence": null,
+   "owner": null,
+   "validationStatus": "to_validate",
+   "phase": "1",
+   "slide": "arch 36",
+   "note": "How long the way must stay clear before the vehicle drives on. Commissioning choice."
+  },
+  {
+   "name": "obstacles.blocked_timeout",
+   "unit": "s",
+   "baseline": 10.0,
+   "range": null,
+   "basis": "assumption",
+   "confidence": null,
+   "owner": null,
+   "validationStatus": "to_validate",
+   "phase": "1",
+   "slide": "arch 110",
+   "note": "After this an AMR looks for a way round inside its lanes. Commissioning choice."
   }
  ]
 }

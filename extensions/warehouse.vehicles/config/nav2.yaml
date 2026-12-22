@@ -29,6 +29,9 @@ controller_server:
     enable_stamped_cmd_vel: false
     controller_frequency: 10.0
     costmap_update_timeout: 10.0  # sim s; the controller aborts (error 107) on an older local costmap, and the stacks are slow to start
+    # Close to an obstacle every path MPPI samples may run into it. It then stops and samples again from standstill; at 0 (the default) the
+    # first such cycle ended the drive with error 106 and interlocked the fleet (Gazebo, 2026-12-22)
+    failure_tolerance: 5.0
     controller_plugins: [FollowPath]
     goal_checker_plugins: [goal_checker, cusp_checker]
     progress_checker_plugins: [progress_checker]
@@ -100,9 +103,22 @@ local_costmap:
       resolution: 0.05
       robot_radius: 0.0
       footprint_padding: 0.15
-      # Inflation only. No obstacle sensor feeds this costmap, and the static layer waits for the map over a transient-local topic, which is
-      # not reliably delivered while the machine is busy; the controller aborts until the costmap is current.
-      plugins: [inflation_layer]
+      # No static layer: it waits for the map over a transient-local topic, which is not reliably delivered while the machine is busy; the
+      # controller aborts until the costmap is current.
+      plugins: [obstacle_layer, inflation_layer]
+      obstacle_layer:  # what the vehicle's scan sees that is not on the map, other vehicles included (architecture slide 57)
+        plugin: nav2_costmap_2d::ObstacleLayer
+        observation_sources: scan
+        scan:
+          topic: scan
+          data_type: LaserScan
+          marking: true
+          clearing: true
+          inf_is_valid: true  # a ray that hits nothing clears what stood there
+          min_obstacle_height: -1.0
+          max_obstacle_height: 2.0
+          obstacle_max_range: 9.5
+          raytrace_max_range: 9.9
       inflation_layer:
         plugin: nav2_costmap_2d::InflationLayer
         inflation_radius: 0.0
@@ -118,7 +134,20 @@ global_costmap:
       track_unknown_space: true
       robot_radius: 0.0
       footprint_padding: 0.15
-      plugins: [static_layer, inflation_layer]
+      plugins: [static_layer, obstacle_layer, inflation_layer]
+      obstacle_layer:  # what the vehicle's scan sees that is not on the map, other vehicles included (architecture slide 57)
+        plugin: nav2_costmap_2d::ObstacleLayer
+        observation_sources: scan
+        scan:
+          topic: scan
+          data_type: LaserScan
+          marking: true
+          clearing: true
+          inf_is_valid: true  # a ray that hits nothing clears what stood there
+          min_obstacle_height: -1.0
+          max_obstacle_height: 2.0
+          obstacle_max_range: 9.5
+          raytrace_max_range: 9.9
       static_layer:
         plugin: nav2_costmap_2d::StaticLayer
         map_subscribe_transient_local: true

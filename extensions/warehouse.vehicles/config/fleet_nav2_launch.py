@@ -75,6 +75,8 @@ def parameter_rewrites(vehicle, map_yaml, radius, speed=1.5, accel=None):
         "global_costmap.global_costmap" + ROS + "robot_base_frame": base,
         # the stacks plan on a coarser copy of the map; the planner configures before the map arrives, so it must already know its resolution
         "global_costmap.global_costmap" + ROS + "resolution": str(map_resolution(map_yaml)),
+        # absolute: inside a costmap a relative topic would belong to the costmap's own namespace
+        **{f"{costmap}.{costmap}{ROS}obstacle_layer.scan.topic": f"/{vehicle}/scan" for costmap in ("local_costmap", "global_costmap")},
         f"controller_server{ROS}FollowPath.vx_max": str(speed),
         f"controller_server{ROS}FollowPath.vx_min": str(-min(speed, REVERSE_SPEED)),
         # acceleration from the parameter baseline (V8 slide 16); braking (ax_min) is not on the slide and stays as configured

@@ -70,7 +70,7 @@ dry runs on the agreed hardware (`docs/WINDOWS_TEST.md`). Numeric tolerances and
 | Test | Status |
 |---|---|
 | Empty and loaded motion | Built: loaded radius per vehicle and permitted lanes for AMRs; forklifts plan freely (Smac Hybrid, 2.0 m turning radius) |
-| Obstacles and restricted zones | Partly built: no ungranted zone entry (interlock). Obstacle reaction is not built: no obstacle layer, and lidar is disabled on 6.0.1 (W2.2, needs the owner's go-ahead) |
+| Obstacles and restricted zones | Built, tested in Gazebo, not in Isaac: no ungranted zone entry (interlock); a vehicle stops for objects and other vehicles, waits with the reason shown and goes on by itself (`forklift_nav2/obstacles.py`, ray casts in place of the disabled lidar) |
 | Dock, transfer and depart | Built: arrival, then ledger confirmation, the same load ID; zone released after full clearance |
 | Localization, communications and restart | Partly built: controlled hold on interlock, stale epochs fenced. Localization and communication loss are not simulated |
 | Retries and competing controllers | Built: one worker and scoped controls per vehicle; ledger effects make a repeated pickup or delivery change nothing |
@@ -153,7 +153,7 @@ stock, slots, loads and transports (owner, 2026-12-11).
 | TR-10 Separation | Partly built | no overtaking within a grant; following distance is the cell margin |
 | TR-11 Active grants, TR-12 Fair queues, TR-13 Holding positions, TR-14 Full clearance, TR-17 Receiving capacity, TR-18 Transfer evidence, TR-21 Uncertain state | Built | FMS and ledger |
 | TR-15 Mixed fleet | Built | one traffic authority; AMRs on permitted lanes, forklifts plan freely inside their grants |
-| TR-16 Obstacles | Not built | no Nav2 obstacle layer (W2.2, waiting for the owner) |
+| TR-16 Obstacles | Partly built | AGVs stop and wait; AMRs also go round inside their own lanes with a new grant. Missing: an approved alternative route for a lasting obstacle (RB.9), Nav2's Collision Monitor as extra stop layer (package not installed) |
 | TR-19 Load ownership | Partly built | kept through faults and retries; a carried load is not continued after a restart (L.2, L.3) |
 | TR-20 Energy | Partly built | 30% dispatch floor; no charger reservation |
 | TR-22 Reversing | Built | reversing allowed per vehicle (owner, 2026-12-11) |

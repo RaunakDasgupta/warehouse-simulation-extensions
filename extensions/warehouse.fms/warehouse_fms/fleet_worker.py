@@ -52,6 +52,7 @@ class Commands:
         # A long-lived worker serves many jobs, so a cancel belongs to the job whose plan it follows, not to the process.
         self.plan_seq = self.job_seq = 0
         self.cancelled_seq = -1
+        self.scan = None  # the newest obstacle scan; not a command, so it never waits in the queue
 
     def stop(self, reason):
         self.reason = reason
@@ -63,8 +64,11 @@ class Commands:
                 for line in stream:
                     command = json.loads(line)
                     if not isinstance(command, dict) or command.get("command") not in (
-                            "plan", "grant", "replan", "cancel"):
+                            "plan", "grant", "replan", "cancel", "scan"):
                         raise ValueError("invalid worker command")
+                    if command["command"] == "scan":
+                        self.scan = command
+                        continue
                     if command["command"] == "cancel":
                         self.cancelled_seq = self.plan_seq
                         continue
@@ -165,6 +169,10 @@ class Overrun(RuntimeError):
     """The vehicle drove much further than the piece it was given: it is circling or rocking around a point it cannot reach."""
 
 
+class Blocked(RuntimeError):
+    """Something stands in the way: Nav2's goal is cancelled, and the leg goes on once the way is free (TR-16)."""
+
+
 def overrun_watch(pose, length):
     """Call repeatedly while driving a piece of `length` metres; raises Overrun past 1.5x that plus 1 m. Nav2's progress checker does
     not see this: a forklift orbiting a point inside its turning circle keeps moving."""
@@ -212,10 +220,12 @@ def guided_controller():
     return vehicle_controllers("guided")
 
 
-def drive_guided(controller, read_pose, publish, now, check, spin, wall=time.monotonic, pose_timeout=CALL_SECONDS, on_stop=None):
+def drive_guided(controller, read_pose, publish, now, check, spin, wall=time.monotonic, pose_timeout=CALL_SECONDS, on_stop=None,
+                 room=None):
     """Run the guided controller to the end of its path. read_pose() -> (x, y, yaw) or None; publish(linear, angular); now() -> sim
     seconds; check() raises when the FMS cancels or the worker stops: the vehicle then ramps to a standstill before the error is raised
-    again (a stop request is not a stopped confirmation). Whatever happens, the last command sent is zero."""
+    again (a stop request is not a stopped confirmation). Whatever happens, the last command sent is zero.
+    room(points, pose) -> metres free of obstacles along the points still ahead."""
     stopping, last, command, seen = None, now(), None, wall()
     try:
         while True:
@@ -234,7 +244,7 @@ def drive_guided(controller, read_pose, publish, now, check, spin, wall=time.mon
                 spin()
                 continue
             seen, t = wall(), now()
-            command = controller.step(pose, max(t - last, 1e-3))
+            command = controller.step(pose, max(t - last, 1e-3), room(controller.ahead(), pose) if room else math.inf)
             last = t
             publish(command.linear, command.angular)
             if command.done:
@@ -264,10 +274,58 @@ class Navigation:
             (ComputePathToPose, "compute_path_to_pose"), (FollowPath, "follow_path"))}
         self.active = set()  # Nav2 servers seen ACTIVE; they stay so for the stack's life
         self.speed_limit = None
+        self.leg_limit = self.slowed = None  # the speed limit of this leg, and whether an obstacle has lowered it
+        self.scan = self.scanned = self.laser = None  # (when, obstacle points in the map frame), the message it came from, its publisher
 
     def spin(self, seconds):
         import rclpy
         rclpy.spin_once(self.node, timeout_sec=seconds)
+        self.sense()
+
+    def now(self):
+        return self.node.get_clock().now().nanoseconds * 1e-9
+
+    def sense(self):
+        """Take in the newest obstacle scan from Kit and pass it on to this AMR's Nav2 costmaps as `scan` (architecture slide 57)."""
+        message = self.commands.scan
+        if message is None or message is self.scanned:
+            return
+        self.scanned = message
+        obstacles = vehicles_module("obstacles")
+        self.scan = self.now(), obstacles.points(message["pose"], message["hits"])
+        if self.ns.startswith("agv"):
+            return
+        from rclpy.qos import qos_profile_sensor_data
+        from rclpy.time import Time
+        from sensor_msgs.msg import LaserScan
+        from tf2_ros import TransformException
+
+        if self.laser is None:
+            self.laser = self.node.create_publisher(LaserScan, "scan", qos_profile_sensor_data)
+        try:
+            stamp = self.tf.lookup_transform("map", self.base, Time()).header.stamp  # the costmaps can place it at once
+        except TransformException:
+            return
+        ranges = obstacles.laser_ranges(message["hits"])
+        step = math.tau / len(ranges)
+        first = -(obstacles.LASER_PER_BEAM - 1) / 2 * step  # the fine rays lie around the beam they repeat
+        scan = LaserScan(angle_min=first, angle_max=first + step * (len(ranges) - 1), angle_increment=step, range_min=0.0,
+                         range_max=obstacles.RANGE, ranges=ranges)
+        scan.header.frame_id, scan.header.stamp = self.base, stamp
+        self.laser.publish(scan)
+
+    def room(self, watch, points, at=None):
+        """Metres this vehicle may drive along `points` before an obstacle (Watch.free)."""
+        when, seen = self.scan or (-math.inf, [])
+        now = self.now()
+        return watch.free(points, self.here(points, at), seen, now - when, now)
+
+    def open(self, watch, points):
+        return watch.open(points, self.here(points), self.scan[1] if self.scan else [])
+
+    def here(self, points, at=None):
+        pose = at or self.pose()
+        return tuple((pose or (self.scanned or {}).get("pose") or points[0])[:2])
 
     def wait(self, predicate, seconds, label, interruptible=True):
         end = time.monotonic() + seconds
@@ -544,10 +602,25 @@ class Navigation:
         if self.speed_limit is None:
             self.speed_limit = self.node.create_publisher(SpeedLimit, "speed_limit", 10)
         self.wait(self.speed_limit.get_subscription_count, DISCOVERY_SECONDS, "controller_server speed_limit")
+        self.leg_limit = None
+        if loaded is None:  # test motion: no limit but the one an obstacle asks for
+            self.slow(False)
+            return
+        self.slowed = False
         baseline = vehicles_module("baseline")
         role = VEHICLE_ROLES[self.ns.upper()]
         share = baseline.values()[f"motion.{baseline.robot_class(role)}.speed_loaded"] / baseline.motion(role)["speed"]
-        self.speed_limit.publish(SpeedLimit(percentage=True, speed_limit=100.0 * share if loaded else 0.0))
+        self.leg_limit = SpeedLimit(percentage=True, speed_limit=100.0 * share if loaded else 0.0)
+        self.speed_limit.publish(self.leg_limit)
+
+    def slow(self, on, speed=0.0):
+        """Drive at `speed` near an obstacle, then at this leg's own limit again."""
+        from nav2_msgs.msg import SpeedLimit
+
+        if on != self.slowed:
+            self.slowed = on
+            self.speed_limit.publish(SpeedLimit(percentage=False, speed_limit=speed) if on
+                                     else self.leg_limit or SpeedLimit(percentage=True, speed_limit=0.0))
 
     def authored(self, route, goal):
         """Follow the FMS's authored route instead of asking Nav2 to plan one. Same checks as a planned path."""
@@ -609,7 +682,7 @@ class Navigation:
         except TimeoutError:
             return False
 
-    def guide(self, points, goal, loaded, test=False, on_stop=None):
+    def guide(self, points, goal, loaded, test=False, on_stop=None, watch=None):
         """Drive a granted pallet leg with the guided controller (RB.4): Twist on cmd_vel, no Nav2."""
         from geometry_msgs.msg import Twist
 
@@ -635,14 +708,40 @@ class Navigation:
 
         print(f"guided {sum(piece_lengths(points)):.1f} m, {'loaded' if loaded else 'empty'}", file=sys.stderr, flush=True)
         drive_guided(controller, read_pose, publish, lambda: clock.now().nanoseconds * 1e-9, self.commands.check,
-                     lambda: self.spin(0.02), on_stop=on_stop)
+                     lambda: self.spin(0.02), on_stop=on_stop, room=watch and (lambda ahead, pose: self.room(watch, ahead, pose)))
         measured = self.wait(self.standstill(), DISCOVERY_SECONDS, "post-result standstill")
         q = goal["orientation"]
         if not near_pose(measured, (*goal["position"], 2 * math.atan2(q[2], q[3])), XY_TOLERANCE, YAW_TOLERANCE):
             raise RuntimeError("post-result map TF outside XY/heading tolerance")
 
-    def follow(self, path, goal, offer=None):
-        """Drive a granted path. `offer(points)` asks the FMS for a path planned again on the way: True once granted, False to plan another."""
+    def hold(self, rest, goal, watch, around):
+        """Stand until the way along `rest` is free, and return the path to go on with. When it stays blocked, Nav2 plans a way round:
+        its map ends at this vehicle's own lanes, and `around(points)` has the FMS grant it before it is driven (TR-15, TR-16)."""
+        def xy(path):
+            return [(p.pose.position.x, p.pose.position.y) for p in path.poses]
+
+        asked, retry = False, self.now() + watch.limits.blocked_timeout
+        while True:
+            self.commands.check()
+            self.spin(0.1)
+            if self.room(watch, xy(rest)) > 0.0:
+                if not asked or around([list(p) for p in xy(rest)]):  # after a refused way round the FMS waits for a path to grant
+                    return rest
+            elif around and self.now() >= retry:
+                fresh = self.again(goal, self.node.get_clock())
+                # near the granted path: a way round the obstacle, not another route or back along a one-way lane (slide 36)
+                if fresh and stays_near(xy(fresh), xy(rest), REPLAN_CORRIDOR_METRES) and self.open(watch, xy(fresh)):
+                    q = fresh.poses[-1].pose.orientation
+                    q.x, q.y, q.z, q.w = map(float, goal["orientation"])
+                    asked = True
+                    if around([list(p) for p in xy(fresh)]):
+                        watch.clear()
+                        return fresh
+                retry = self.now() + watch.limits.blocked_timeout
+
+    def follow(self, path, goal, offer=None, watch=None, around=None):
+        """Drive a granted path. `offer(points)` asks the FMS for a path planned again on the way: True once granted, False to plan another.
+        `watch` (obstacles.Watch) slows and stops it for obstacles; `around` is the offer for a way round one that stays."""
         from nav2_msgs.action import FollowPath
 
         self.wait(self.clients[FollowPath].server_is_ready, DISCOVERY_SECONDS, "follow_path server")
@@ -680,8 +779,29 @@ class Navigation:
             (ax, ay), (bx, by) = xy(request.path)[0], xy(request.path)[-1]
             print(f"drive {sum(piece_lengths(xy(request.path))):.1f} m ({ax:.1f}, {ay:.1f}) -> ({bx:.1f}, {by:.1f}), "
                   f"{len(pieces) - 1} more after it, {replans} replans left", file=sys.stderr, flush=True)
+            overrun, piece, passed = overrun_watch(self.pose, sum(piece_lengths(xy(request.path)))), xy(request.path), 0
+
+            def look():
+                nonlocal passed
+                overrun()
+                if watch is None:
+                    return
+                at = self.here(piece)
+                passed = min(range(passed, min(passed + 40, len(piece))), key=lambda i: math.dist(piece[i], at))  # forward only
+                room = self.room(watch, piece[passed:], at)
+                if room <= 0.0:
+                    raise Blocked(watch.blocked)
+                self.slow(room < watch.limits.slowdown_distance - watch.limits.stop_distance, watch.limits.slowdown_speed)
+
             try:
-                self.execute(FollowPath, "follow_path", request, 900, overrun_watch(self.pose, sum(piece_lengths(xy(request.path)))))
+                if watch:
+                    look()
+                self.execute(FollowPath, "follow_path", request, 900, look)
+            except Blocked as error:
+                print(f"drive stopped for {error}", file=sys.stderr, flush=True)
+                left = type(path)(header=path.header, poses=path.poses[min(passed, len(path.poses) - 2):])
+                path = self.hold(left, goal, watch, around)
+                continue
             except RuntimeError as error:  # 105: no progress
                 if not replans or not (isinstance(error, Overrun) or "status=6 error=105" in str(error)):
                     raise
@@ -712,7 +832,7 @@ class Navigation:
             raise RuntimeError("post-result map TF outside XY/heading tolerance")
 
 
-def guided_leg(nav, command_id, emit, offer, points, goal, loaded, test):
+def guided_leg(nav, command_id, emit, offer, points, goal, loaded, test, watch=None):
     """One pallet leg as one vehicle command (architecture slide 35), each state change reported to the FMS. Raises what stopped it."""
     lifecycle = vehicle_controllers("lifecycle")
     vehicle = lifecycle.VehicleCommands(nav.ns)
@@ -738,7 +858,7 @@ def guided_leg(nav, command_id, emit, offer, points, goal, loaded, test):
         while not offer([list(p) for p in points]):
             pass
         tell(vehicle.start(command_id))
-        nav.guide(points, goal, loaded=loaded, test=test, on_stop=stopping)
+        nav.guide(points, goal, loaded=loaded, test=test, on_stop=stopping, **({"watch": watch} if watch else {}))
     except InterruptedError as error:
         standing = command.state != "stopping" or nav.stopped()  # before its grant it never moved
         if command.state == "stopping" and standing:
@@ -751,7 +871,9 @@ def guided_leg(nav, command_id, emit, offer, points, goal, loaded, test):
     end("succeeded")
 
 
-def mission(nav, goals, commands, emit, routes=None, guided=False, test=False):
+def mission(nav, goals, commands, emit, routes=None, guided=False, test=False, watch=None):
+    if watch:  # it does not move before it can see
+        nav.wait(lambda: nav.scan and nav.now() - nav.scan[0] <= watch.limits.scan_timeout, DISCOVERY_SECONDS, "an obstacle scan")
     for index, goal in enumerate(goals):
         def offer(points):
             commands.check()
@@ -760,7 +882,7 @@ def mission(nav, goals, commands, emit, routes=None, guided=False, test=False):
             return commands.receive(("grant", "replan"), GRANT_TIMEOUT, offered_at=offered_at, spin=nav.spin)["command"] == "grant"
 
         if guided:  # a pallet AGV drives its leg exactly as the FMS laid it out (RB.4); index 1 carries the load
-            guided_leg(nav, f"{commands.job_seq}-{index}", emit, offer, [tuple(p) for p in routes[index]], goal, index == 1, test)
+            guided_leg(nav, f"{commands.job_seq}-{index}", emit, offer, [tuple(p) for p in routes[index]], goal, index == 1, test, watch)
             commands.check()
             emit(event="arrived", index=index)
             continue
@@ -770,7 +892,9 @@ def mission(nav, goals, commands, emit, routes=None, guided=False, test=False):
                 break
         if not test:
             nav.limit_speed(loaded=index == 1)
-        nav.follow(path, goal, None if routes else offer)
+        elif watch:
+            nav.limit_speed(None)
+        nav.follow(path, goal, None if routes else offer, **({"watch": watch, "around": offer} if watch else {}))
         commands.check()
         emit(event="arrived", index=index)
 
@@ -829,7 +953,11 @@ def serve(vehicle, commands, emit):
                 if radius is not None and radius != verified and not guided:  # the radius check reads the Nav2 costmap
                     nav.verify_radius(radius)
                     verified = radius
-                mission(nav, goals, commands, emit, routes, guided, validate_test_motion(request))
+                watch = None
+                if request.get("obstacles") and radius is not None:
+                    obstacles = vehicles_module("obstacles")
+                    watch = obstacles.Watch(obstacles.Limits.from_baseline(), radius, emit)
+                mission(nav, goals, commands, emit, routes, guided, validate_test_motion(request), **({"watch": watch} if watch else {}))
                 commands.check(allow_pending=True)
                 emit(event="done")
             except GoalShutdownError:

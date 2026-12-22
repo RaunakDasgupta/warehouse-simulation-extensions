@@ -143,3 +143,38 @@ Open: (1) replacing an active route revision by one that moves a lane waits as l
 footprint clear"). Lanes E024 and E059 end at AMR_03's and AMR_01's own places, so on a database with an older active revision the switch waits for
 ever; a first activation, and the dry run's scratch database, are not affected. Owner to decide whether an idle vehicle parked at its own unchanged
 place may count as clear. (2) The Isaac run (sorter → buffer → D5, empty trolley back).
+
+## Obstacle detection: vehicles see objects and each other (2026-12-22, code done; Isaac run open)
+
+Asked for by the owner: "whatever the deck dictates". Rules used: TR-16 (AGVs wait, AMRs avoid only within permitted constraints), architecture
+slides 36 (wait with a clear reason; one-way rules hold), 57 (scan at 10 Hz, obstacle layers, stale data stops), 32 (unaffected vehicles go on),
+109 and 110 (editable distances and timeout).
+
+| What | Before | Now |
+|---|---|---|
+| Seeing | Nothing: the scene's lidar crashes Isaac 6.0.1 and is off | PhysX ray casts from each vehicle with a job: 180 rays, 10 m, two heights, 10 times a second. What is on the map is left out. The other vehicles always count, at their loaded size, even without a collision shape |
+| Pallet AGV | Drove its path whatever stood there | Brakes on its stopping curve, stands 1 m before the obstacle, drives on once the way has been clear for 1 s |
+| Carton and trolley AMR | The same | Slows to 0.5 m/s from 4 m, stands at 1 m. After 10 s it plans a way round: inside its own lanes, at most 3 m from the granted path, and only with a new grant. Otherwise it waits |
+| Nav2 costmaps | Map and inflation only | Also an obstacle layer on `/<vehicle>/scan`, local and global |
+| No scan for 1 s | – | The vehicle stops ("no obstacle scan") |
+| Another vehicle in a reserved corridor | The whole fleet was interlocked | The vehicle that sees it stops; the others go on. Without a scan the old interlock still applies. Leaving one's own corridor is still an interlock |
+| Operator | – | The job says "Stopped for AMR_03; drives on when the way is clear", and the Logs tab keeps it |
+| Settings | – | `obstacles.*` in `parameters_v8.json` (all marked as assumptions to validate); on/off: `exts."warehouse.vehicles".obstacleDetection` |
+
+Checked in Gazebo, not in Isaac: one carton and one pallet order with five obstacles (933 s, no fault, both delivered, all vehicles home).
+
+| Obstacle | Vehicle | What it did | Smallest gap |
+|---|---|---|---|
+| Box, 25 s | AMR_02 | Stopped, went on | 0.94 m |
+| AMR_01 in the lane, 40 s | AMR_02 | Stopped, went on | 0.96 m |
+| Box, 25 s | AGV_02 | Stopped, went on | 1.17 m |
+| AMR_03 in the lane, 25 s | AGV_02 | Stopped, went on | 1.15 m |
+| Box beside the middle of the lane, for good | AMR_02 | Stopped 10 s, went round | 0.50 m |
+
+Earlier runs led to two changes: Nav2's `failure_tolerance` was 0, so its first cycle without a free path ended the drive and interlocked the fleet
+(now 5 s); and a "way round" was once a 174 m loop back along the lane (now at most 3 m from the path).
+
+Known limits: the real PhysX ray cast has not run yet, as the Mac has only a stand-in. Loads standing on the floor have no collision shape and are not
+seen. A box in the middle of a 4 m lane leaves no room to pass, so the AMR waits until it is gone; another approved route is RB.9. Nav2's Collision
+Monitor (slide 57's extra stop layer) needs a package that is not installed on the Mac or, as far as known, the workstation.
+Open: the owner's word on installing that package; the Isaac check (`WINDOWS_TEST.md`, level 5).

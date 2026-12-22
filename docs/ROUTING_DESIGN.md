@@ -24,7 +24,7 @@ So the split the user asked for matches the frozen design: **AGVs never improvis
   sends the polyline to Nav2 `FollowPath` (`fleet_worker.authored`); without one Nav2 plans freely (`planner_id="GridBased"`).
 - Nav2 per vehicle (`extensions/warehouse.vehicles/config/fleet_nav2_launch.py`): AMRs only: planner `GridBased` = Smac 2D,
   controller MPPI DiffDrive (`config/nav2.yaml`). Pallet AGVs drive guided legs without Nav2 since 2026-12-22 (RB.4). Local costmap has only an
-  inflation layer (no obstacle layer: lidar is off); map → odom is a static transform (ground-truth pose, no AMCL).
+  inflation layer plus, on AMRs since 2026-12-22, an obstacle layer on `scan` (ray casts from Kit; the lidar itself is off); map → odom is a static transform (ground-truth pose, no AMCL).
 - `fleet_traffic.py`: capacity-one grants on the actual path corridor (0.5 m cells, radius + 0.6 m tracking margin).
 
 ## 3. Nav2 findings that matter (checked 2026-12-10)
@@ -106,7 +106,8 @@ Two layers:
   obstacles) instead of RPP for AMRs, because it handles moving obstacles smoothly while staying close to the path.
 - Keep the AMR inside permitted space: a **keepout filter mask** generated from the route revision (lanes buffered by their
   width are free, everything else keepout), plus the FMS corridor-breach interlock that already exists.
-- See other robots: until the lidar works, publish every other vehicle's live footprint (from the FMS live field) as a
+- Done differently on 2026-12-22 (`REBUILD_LOG.md`, "Obstacle detection"): one scan per vehicle holds the other vehicles and loose objects.
+  First idea, not built: until the lidar works, publish every other vehicle's live footprint (from the FMS live field) as a
   `PointCloud2` per stack and add an obstacle layer that reads it. When the lidar works, add the scan as a second source.
 - Trolley AMR: footprint polygon of the trolley (not `robot_radius`), Smac Lattice control set if a free-plan fallback is needed.
 - Collision Monitor: `slowdown` and `stop` polygons on the fleet-pose source and, later, the scan.

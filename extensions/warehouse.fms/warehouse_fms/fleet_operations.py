@@ -57,6 +57,8 @@ class FleetOperations:
         self.traffic = FleetTraffic()
         self.jobs = {}
         self.workers = {}  # vehicle -> its long-lived worker (idle between jobs)
+        self.detection = False  # vehicles watch for obstacles (warehouse.vehicles obstacleDetection)
+        self.sensing = set()  # the vehicles that get an obstacle scan now
 
     @property
     def active(self):
@@ -115,6 +117,8 @@ class FleetOperations:
             extra = {"routes": [[list(p) for p in leg] for leg in routes]} if routes else {}
             if test_motion:
                 extra["test_motion"] = True  # the guided AGV drives at the test speed (testMotion)
+            if self.detection:
+                extra["obstacles"] = True
             worker.send("plan", goals=plan["goals"], radius=radius, **extra)
         except (OSError, RuntimeError, ValueError):
             self.workers.pop(vehicle, None)
@@ -173,6 +177,13 @@ class FleetOperations:
         if kind == "command":  # a report for the operator; the job's own state follows path / arrived / done / failed
             j.command = {k: v for k, v in e.items() if k != "event"}
             return
+        if kind in ("blocked", "clear"):  # the vehicle's own obstacle watch (TR-16); its grant and its job stay as they are
+            if j.state == "Moving":
+                j.detail = self._following(j)
+                if kind == "blocked":
+                    j.detail = f"Stopped for {e.get('by')}; drives on when the way is clear"
+                    self.tell(j, j.detail, "warning")
+            return
         if kind in ("exit", "idle"):
             if kind == "exit":
                 # The process itself ended (a long-lived worker only ends when told to, or when something went wrong).
@@ -229,6 +240,10 @@ class FleetOperations:
             j.state = "Finishing"
         else:
             raise ValueError(f"Unexpected worker event {kind!r} in {j.state}")
+
+    @staticmethod
+    def _following(j):
+        return "Following granted path to " + ("source" if j.index == 0 else "destination")
 
     def _trim(self, j, field, zones):
         """Give back the corridor the vehicle has already driven: every TRIM_METRES its grant is cut down to the cells of the granted path
@@ -300,7 +315,8 @@ class FleetOperations:
                         xy = field[j.vehicle][0]
                         self.interlock(j, f"Chassis left the granted corridor: {_off_path(xy, j.points):.2f} m from its path at "
                                           f"({xy[0]:.2f}, {xy[1]:.2f})")
-                    for peer, (xy, size) in field.items():
+                    # a vehicle that sees the other one stops for it by itself, and the rest of the fleet goes on (architecture slide 32)
+                    for peer, (xy, size) in field.items() if j.vehicle not in self.sensing else ():
                         if peer != j.vehicle and not (j.granted and leaves(j.granted, j.radius + TRACKING_MARGIN, xy, size)) and (
                                 not granted.isdisjoint(corridor([xy], size))
                                                   or any(z.name in held and z.intersects(xy, xy, size) and not started_in(z, j.granted, j.radius)
@@ -323,7 +339,7 @@ class FleetOperations:
                         j.worker.send("grant")
                         j.granted, j.passed, j.trimmed_at = j.points, 0, tuple(j.points[0])  # first trim after TRIM_METRES
                         j.state = "Moving"
-                        j.detail = "Following granted path to " + ("source" if j.index == 0 else "destination")
+                        j.detail = self._following(j)
                     elif j.attempts < 3 and self.clock() >= j.retry_at:
                         self.replan(j.vehicle)
                     # a parked vehicle without a job may never move: a job blocked by one holds up nobody else

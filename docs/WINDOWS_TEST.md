@@ -380,6 +380,12 @@ Pass:
   send a screenshot of it with any failure report.
 - Terminal D: `& $py -B ledger_cli.py check` prints `"ok": true`.
 
+Obstacle check (new on 2026-12-22, not yet run in Isaac): while a vehicle drives, **Create > Mesh > Cube**, move it onto the lane about 8 m ahead of
+the vehicle, on the floor and about 1 m high, then right-click it: **Add > Physics > Collider**. Pass: the vehicle stops about 1 m before it, its job says
+"Stopped for Cube; drives on when the way is clear", no other vehicle stops, and it drives on after you delete the cube. An AMR may go round it after
+10 s. Do not save the scene afterwards. If a vehicle stops with "no obstacle scan", or for something that belongs to the building, photograph the
+job line and the Logs tab.
+
 If it fails:
 
 | You see | Do |

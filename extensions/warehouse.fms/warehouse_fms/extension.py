@@ -34,6 +34,7 @@ TEST = "ROUTETEST_"  # the load ID of an empty guided route test (wireframe R08)
 HOME = "HOME_"  # the load ID of an empty vehicle going back to its holding position (H1 / H2, V8 slides 07 and 08)
 HOME_AFTER_SECONDS = 15.0  # simulation seconds without a job before it goes: longer than the packing step, so it can take the next leg
 HOME_NEAR = 1.5  # m: this close to its dock node a vehicle is on its holding position (the forklifts stand 0.8 m from theirs)
+ON_MAP = 0.2  # m from an occupied map cell within which a solid thing counts as part of the building
 YIELD_AFTER_SECONDS = 8.0  # how long a path must stay blocked by a parked vehicle before that vehicle is asked to step aside
 YIELD_COOLDOWN_SECONDS = 60.0
 HAND_BACK_HOLD_SECONDS = 15.0  # a handed-back load waits at least this long (W1.15; was 60 s), and until the vehicle it gave way for
@@ -70,6 +71,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
         except ImportError:
             self._report = None
         self.ops = FleetOperations(_spawn, report=self._report)
+        self.ops.detection = self._vehicles_flag("obstacleDetection")
+        self.sensed_at, self._raycast = None, None  # the last obstacle scan (simulation time), and the PhysX ray cast it uses
         self.stage = self.map = self.mission_stage = None
         self.clearance = None  # map clearance for pallet legs, built on first use
         self.zones = ()
@@ -483,7 +486,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
             raise ValueError("Scene or traffic rules changed during active dispatch")
         self.zones = zones
         routes = self._legs(plan, vehicle, field)
-        job = self.ops.start(vehicle, request.load, plan, field, routes, self._test_motion())
+        job = self.ops.start(vehicle, request.load, plan, field, routes, self._vehicles_flag("testMotion"))
         job.transfer = transfers.open_transfer((self.run_state or {}).get("runId", ""), request.load, *fleet_console.endpoints(plan), vehicle,
                                                self.timeline.get_current_time(),
                                                transfers.cartons(self.remote_data.get("loads", []), request.load))
@@ -494,9 +497,9 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.status.text = f"{vehicle} assigned {request.load}: {how}. {note}. No movement before an FMS grant."
 
     @staticmethod
-    def _test_motion():
+    def _vehicles_flag(name):
         try:
-            return bool(carb.settings.get_settings().get_as_bool("/exts/warehouse.vehicles/testMotion"))
+            return bool(carb.settings.get_settings().get_as_bool(f"/exts/warehouse.vehicles/{name}"))
         except AttributeError:  # no settings service (unit tests)
             return False
 
@@ -694,7 +697,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 continue
             load = f"{TEST}r{number}_{vehicle}"
             routes = self._legs(plan, vehicle, field)
-            self.ops.start(vehicle, load, plan, field, routes, self._test_motion())
+            self.ops.start(vehicle, load, plan, field, routes, self._vehicles_flag("testMotion"))
             self.route_tests[load] = {"number": number, "route": route["name"], "vehicle": vehicle, "result": None}
             started.append(vehicle)
         if not started:
@@ -930,7 +933,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
             except ValueError as error:
                 self.auto_note = f"{blocker} blocks {job.vehicle} but cannot step aside: {error}"
                 return
-            self.ops.start(blocker, YIELD + blocker, self._yield_plan(blocker, spot), field, routes, self._test_motion())
+            self.ops.start(blocker, YIELD + blocker, self._yield_plan(blocker, spot), field, routes, self._vehicles_flag("testMotion"))
             self.auto_note = f"{blocker} steps aside for {job.vehicle}"
             return
 
@@ -968,7 +971,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
             self._hold(("home", vehicle), now, YIELD_COOLDOWN_SECONDS)
             try:
                 spot, routes = self._home_leg(vehicle, home, field)
-                self.ops.start(vehicle, HOME + vehicle, self._yield_plan(vehicle, spot), field, routes, self._test_motion())
+                self.ops.start(vehicle, HOME + vehicle, self._yield_plan(vehicle, spot), field, routes, self._vehicles_flag("testMotion"))
             except ValueError as error:
                 self.auto_note = f"{vehicle} cannot return to its holding position: {error}"
                 continue
@@ -1246,10 +1249,42 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.verified.model.set_value(False)
         self.status.text = "Selected interlock cleared. No restart or re-dispatch."
 
+    def _sense(self):
+        """Every tenth of a second of simulation time, tell each vehicle with a job what stands around it: anything solid that is not on
+        the map, and the other vehicles. One that gets no scan stops by itself (`obstacles.Watch`)."""
+        jobs = [j for j in self.ops.active if j.state not in ("Interlocked", "Finishing", "Stopped")]
+        if not self.ops.detection or not jobs or not self.stage or not self.timeline.is_playing():
+            self.ops.sensing = set()
+            return
+        from forklift_nav2 import obstacles
+
+        now = self.timeline.get_current_time()
+        if self.sensed_at is not None and 0 <= now - self.sensed_at < 1 / obstacles.Limits.from_baseline().scan_rate - 1e-6:
+            return
+        self.sensed_at, sensing = now, set()
+        try:
+            field, space = live_field(self.stage), self._free_space_map()
+            robots = {str(target): record.GetName() for record in self.stage.GetPrimAtPath(VEHICLES).GetChildren()
+                      for target in record.GetRelationship("warehouse:robot").GetTargets()}
+            self._raycast = self._raycast or obstacles.physx_raycast()
+            for j in jobs:
+                heading = chassis_heading(self.stage, j.vehicle)
+                if heading is None or j.vehicle not in field:
+                    continue
+                pose = [*field[j.vehicle][0], heading]
+                hits = obstacles.scan(pose, j.radius, {v: at for v, at in field.items() if v != j.vehicle}, self._raycast,
+                                      lambda x, y: space is not None and not space(x, y, ON_MAP), robots, j.vehicle)
+                j.worker.send("scan", pose=pose, hits=[[beam, round(metres, 3), name] for beam, metres, name in hits])
+                sensing.add(j.vehicle)
+        except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError, AttributeError) as error:
+            self.auto_note = f"obstacle scan: {error}"
+        self.ops.sensing = sensing
+
     def _tick(self, _event):
         if not self.built:
             return
         self._carry_loads()
+        self._sense()
         now = time.monotonic()
         if now < self.next_update:
             return

@@ -69,7 +69,12 @@ do not also run AMCL or another broadcaster for that edge. Map YAML origin
 locates the raster in `map`; it is not the robot's pose. If substituting
 wheel odometry or a different map, replace the localization edge as well.
 
-**Obstacle sensing:** one `IsaacRaycastSensor` under each physical chassis
+**Obstacle detection (in use since 2026-12-22):** `forklift_nav2/obstacles.py`. The FMS extension casts 180 PhysX rays around every vehicle
+with a job, ten times per simulated second, and adds the other vehicles at their loaded size. The vehicle's worker slows, stops or goes round,
+and publishes `/<vehicle>/scan` for the AMRs' Nav2 costmaps. Only things with a collision shape are seen, so loads standing on the floor are
+not. Distances and times: `obstacles.*` in `parameters_v8.json`; switch: `exts."warehouse.vehicles".obstacleDetection`.
+
+**The scene's lidar (switched off: it crashes Isaac 6.0.1 on Play):** one `IsaacRaycastSensor` under each physical chassis
 casts 360 simultaneous horizontal rays (−180° through +179°, 1° spacing,
 0.08–12 m). Its chassis-local mount is `(1.35, 0, 1.05)` m for AGVs and
 `(0.55, 0, 1.05)` m for Carters. The mount TF is computed from the actual

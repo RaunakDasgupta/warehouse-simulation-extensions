@@ -32,7 +32,7 @@ Detail in `ACCEPTANCE_MATRIX.md`, sections "Storefront API and checkout" and "FM
 | 102 | Reservations and release | Mostly reflected; pickup and delivery docking areas are not separate FMS resources |
 | 103 | Docking and transfer handshake | Partly: approach pose and placement marker are separate; dock pose per vehicle profile, mount pose, departure pose and docked confirmation are missing |
 | 104–106 | Cancellation, returns, bulk abort | Partly: ledger cutoffs, returns, quarantine and replenishment abort exist; `CANCELLATION_CUTOFF_REACHED`, `RecoveryInProgress`, return slot roles and AGV redirect are missing |
-| 107–108 | TR-01 to TR-24 | 14 reflected, 8 partly, 2 missing (TR-04 closures, TR-16 obstacles); TR-01 does not block Initialize |
+| 107–108 | TR-01 to TR-24 | 14 reflected, 9 partly (TR-16 obstacles since 2026-12-22), 1 missing (TR-04 closures); TR-01 does not block Initialize |
 | 109–110 | Editable parameters | Not reflected. 17 parameter groups (scenario identity, vehicle compatibility, route availability and geometry, movement limits, shared-space capacity, separation, admission, dispatch, queue fairness, route selection, station access, docking, battery, faults, scenario events, results) have no profile store. Today they are constants such as `CELL`, `TRACKING_MARGIN`, `PACK_SECONDS`, `DISPATCH_SECONDS`, the 30% battery floor and three docking retries |
 
 ## 3 Asset contracts (111–119)
