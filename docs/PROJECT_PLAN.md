@@ -1,6 +1,6 @@
 # Project plan: two weeks to a working five-vehicle fleet (14–24 Dec 2026)
 
-Same main deliverables as `Phase1_Project_Plan.docx` (the plan of 17 Dec, with only its deliverables replaced), same tasks as `Phase1_Weekly_Deliverables.xlsx` (2026-12-22: six main deliverables per week, by the Phase 1 sections of the decks, written for the Windows workstation). Progress lives in `STATUS.md`. Platform: Windows 11, Isaac Sim 6.0.1, ROS 2 Jazzy with
+Same main deliverables as `Phase1_Project_Plan.docx` (the plan of 17 Dec, brought up to date on 22 Dec), same tasks as `Phase1_Weekly_Deliverables.xlsx` (2026-12-22: six main deliverables per week, by the Phase 1 sections of the decks, written for the Windows workstation). Progress lives in `STATUS.md`. Platform: Windows 11, Isaac Sim 6.0.1, ROS 2 Jazzy with
 Zenoh, Nav2 with MPPI.
 
 ## Goal
@@ -54,7 +54,7 @@ Live faults are fixed one at a time: stop, fix, resume from there.
 | 6.2 | **Testing and acceptance** | Testing and acceptance (step 1E) | 60-minute run with five vehicles and a result for each deliverable | Not started | 24 Dec | Needs the deliverables above |
 | 6.3 | **Testing and acceptance** | Testing and acceptance (step 1E) | Compare 50%, 100% and 150% demand to choose the fleet size | Not started | 24 Dec | Likely to move past 24 Dec |
 
-## Task numbers used in STATUS.md (plan of 14 Dec)
+## Task numbers used in STATUS.md (plan of 14 Dec; week 2 days and rows W2.9–W2.11 updated 22 Dec)
 
 | # | Task | Exit check |
 |---|---|---|
@@ -69,14 +69,17 @@ Live faults are fixed one at a time: stop, fix, resume from there.
 
 | # | Day | Task | Exit check |
 |---|---|---|---|
-| W2.1 | 21 Dec | Fixed, validated forklift paths in the route revision | Forklifts drive the lanes; curvature ≤ 0.5 m⁻¹ |
-| W2.2 | 21 Dec | Every Nav2 stack sees the other vehicles (no lidar in Isaac 6.0.1) | An AMR stack sees a parked AGV |
-| W2.3 | 22 Dec | AMR rerouting; fleet-wide deadlock detection and recovery | A forced circular wait is resolved or held with a reason |
-| W2.4 | 22 Dec | Entry only with exit space; release only after full clearance | No grant without exit space; no release at approach |
-| W2.5 | 23 Dec | Precise docking (XY ≤ 0.03 m, yaw ≤ 2°) | Dock measured per vehicle and port |
-| W2.6 | 23 Dec | Retail, bulk, replenishment and trolley journeys live | Each journey confirmed; ledger reconciles |
+| W2.1 | 23 Dec | Fixed, validated forklift paths in the route revision | Forklifts drive the lanes; curvature ≤ 0.5 m⁻¹ |
+| W2.2 | 24 Dec | Every Nav2 stack sees the other vehicles (no lidar in Isaac 6.0.1) | An AMR stack sees a parked AGV |
+| W2.3 | 24 Dec | AMR rerouting; fleet-wide deadlock detection and recovery | A forced circular wait is resolved or held with a reason |
+| W2.4 | 24 Dec | Entry only with exit space; release only after full clearance | No grant without exit space; no release at approach |
+| W2.5 | 24 Dec | Measure vehicle sizes and docking accuracy (XY ≤ 0.03 m, yaw ≤ 2°) | Size measured per vehicle; dock measured per vehicle and port |
+| W2.6 | 24 Dec | Retail, bulk, replenishment and trolley journeys live | Each journey confirmed; ledger reconciles |
 | W2.7 | 24 Dec | 60-minute five-vehicle run with performance measurements | ≥ 100 legs, zero violations; RTF, VRAM, FMS p95 recorded |
 | W2.8 | 24 Dec | Acceptance evidence for sign-off | Pass, partial or fail for every scope row |
+| W2.9 | 24 Dec | Charging: charge below 30%, return at 80%, no new job below 20% (was L.1) | Each vehicle charges and returns to work at the set limits |
+| W2.10 | 24 Dec | Fault runs: blocked route, docking failure, lost feedback (was L.4) | Vehicles stop, wait or reroute, then continue safely |
+| W2.11 | 24 Dec | Cancellation and returns with vehicles (was L.5) | Order stopped or returned; stock corrected once |
 
 ## Warehouse state moves into the extensions (WS, owner 2026-12-16; WS.1–WS.5 built, the WS.4 dry run not yet run)
 
@@ -153,11 +156,8 @@ Phase 1 steps 1A–1E: see `REBUILD_PLAN.md`.
 
 | # | Task |
 |---|---|
-| L.1 | Charging with the charger handshake |
 | L.2 | Restart recovery with grants and loads intact |
 | L.3 | Continuing a carried load after a stop |
-| L.4 | Fault runs: blocked route, docking failure, lost feedback |
-| L.5 | Cancellation and returns with vehicles |
 | L.6 | Lidar (Isaac Sim 6.1) and Unbox transfer (Phase 2) |
 
 ## Risks

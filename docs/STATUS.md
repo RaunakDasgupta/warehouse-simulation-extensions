@@ -24,8 +24,8 @@ Last update: 2026-12-22. Rebuild around the decks (`REBUILD_PLAN.md`; before/now
 | W1.7 | Next | Workstation dry run not run yet |
 | W1.8 | Not started | |
 | OP.1–OP.7 | Done off Isaac | Wireframe S00, R01–R08 built; tests: fms 135, simulator 189 (+ window smoke), wms 45; not yet seen in Isaac |
-| W2.1–W2.8 | Not started | |
-| L.1–L.6 | Open after 24 Dec | |
+| W2.1–W2.11 | See the rebuild steps in the log below | |
+| L.2, L.3, L.6 | Open after 24 Dec (L.1, L.4, L.5 are now W2.9–W2.11) | |
 
 ## Known gaps
 | Gap | Row |
