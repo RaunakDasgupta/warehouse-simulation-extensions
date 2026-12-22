@@ -11,7 +11,7 @@ from app.core.config import get_settings
 from app.core.errors import ApiError
 from app.db.session import get_db
 from app.schemas.common import CamelModel
-from app.services import order_api
+from app.services import checkouts, order_api
 
 
 def worker(authorization: str | None = Header(None, include_in_schema=False)) -> None:
@@ -39,6 +39,16 @@ class Receipt(CamelModel):
     receipt_id: str = Field(min_length=1, max_length=40)
     sku: str = Field(min_length=1, max_length=60)
     qty: int = Field(ge=1, le=100_000)
+
+
+class Run(CamelModel):
+    run_id: str = Field(min_length=1, max_length=40)
+    state: str = Field(min_length=1, max_length=20)
+
+
+@router.put("/run", summary="The warehouse's current run and its state (GET /session passes it on)")
+def report_run(body: Run, db: Session = Depends(get_db)):
+    return checkouts.report_run(db, body.run_id, body.state)
 
 
 @router.get("/orders", summary="Orders changed since a cursor",

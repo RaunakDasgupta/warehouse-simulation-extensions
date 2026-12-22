@@ -202,15 +202,20 @@ def cancel(db: Session, code: str, user) -> Order:
         return order
     if order.commitment == "committed":
         raise ApiError(409, "This order is already with the warehouse and can no longer be cancelled.")
+    start_cancel(db, order)
+    db.commit()
+    db.refresh(order)
+    return order
+
+
+def start_cancel(db: Session, order: Order) -> None:
+    """Of a locked, open order. The caller commits."""
     if order.accepted_at is None:
         order.commitment = "cancelled"
         _restock(db, order)
     else:
         order.commitment = "cancelling"
     log(db, order.code, order.commitment)
-    db.commit()
-    db.refresh(order)
-    return order
 
 
 def return_out(r: ReturnRequest) -> dict:

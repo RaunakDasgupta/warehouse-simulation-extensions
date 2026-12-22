@@ -33,6 +33,9 @@ class StorefrontOrders:
             raise RuntimeError("Storefront API URL is not configured")
         return page["orders"], page["cursor"]
 
+    def report_run(self, run: str, state: str) -> None:
+        self._request("PUT", "/simulation/run", {"runId": run, "state": state})
+
     @property
     def inventory(self) -> list[dict]:
         """The catalog's stock locations, read when a new ledger needs its bays (Warehouse.step seeds them once)."""

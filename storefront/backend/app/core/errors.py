@@ -14,6 +14,7 @@ class ErrorResponse(BaseModel):
     """What every 4xx and 5xx response looks like."""
 
     message: str
+    reason_code: str | None = None
 
     model_config = {"json_schema_extra": {"examples": [{"message": "The email or password is incorrect."}]}}
 
@@ -21,8 +22,9 @@ class ErrorResponse(BaseModel):
 class ApiError(HTTPException):
     """Raise this from services. `message` goes straight to the person using the app."""
 
-    def __init__(self, status_code: int, message: str):
+    def __init__(self, status_code: int, message: str, reason_code: str | None = None):
         super().__init__(status_code=status_code, detail=message)
+        self.reason_code = reason_code  # for programs (API v1.0); people read the message
 
 
 # the responses every route can give, so Swagger shows them
@@ -42,7 +44,8 @@ def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(StarletteHTTPException)
     async def http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:
         message = exc.detail if isinstance(exc.detail, str) else "The request could not be completed."
-        return JSONResponse({"message": message}, status_code=exc.status_code, headers=getattr(exc, "headers", None))
+        code = getattr(exc, "reason_code", None)
+        return JSONResponse({"message": message, **({"reason_code": code} if code else {})}, status_code=exc.status_code, headers=getattr(exc, "headers", None))
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:

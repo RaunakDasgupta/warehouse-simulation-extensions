@@ -24,6 +24,7 @@ class Warehouse:
     def __init__(self, ledger: Ledger, sync: OrderSync, client: WmsClient):
         self.ledger, self.sync, self.client = ledger, sync, client
         self._seeded = False
+        self._run_told = None  # (run ID, state) the shop knows
 
     def __getattr__(self, name):
         return getattr(self.ledger, name) if hasattr(Ledger, name) and not name.startswith("_") else getattr(self.client, name)
@@ -50,7 +51,20 @@ class Warehouse:
         if not self._seeded:
             self.ledger.seed_inventory(getattr(self.sync.source, "inventory", []))
             self._seeded = True
+        self._tell_run()
         return self.sync.step(now)
+
+    def _tell_run(self) -> None:
+        """The shop checks new checkouts of API v1.0 against the open run (architecture slide 94)."""
+        report, run = getattr(self.sync.source, "report_run", None), self.ledger.current_run()
+        now = (run["runId"], run["state"]) if run else self._run_told and (self._run_told[0], "stopped")
+        if report is None or now == self._run_told:
+            return
+        try:
+            report(*now)
+        except RuntimeError:
+            return  # not delivered: the next step sends it again
+        self._run_told = now
 
 
 def _settings() -> tuple[str, str]:

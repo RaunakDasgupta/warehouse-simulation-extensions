@@ -110,6 +110,20 @@ All routes are under `/api/v1`. Errors are always `{ "message": "..." }`.
 | `PATCH /orders/{id}` | admin | Change the status (step 0 to 3) |
 | `DELETE /orders/{id}`, `POST /orders/{id}/restore` | admin | Soft delete and Undo |
 
+### API v1.0 (architecture slides 63, 64, 93 to 95)
+
+For a client that follows the project's API contract. It has no payment and no address; the shop's own pages keep using `POST /orders`.
+Refusals carry a `reason_code`. The same ID sent again gets the recorded answer.
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /session` | The warehouse's run ID and state, and the catalog revision to send with a checkout |
+| `POST /checkouts` | `checkout_id`, `run_id`, `catalog_revision`, `order_type`, `lines`: one order, all lines or none. 201; 409 `STOCK_SHORT`, `STALE_CATALOG`, `STALE_RUN`, `IDEMPOTENCY_CONFLICT`; 422 invalid cart; 503 `RECOVERY_HOLD` |
+| `GET /checkouts/{id}` | What became of a checkout whose answer was lost |
+| `GET /orders/{id}` | State and `revision` of an order |
+| `POST /orders/{id}/cancel` with `cancellation_id`, `run_id`, `expected_order_revision` | 202 accepted; 409 `CANCELLATION_CUTOFF` or `ORDER_REVISION_CONFLICT` |
+| `GET /cancellations/{id}` | `RETURNING`, `COMPLETED` (stock is back) or `REJECTED` with the reason |
+
 ### Warehouse order API (`/simulation`)
 
 The shop owns orders; the Isaac Sim extensions own the warehouse (loads, missions, slots, transports, bay stock) in their own ledger
@@ -119,6 +133,7 @@ database (`extensions/warehouse.wms/warehouse_wms/ledger.py`). This thin API is 
 | Route | What it does |
 |---|---|
 | `GET /orders?since=` | New and changed orders, oldest change first: lines, channel, commitment, step, return requests, `version`, and the next `cursor` |
+| `PUT /run` | The warehouse's open run and its state, for `GET /session` |
 | `POST /orders/{id}/accept` | The warehouse takes the order; 409 once cancelled |
 | `POST /orders/{id}/commit` | At pickup: the order can no longer be cancelled; 409 while a cancel waits |
 | `POST /orders/{id}/progress` | `step` 1-3 (Preparing, Packed, Ready for dispatch), only up |

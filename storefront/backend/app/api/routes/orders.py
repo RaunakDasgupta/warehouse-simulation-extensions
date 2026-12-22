@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, Response
+from fastapi.responses import JSONResponse
 from pydantic import Field
 from sqlalchemy.orm import Session
 
@@ -9,9 +10,10 @@ from app.db.session import get_db
 from app.models.employee import Employee
 from app.models.user import ADMIN, CUSTOMER, User
 from app.schemas.common import CamelModel
+from app.schemas.checkout import CancellationIn
 from app.schemas.order import OrderCreate, OrderOut, StepUpdate
 from app.services import orders as service
-from app.services import order_api
+from app.services import checkouts, order_api
 
 router = APIRouter(prefix="/orders", tags=["Orders"])
 AUTH_ERRORS = {k: COMMON_ERRORS[k] for k in (422,)}  # was (401, 403, 422) while auth was on
@@ -55,20 +57,30 @@ def create_orders(
 
 
 @router.post(
-    "/{order_id}/cancel", response_model=OrderOut, response_model_exclude_none=True, summary="Cancel an order",
+    "/{order_id}/cancel", response_model=OrderOut | dict, response_model_exclude_none=True, summary="Cancel an order",
     description=(
         "A customer cancels their own order (an admin any order). Before the warehouse accepts it, it is cancelled at once and the stock "
         "is put back (`commitment` cancelled). Once accepted it becomes `cancelling` until the warehouse confirms it removed the load. "
-        "Once committed (picked up, on a trolley) it can no longer be cancelled (409). Cancelling twice is fine."
+        "Once committed (picked up, on a trolley) it can no longer be cancelled (409). Cancelling twice is fine. "
+        "With a body (API v1.0: `cancellation_id`, `run_id`, `expected_order_revision`) the answer is 202 and `GET /cancellations/{id}` follows it."
     ),
     responses=AUTH_ERRORS | NOT_FOUND | {409: {"model": ErrorResponse, "description": "The warehouse already has it."}},
 )
 def cancel_order(
     order_id: str,
+    data: CancellationIn | None = None,
     db: Session = Depends(get_db),
     user: User | Employee = Depends(acting_as(CUSTOMER, any_role=True)),
 ):
+    if data is not None:
+        status, body = checkouts.cancel(db, order_id, user, data)
+        return JSONResponse(body, status_code=status)
     return service.to_out(order_api.cancel(db, order_id, user))
+
+
+@router.get("/{order_id}", summary="An order's state and revision (API v1.0)", responses=NOT_FOUND)
+def order_status(order_id: str, db: Session = Depends(get_db), user: User | Employee = Depends(acting_as(CUSTOMER, any_role=True))):
+    return checkouts.order_status(db, order_id, user)
 
 
 class ReturnLine(CamelModel):

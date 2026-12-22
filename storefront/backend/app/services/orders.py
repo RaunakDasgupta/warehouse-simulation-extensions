@@ -32,7 +32,7 @@ def to_out(order: Order) -> OrderOut:
     created = order.created_at if order.created_at.tzinfo else order.created_at.replace(tzinfo=timezone.utc)
     return OrderOut(
         id=order.code, date=created.astimezone(timezone.utc).date(), channel=order.channel, customer=UserOut(name=order.customer_name, email=order.customer_email),
-        shipping=Address(full_name=order.ship_full_name, phone=order.ship_phone, line1=order.ship_line1, line2=order.ship_line2, city=order.ship_city, state=order.ship_state, pin=order.ship_pin),
+        shipping=Address(full_name=order.ship_full_name, phone=order.ship_phone, line1=order.ship_line1, line2=order.ship_line2, city=order.ship_city, state=order.ship_state, pin=order.ship_pin) if order.ship_line1 else None,  # API v1.0 carries no address
         items=[OrderLineOut(id=i.product_id, name=i.name, size=i.size, qty=i.qty, price=float(i.unit_price)) for i in order.items],
         total=float(order.total), step=order.step, commitment=order.commitment,
     )
