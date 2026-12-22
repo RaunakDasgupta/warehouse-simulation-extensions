@@ -26,17 +26,18 @@ class Chip:
     ok: bool
 
 
-def controls(run: dict[str, Any] | None, setup_ready: bool, starting: bool = False) -> Controls:
+def controls(run: dict[str, Any] | None, setup_ready: bool, starting: bool = False, held: bool = False) -> Controls:
+    """held: the run was started to test robots, so its orders still wait for a press of the same button."""
     state = run["state"] if run else "stopped"
     open_run = state != "stopped"
     return Controls(
         discover=True,
         initialize=not open_run and setup_ready,
-        start=starting or state in ("ready", "paused") or not open_run and setup_ready,
+        start=starting or state in ("ready", "paused") or state == "running" and held or not open_run and setup_ready,
         pause=state == "running",
         stop=open_run,
         reset=open_run,
-        start_label="Cancel start" if starting else "Resume" if state == "paused" else "Start simulation",
+        start_label="Cancel start" if starting else "Resume" if state == "paused" else "Start orders" if state == "running" and held else "Start simulation",
     )
 
 
@@ -122,13 +123,35 @@ def next_step(run, *, error, setup_ready, synced, active, saved, has_draft, pass
         return Step("start", "starting the fleet")
     if active is not None:
         return Step("done", f"running on route graph r{active}")
-    if activation is None:
+    if activation is None or activation["number"] != saved:  # one for older lanes gives way to these
         return Step("activate", f"activating route graph r{saved}")
     if activation.get("state") == "active":
         return Step("done", f"running on route graph r{activation['number']}")
     area, vehicle = activation.get("waiting") or (None, None)
     return Step("wait", f"route graph r{activation['number']} waits for {area}" + (f": {vehicle} is there" if vehicle else "") if area
                 else f"route graph r{activation['number']}: checking clearance")
+
+
+def guide(run, *, error, starting, problem, held) -> tuple[str, str, bool]:
+    """Setup > Overview: (title, what is going on and what to press, fine), in plain words. starting: the step of a start under way;
+    problem: the message of a button press that failed."""
+    state = run["state"] if run else "stopped"
+    if starting:
+        return "Starting", f"Now {starting}. The other steps follow by themselves.", True
+    if error:
+        return "Cannot start yet", f"{error}. Check that the shop and its database are running, then press Start simulation.", False
+    if problem:
+        return "Needs your attention", problem, False
+    if state == "recovery_hold":
+        return "Stopped to be safe", run_chip(run, None).label, False
+    if state == "paused":
+        return "Paused", "Everything stands still. Press Resume to go on.", True
+    if state == "running" and held:
+        return "Running: robot tests only", "No orders are served. Test the robots below, or press Start orders to serve the shop's orders.", True
+    if state == "running":
+        return "Running", "The robots serve the shop's orders by themselves. The table below shows what each one is doing.", True
+    return "Ready", ("Press Start simulation. It checks the lanes, sets up the robots and serves the shop's orders. "
+                     "To see one type of robot move first, use a Test button."), True
 
 
 def checklist(run, *, error, vehicles: int, ports: int, setup_ready: bool, active) -> list[tuple[str, bool]]:

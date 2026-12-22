@@ -35,6 +35,7 @@ WORKER_STAGGER_SECONDS = 3.0  # between starting one vehicle's worker and the ne
 RETRY_SECONDS = 8.0
 YIELD = "YIELD_"  # the load ID of a vehicle stepping aside
 TEST = "ROUTETEST_"  # the load ID of an empty guided route test (wireframe R08)
+TEST_ROUTES = {"pallet": "BulkToOutbound", "carton": "RetailToPacking", "trolley": "TrolleyToStaging"}  # the mission a test button drives, empty
 HOME = "HOME_"  # the load ID of an empty vehicle going back to its holding position (H1 / H2, V8 slides 07 and 08)
 CHARGE = "CHARGE_"  # the load ID of an empty vehicle driving to a charger (RB.8)
 REST = "#rest"  # the route ID suffix of a job that goes on to its destination after a fault (RB.9)
@@ -110,6 +111,9 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.activation = None  # the route revision waiting for its affected areas to clear (wireframe R07)
         self.activated = None  # (number, gates) of the last revision this FMS switched to through the gates (R08)
         self.route_tests = {}  # test load -> {number, route, vehicle, result}: guided route tests and their outcome (R08)
+        self.drives = {}  # role -> {vehicle, load, note, result}: the operator's test buttons, one robot of a type at a time
+        self.driven = []  # the robots already tested, the latest last: the next test takes another one
+        self.orders_held = False  # the run was started to test robots: no order work until the operator starts it
         self.reserving = None  # (request, vehicle, future) while the destination slot is being reserved
         self.slot_future = None
         self.assign_at = 0.0
@@ -294,6 +298,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         from forklift_nav2.fleet_control import commissioned_fleet_ids
 
         busy = {j.vehicle for j in self._open_jobs()} | set(self.carrying.values())  # one that still carries a load takes no other job
+        busy |= {d["vehicle"] for d in self.drives.values() if d["vehicle"] and not d["load"]}  # picked for a test, its navigation is starting
         faulted = self._faulted()
         charging = {c.vehicle for c in self.chargers.values() if c.in_use}
         return fleet_console.vehicle_states(self._vehicle_records(), commissioned_fleet_ids(self.stage), busy, field, faulted, charging)
@@ -574,10 +579,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         field = live_field(self.stage)
         if vehicle not in commissioned_fleet_ids(self.stage):
             raise ValueError(f"{vehicle} controls are no longer commissioned")
-        zones = self._zones(self.stage)
-        if self.ops.active and (self.stage != self.mission_stage or self.zones != zones):
-            raise ValueError("Scene or traffic rules changed during active dispatch")
-        self.zones = zones
+        self._adopt_scene()
         routes = self._legs(plan, vehicle, field)
         limit = self.network and rn.loaded_speed(self.network, *fleet_console.endpoints(plan), plan["role"])
         job = self.ops.start(vehicle, request.load, plan, field, routes, self._vehicles_flag("testMotion"), max_speed=limit)
@@ -585,10 +587,16 @@ class WarehouseFmsExtension(omni.ext.IExt):
                                                self.timeline.get_current_time(),
                                                transfers.cartons(self.remote_data.get("loads", []), request.load))
         self.queue = [r for r in self.queue if r.id != request.id]
-        self.mission_stage = self.stage
         self._select(vehicle, pin=False)
         how = "authored lanes of revision %s" % self.revision["number"] if routes else "free Nav2 planning (no active route revision)"
         self.status.text = f"{vehicle} assigned {request.load}: {how}. {note}. No movement before an FMS grant."
+
+    def _adopt_scene(self):
+        """Before a job starts: the tick follows jobs only on the stage and with the traffic zones they were started on."""
+        zones = self._zones(self.stage)
+        if self.ops.active and (self.stage != self.mission_stage or self.zones != zones):
+            raise ValueError("Scene or traffic rules changed during active dispatch")
+        self.zones, self.mission_stage = zones, self.stage
 
     @staticmethod
     def _vehicles_flag(name):
@@ -852,7 +860,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
         try:
             field = live_field(self.stage) if self.stage else {}
         except (ValueError, KeyError, TypeError) as error:
-            pending["gates"] = [route_activation.Gate("Full footprint clear", False, f"Vehicle positions unavailable: {error}")]
+            pending["gates"] = [route_activation.Gate("Full footprint clear", False,
+                                                      f"The vehicles are not set up yet: press Start simulation, it sets them up ({error})")]
             return
         grants = dict(self.ops.traffic.grants)
         paths = {j.vehicle: list(j.granted[j.passed:]) if j.granted else list(j.points or []) for j in self._open_jobs()}
@@ -881,27 +890,102 @@ class WarehouseFmsExtension(omni.ext.IExt):
             vehicle = candidate["vehicle_id"]
             if not candidate["dispatch_ready"] or vehicle in busy:
                 continue
-            load = f"{TEST}r{number}_{vehicle}"
-            routes = self._legs(plan, vehicle, field)
-            self.ops.start(vehicle, load, plan, field, routes, self._vehicles_flag("testMotion"), max_speed=route.get("max_speed"))
-            self.route_tests[load] = {"number": number, "route": route["name"], "vehicle": vehicle, "result": None}
+            self._drive_empty(vehicle, number, route["name"], plan, field, route.get("max_speed"))
             started.append(vehicle)
         if not started:
             raise ValueError(f"No idle, dispatch-ready {route['role']} vehicle to test {route['name']} with")
         self.status.text = f"Guided test of {route['name']}: {', '.join(started)}"
         return started
 
+    def _drive_empty(self, vehicle, number, name, plan, field, max_speed=None):
+        load = f"{TEST}r{number}_{vehicle}"
+        routes = self._legs(plan, vehicle, field)
+        self._adopt_scene()
+        self.ops.start(vehicle, load, plan, field, routes, self._vehicles_flag("testMotion"), max_speed=max_speed)
+        self.route_tests[load] = {"number": number, "route": name, "vehicle": vehicle, "result": None}
+        self.driven = [v for v in self.driven if v != vehicle] + [vehicle]
+        return load
+
+    def test_robot(self, role):
+        """The operator's test button: one robot of this type drives a journey empty, then goes back to its place. It may be pressed at
+        any time: the drive starts once the run is running, the lanes are active and a robot of the type is free."""
+        drive = self.drives.get(role)
+        if drive is None or drive["result"]:
+            self.drives[role] = {"vehicle": None, "load": None, "note": "Waits for the simulation to run", "result": None}
+
+    def cancel_robot_tests(self, stopped=False):
+        """Forget the tests that have not started to drive; `stopped`: the run ends, so the others end here too."""
+        self.drives = {role: d for role, d in self.drives.items() if d["load"] or d["result"]}
+        for drive in self.drives.values() if stopped else ():
+            drive["result"] = drive["result"] or (False, "stopped before it got there")
+
+    def robot_tests(self):
+        """What the test cards show: role -> (busy | ok | bad, one line)."""
+        rows = {}
+        for role, drive in self.drives.items():
+            vehicle, job = drive["vehicle"], self.ops.jobs.get(drive["vehicle"])
+            if drive["result"]:
+                rows[role] = ("ok" if drive["result"][0] else "bad", f"{vehicle}: {drive['result'][1]}")
+            elif drive["load"]:
+                rows[role] = ("busy", f"{vehicle} drives: {(job.detail or job.state) if job else 'starting'}")
+            else:
+                rows[role] = ("busy", drive["note"])
+        return rows
+
+    def _advance_drives(self, now):
+        waiting = {role: d for role, d in self.drives.items() if not d["load"] and not d["result"]}
+        if not waiting:
+            return
+        if not self._running() or self.network is None or self.activation:
+            for drive in waiting.values():
+                drive["note"] = "Waits for the simulation to run" if not self._running() else "Waits for the lanes to become active"
+            return
+        if self.cooldown.get(("test", ""), 0) > now:
+            return
+        self._hold(("test", ""), now, ASSIGN_SECONDS)
+        field, status, held = live_field(self.stage), self._stack_status(), self._stacks_not_ready(now)
+        driving = {j.vehicle for j in self._open_jobs()} | ({self.reserving[1]} if self.reserving else set())
+        for role, drive in waiting.items():
+            vehicle = drive["vehicle"]
+            if vehicle is None:
+                free = [s.id for s in self._states(field) if s.role == role and s.state == "idle" and s.approved and s.commissioned
+                        and s.id not in driving]
+                if not free:
+                    drive["note"] = "Waits for a robot of this type to be free"
+                    continue
+                vehicle = drive["vehicle"] = min(free, key=lambda v: (self.driven.index(v) if v in self.driven else -1, v))  # longest not tested
+            state = status.get(vehicle, "")
+            if state.startswith("failed"):
+                drive["result"] = (False, "its navigation failed" + state.removeprefix("failed"))
+            elif vehicle in held:
+                if state == "standby":
+                    self._wake(vehicle)
+                drive["note"] = f"{vehicle}: starting its navigation"
+            elif vehicle in driving:
+                drive["note"] = f"{vehicle}: finishes its drive first"
+            else:
+                try:
+                    plan = self._plan(TEST_ROUTES[role])
+                    drive["load"] = self._drive_empty(vehicle, self.revision["number"], TEST_ROUTES[role], plan, field)
+                except (ValueError, KeyError, RuntimeError, OSError) as error:
+                    drive["result"] = (False, f"could not start: {error}")
+
     def _poll_route_tests(self):
         for load, test in self.route_tests.items():
             job = next((j for j in self.ops.jobs.values() if j.load == load), None)
-            if test["result"] is not None or job is None:
+            if test["result"] is not None:
                 continue
-            if job.state in ("At destination", "Finishing", "Delivered to approach"):
+            if job is None:
+                test["result"] = (False, "its drive ended before it got there")
+            elif job.state in ("At destination", "Finishing", "Delivered to approach"):
                 test["result"] = (True, "reached the destination")
             elif job.state in ("Interlocked", "Stopped", "Cancelled"):
                 test["result"] = (False, job.detail or job.state)
             else:
                 continue
+            for drive in self.drives.values():
+                if drive["load"] == load:
+                    drive["result"] = test["result"]
             self.executor.submit(self.wms.route_event, test["number"], "guided test", route=test["route"], vehicle=test["vehicle"],
                                  passed=test["result"][0], detail=test["result"][1])
 
@@ -979,10 +1063,12 @@ class WarehouseFmsExtension(omni.ext.IExt):
         box = getattr(self, "auto_box", None)
         return box is None or box.model.as_bool
 
-    def _auto_live(self):
-        run = self.run_state or {}
-        return (self._auto_on() and run.get("state") == "running" and self.timeline.is_playing() and self.stage is not None
+    def _running(self):
+        return ((self.run_state or {}).get("state") == "running" and self.timeline.is_playing() and self.stage is not None
                 and self.stage == self.usd.get_stage())
+
+    def _auto_live(self):
+        return self._auto_on() and self._running()
 
     def _hold(self, key, now, seconds=RETRY_SECONDS):
         self.cooldown[key] = now + seconds
@@ -1006,11 +1092,13 @@ class WarehouseFmsExtension(omni.ext.IExt):
 
     def _handoffs(self, now):
         """Pickup and placement without an operator: the vehicle has arrived (checked against the live chassis), and the load is the right one."""
+        if self._running():
+            for job in list(self.ops.jobs.values()):
+                if job.load.startswith(TEST) and job.index == 1 and job.state in ("Planning", "Waiting") and not job.released:
+                    self.ops.release_source(job.vehicle)  # an empty test run: nothing to pick up at the source
         if not self._auto_live() or self.slot_future is not None:
             return
         for job in list(self.ops.jobs.values()):
-            if job.load.startswith(TEST) and job.index == 1 and job.state in ("Planning", "Waiting") and not job.released:
-                self.ops.release_source(job.vehicle)  # an empty test run: nothing to pick up at the source
             if self._is_drive(job):
                 continue
             source, _ = fleet_console.endpoints(job.plan)
@@ -1186,6 +1274,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
     def _drive_to_dock(self, vehicle, owner, kind, field):
         """Start an empty drive to the holding position of `owner`, which is also a charging position."""
         spot, routes = self._home_leg(vehicle, self.homes[owner], field, f"DOCK_{owner}")
+        self._adopt_scene()
         self.ops.start(vehicle, kind + vehicle, self._yield_plan(vehicle, spot), field, routes, self._vehicles_flag("testMotion"))
 
     def _home_leg(self, vehicle, home, field, dock=None, either=True):
@@ -1379,7 +1468,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
 
     def _auto(self, now):
         self._auto_poll(now)
-        if not self._auto_live() or self.auto_busy is not None or now < self.auto_at or self.stale or not self.remote_data:
+        if (self.orders_held or not self._auto_live() or self.auto_busy is not None or now < self.auto_at or self.stale
+                or not self.remote_data):
             return
         self.auto_at = now + AUTO_SECONDS
         run_code = (self.run_state or {}).get("runId")
@@ -1726,6 +1816,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         try:
             self._poll_route_tests()
             self._poll_activation(now)
+            self._advance_drives(now)
         except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
             self.status.text = f"Route activation: {error}"
         try:

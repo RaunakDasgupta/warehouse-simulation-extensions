@@ -14,6 +14,9 @@ SLOT_KINDS = {"empty": "off", "occupied": "ok", "reserved": "warn", "unknown": "
 EMBEDDED = ("WMS", "FMS", "Vehicles")  # pages drawn by the other extensions through warehouse_ui.hub; they open no window of their own
 SETUP_PAGES = ("Overview", "Assets & points", "Inventory sources", "Routes", "Traffic profiles", "Configurations")  # wireframe S00
 FLEET_PAGES = ("Dispatch & traffic", "Vehicles", "Commissioning")
+START_STEPS = ("Shop connected", "Scene ready", "Lanes active", "Running")  # the rows of run_control.checklist, on one line
+ROBOT_TESTS = (("pallet", "Pallet AGV", "ASRS to Outbound"), ("carton", "Carton AMR", "AutoStore to Packing"),
+               ("trolley", "Trolley AMR", "Sorting to Trolley staging"))  # the journeys of warehouse.fms TEST_ROUTES
 ROLE_LABELS = {"pallet": "Forklift AGV", "carton": "Carton AMR · Nova Carter", "trolley": "Trolley · iw.hub"}
 
 
@@ -190,33 +193,97 @@ def setup_shell(sim, stage):
              "Routes": sim._routes_view.page, "Traffic profiles": traffic_page, "Configurations": configurations_page}[page](sim, stage)
 
 
-def overview_page(sim, stage):
-    """S00: what a reload restored, the active graph and the fleet with what each vehicle is doing."""
+def _fms():
     from warehouse_ui import hub
 
+    return hub.get("FMS")
+
+
+def _guide(sim):
+    """(title, text, fine) of the box at the top of the Overview: what is going on and what to press."""
+    notice = sim._run_notice
+    starting = sim._starting is not None
+    return sim._run_control.guide(
+        sim._run, error=sim._start_error(), starting=(notice.label.removeprefix("Starting: ") if notice else "starting") if starting else None,
+        problem=notice.label if notice is not None and not notice.ok else None, held=getattr(_fms(), "orders_held", False))
+
+
+def _robot_tests():
+    fms = _fms()
+    return fms.robot_tests() if hasattr(fms, "robot_tests") else {}
+
+
+def refresh_overview(sim):
+    """Draw the top of the Overview again when what it says has changed (a step of Start, a robot test)."""
+    if getattr(sim, "_overview", None) is None or sim._tab_name != "Setup" or getattr(sim, "_setup_page", "Overview") != "Overview":
+        return
+    shown = (_guide(sim), _robot_tests(), sim._start_button.text, sim._start_button.enabled, (sim._active_revision or {}).get("number"))
+    if shown != sim._overview_shown:
+        sim._overview_shown = shown
+        sim._overview.rebuild()
+
+
+def overview_page(sim, stage):
+    """S00: what is going on and what to press, a test drive for each type of robot, and the fleet with what each vehicle is doing."""
     setup, active = sim._configuration, sim._active_revision
     rows = sim._setup_view.vehicle_rows(stage)
-    fms = hub.get("FMS")
-    states = fms.vehicle_states() if fms is not None and hasattr(fms, "vehicle_states") else {}
-    levels = fms.battery_levels() if fms is not None and hasattr(fms, "battery_levels") else {}
+    fms = _fms()
+    states = fms.vehicle_states() if hasattr(fms, "vehicle_states") else {}
+    levels = fms.battery_levels() if hasattr(fms, "battery_levels") else {}
     restored = bool(setup) and bool(active) and setup.get("routeNumber") == active.get("number")
-    with ui.HStack(height=30, spacing=10):
-        w.chip(f"Setup {setup['number']:02d} " + ("restored" if restored else "saved") if setup else "No saved setup", "ok" if restored else "warn")
-        w.chip(f"Graph r{active['number']} active" if active else "No active graph", "ok" if active else "warn")
-        w.chip(f"{len(rows)} vehicles", "ok" if rows else "warn")
-    counts = sim._setup_view.summary(stage)
-    checks = sim._run_control.checklist(sim._run, error=sim._start_error(), vehicles=counts["vehicles"], ports=counts["access_points"],
-                                        setup_ready=sim._setup_ready(), active=(active or {}).get("number"))
-    with w.panel("Start checklist", height=150, subtitle="Start simulation (top right) carries out every open step, in this order"):
-        for text, ok in checks:
-            w.check_chip(text, ok)
-    with w.panel("Warehouse overview", height=w.table_height(len(rows) or 1, 32, 48)):
+    sim._overview_shown = None
+    sim._overview = ui.Frame(height=0)
+    sim._overview.set_build_fn(lambda: _start_and_test(sim, stage, rows))
+    with w.panel("Robots", height=w.table_height(len(rows) or 1, 32, 48)):
         w.table([("Vehicle", 150), ("Role", 230), ("Battery", 90), ("State", 0)],
                 [[name, ROLE_LABELS.get(role, role), f"{levels[name]:.0f} %" if name in levels else "-", states.get(name, "FMS not running")]
                  for name, role, _, _ in rows] or [["no vehicles discovered", "", "", ""]], row_height=32)
         with ui.HStack(height=34, spacing=10):
-            w.IconButton("Open Routes", "pin", lambda: _setup_page(sim, "Routes"), primary=True).build()
-            w.info_line("Reload restores the saved setup. It never reseeds inventory or duplicates loads.")
+            w.IconButton("Open Routes", "pin", lambda: _setup_page(sim, "Routes")).build()
+            w.info_line("Only to look at the lanes or change them: Start needs nothing from there.")
+    with ui.HStack(height=30, spacing=10):
+        w.chip(f"Setup {setup['number']:02d} " + ("restored" if restored else "saved") if setup else "No saved setup yet", "ok" if restored else "off")
+        w.chip(f"Graph r{active['number']} active" if active else "No active graph yet", "ok" if active else "off")
+        w.chip(f"{len(rows)} vehicles", "ok" if rows else "warn")
+        w.info_line("Reload restores the saved setup. It never reseeds inventory or duplicates loads.")
+
+
+def _start_and_test(sim, stage, rows):
+    title, text, fine = _guide(sim)
+    counts = sim._setup_view.summary(stage)
+    checks = sim._run_control.checklist(sim._run, error=sim._start_error(), vehicles=counts["vehicles"], ports=counts["access_points"],
+                                        setup_ready=sim._setup_ready(), active=(sim._active_revision or {}).get("number"))
+    done = [ok for _, ok in checks]
+    current = done.index(False) if False in done and sim._starting is not None else None
+    with ui.VStack(spacing=10, height=0):
+        with w.panel(title, height=180):
+            with ui.HStack(height=44, spacing=14):
+                w.label(text, "" if fine else "amber", word_wrap=True, height=44)
+                button = w.IconButton(sim._start_button.text, "play", sim._start_pressed, primary=True, width=170, height=40)
+                button.enabled = sim._start_button.enabled
+                button.build()
+            w.stepper([(name, "done" if ok else "current" if i == current else "pending")
+                       for i, (name, ok) in enumerate(zip(START_STEPS, done))])
+        with w.panel("Test one type of robot", height=206, subtitle="one robot drives its journey empty and goes back to its place; no order is touched"):
+            with ui.HStack(height=150, spacing=10):
+                tests = _robot_tests()
+                for role, name, journey in ROBOT_TESTS:
+                    _test_card(sim, role, name, journey, [row[0] for row in rows if row[1] == role], tests.get(role))
+
+
+def _test_card(sim, role, name, journey, vehicles, test):
+    kind, text = test or (None, "Not tested yet")
+    with ui.ZStack(height=150):
+        ui.Rectangle(name="input")
+        with w.inset(12, 8, 12, spacing=4):
+            with ui.HStack(height=24, spacing=8):
+                w.label(name, "section", height=24)
+                w.label(", ".join(vehicles), "small", height=24, alignment=ui.Alignment.RIGHT_CENTER)
+            w.label(journey, "muted", height=20)
+            w.label(text, {"ok": "green", "bad": "amber"}.get(kind, "small"), word_wrap=True, height=34)
+            button = w.IconButton("Testing..." if kind == "busy" else "Test again" if kind else "Test", "play", lambda: sim._test_robot(role), width=130)
+            button.enabled = kind != "busy" and bool(vehicles)
+            button.build()
 
 
 def inventory_page(sim, stage):

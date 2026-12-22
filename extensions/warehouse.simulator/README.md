@@ -82,7 +82,9 @@ run. The per-extension READMEs cover the details; the last-run status and what i
 
 **Start simulation** does all of steps 1–3 with one press, and before them sets up the lanes when no route graph is active (load the authored
 network, validate, save; activated right after Play, because the gates read where the vehicles stand). It tries each step once and stops with the
-reason at the first one that fails; press it again after correcting that. **Setup → Overview** shows the checklist. The single steps stay under
+reason at the first one that fails; press it again after correcting that. **Setup → Overview** says what is going on and what to press, and shows the steps. Its **Test** buttons drive one robot of a type
+over its journey, empty, and back to its place; pressed before a run they start one with the orders on hold (**Start orders** releases them).
+The single steps stay under
 **Run & results**, for diagnosis:
 
 1. **Discover & Validate** rereads the ports, missions and vehicles from the stage. It needs no storefront connection.
@@ -188,8 +190,9 @@ is occupied or a mission uses it). The editor steps through **R02A** endpoints, 
 direction, maximum loaded speed, conflict resource) and validation: the five checks of **R05**, or a
 located issue (**R04**, for example a loaded turn tighter than the forklift's 2.0 m) that **Fix in
 editor** moves (**R04B**). Every edit makes a new candidate hash, so an old validation never carries
-over. **Save revision** (**R06**) stores it in the ledger without touching live traffic. **Request
-activation** (**R07**) has the FMS hold new grants into the affected areas and wait for the full
+over. **Only save** (**R06**) stores it in the ledger without touching live traffic. **Use these
+lanes** does everything still open with one press: validate, save, start the simulation if it does not
+run (the gates read where the vehicles really stand) and request the activation (**R07**): the FMS holds new grants into the affected areas and wait for the full
 footprint to clear, reservations to release and state to reconcile; **R08** shows the recorded
 switch and runs the guided route test. Pure logic: `route_workspace.py`, `route_schematic.py`;
 layout: `routes_view.py`.
@@ -209,8 +212,8 @@ The Setup tab reads the composed scene and the warehouse ledger's slots. Each po
 (`source_release`, `delivery` or `existing_load_handoff`), `warehouse:system` and a
 `warehouse:placementXform` that points at a marker under `/World/Fleet/Placements`.
 That marker is where a load sits and is separate from the vehicle approach pose; the
-markers start as unvalidated copies of the approach poses, so the **Placement markers
-validated** chip and **Setup ready** stay off until the 3D artist validates them.
+markers start as unvalidated copies of the approach poses. Start checks them all at once; the footer
+turns amber only when some are checked and others are not.
 Source ports also name a `warehouse:spawnTemplate` under `/World/Fleet/LoadTemplates`
 (SkuPallet, OpenCarton, ClosedCarton, CarriedTrolley, EmptyTrolley). Their geometry is a dimensioned
 placeholder box, flagged `warehouse:placeholderGeometry`, to be replaced by final art.
@@ -239,7 +242,7 @@ The tabs appear in the fleet scene. Stations has no UI.
 ### Run controls
 
 In the fleet scene the Simulator window shows **Start simulation** (**Resume** when paused, **Cancel start** while it works through its
-steps), **Pause** and **Stop**; **Discover & Validate**, **Initialize Run** and **Reset** (closes the open run, as Stop does) are under Run &
+steps, **Start orders** after robot tests), **Pause** and **Stop**; **Discover & Validate**, **Initialize Run** and **Reset** (closes the open run, as Stop does) are under Run &
 results. A new Start after Stop stops the timeline and replaces the old run's wheel controls itself. Each button is enabled only
 when the warehouse ledger allows that transition, and the line above them shows the
 actual run state read from the ledger's current run. Initialize Run binds the new

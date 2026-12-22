@@ -223,12 +223,19 @@ def _save(sim):
     sim._route_step = "revision"
 
 
-def _request_activation(sim, number):
-    fms = _fms()
-    if fms is None:
-        raise ValueError("The FMS extension is not enabled: it holds the traffic and confirms the clearance")
-    fms.request_activation(number)
-    _say(sim, f"Activation of r{number} requested: the FMS holds new grants into the affected areas")
+def _running(sim):
+    return (sim._run or {}).get("state") == "running"
+
+
+def _use(sim):
+    """One press for R04 to R08: validate, save and activate the draft, starting the simulation first when it does not run."""
+    sim._use_lanes()
+    _open(sim, "validate", sim._route_name)
+
+
+def _use_button(sim, enabled=True):
+    busy = sim._starting is not None
+    _button("Working..." if busy else "Use these lanes", "play", lambda: _act(sim, _use), primary=True, enabled=enabled and not busy)
 
 
 def _cancel_activation(sim):
@@ -523,8 +530,10 @@ def library(sim, net):
             else:
                 _button("Create routes from the scene missions", "pin", lambda: _act(sim, _from_missions), enabled=sim._stage is not None)
             changed = sim._active_revision is None or sim._draft.hash != sim._active_revision.get("networkHash")
-            _button("Validate and save the draft", "check", lambda: _open(sim, "validate"), enabled=changed)
-        w.info_line("Structural edits use a validated replacement revision. Deletion is blocked while a route is occupied or referenced.")
+            _button("Check step by step", "check", lambda: _open(sim, "validate"), enabled=changed)
+            _use_button(sim, changed)
+        w.info_line("These lanes are not in use yet. Use these lanes checks them, saves them and switches the robots to them." if changed
+                    else "The robots use these lanes. Any change here is a draft until you press Use these lanes.")
 
 
 def _stepper(sim):
@@ -656,8 +665,9 @@ def geometry(sim, net):
     with ui.HStack(height=34, spacing=8):
         if sim._route_name:
             _button("Configure rules", "gear", lambda: _open(sim, "rules", sim._route_name))
-        _button("Validate lanes", "play", lambda: _check_lanes(sim), primary=True, enabled=sim._route_future is None)
-        w.info_line("The draft changes nothing on the floor: the AGVs use it once it is validated, saved and activated.")
+        _button("Check lanes", "check", lambda: _check_lanes(sim), enabled=sim._route_future is None)
+        _use_button(sim, sim._active_revision is None or sim._draft.hash != sim._active_revision.get("networkHash"))
+        w.info_line("A draft changes nothing on the floor until you press Use these lanes.")
 
 
 def _pixel(widget, x, y):
@@ -737,7 +747,9 @@ def validation(sim, stage, net, outcome):
                 w.label("    " + message, "amber", word_wrap=True, height=0)
         if outcome.passed:
             w.info_line("An edit after validation clears the passed status. Return to validation before saving or activation.")
-            _button("Save revision", "doc", lambda: _act(sim, _save), primary=True, enabled=not busy)
+            with ui.HStack(height=34, spacing=8):
+                _use_button(sim, not busy)
+                _button("Only save", "doc", lambda: _act(sim, _save), enabled=not busy and sim._starting is None)
         else:
             w.info_line("Save / activate remains blocked for this invalid candidate. Fix the issue and revalidate.", "bad_circle", "#F0AA28")
             _button("Fix in editor", "gear", lambda: _act(sim, _fix, _issue(sim)), primary=True)
@@ -769,14 +781,22 @@ def revision(sim, net):
             with w.panel("CURRENTLY ACTIVE", height=170):
                 w.label(f"r{active['number']}" if active else "none", "number", height=34)
                 w.label("Existing traffic continues", "muted", height=24)
-        w.info_line(f"Graph {('r' + str(active['number'])) if active else 'none'} remains active. The new graph becomes eligible only after "
-                    "the controlled activation gate.")
-        w.info_line("Reload restores the saved configuration. Inventory is seeded only for a new scenario.")
-        _button("Request activation", "play", lambda: _act(sim, _request_activation, number), primary=True)
+        w.info_line(f"r{number} is saved but not in use. " + ("The robots switch to it once the changed lanes are clear." if _running(sim) else
+                    "Use these lanes starts the simulation and switches the robots to it."))
+        _use_button(sim)
     w.info_line(line, "doc", "#FFFFFF")
 
 
 def _waiting(sim, pending, active):
+    if not _running(sim):  # the gates read where the robots really stand, so nothing can clear before the run
+        with w.panel(f"r{pending['number']} is saved and ready", height=120):
+            w.label("The robots switch to these lanes by themselves once the simulation runs.", height=22)
+            with ui.HStack(height=34, spacing=8):
+                button = w.IconButton(sim._start_button.text, "play", sim._start_pressed, primary=True)
+                button.enabled = sim._start_button.enabled
+                button.build()
+                _button("Cancel", "stop", lambda: _act(sim, _cancel_activation), enabled=pending["state"] != "recording")
+        return
     area, vehicle = pending.get("waiting") or (None, None)
     title = f"Waiting for {area}" if area else "Recording the activation" if pending["state"] == "recording" else "Checking clearance"
     with w.panel(title, height=300, subtitle=f"affected: {', '.join(pending['areas']) or '…'}"):
@@ -786,7 +806,9 @@ def _waiting(sim, pending, active):
                     "", word_wrap=True, height=0)
         w.label("Activation gates", "section", height=26)
         for index, (name, ok, detail) in enumerate(pending["gates"] or [], 1):
-            w.check_chip(f"{index}  {name}" + (f" — {detail}" if detail and not ok else ""), ok)
+            w.check_chip(f"{index}  {name}", ok)
+            if detail and not ok:
+                w.label(f"        {detail}", "amber", word_wrap=True, height=0)
         if pending.get("error"):
             w.label(pending["error"], "amber", word_wrap=True, height=0)
         w.info_line("Proceeds only after the full vehicle/load footprint clears, reservations release and state is reconciled. "

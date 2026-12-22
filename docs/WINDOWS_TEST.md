@@ -320,15 +320,19 @@ The **Warehouse Simulator** window opens and loads the warehouse by itself. Wait
 **5. Route lanes.** Nothing to do for a new database: **Start simulation** sets up the authored lanes itself. Two cases need the page
 **Setup** → **Routes**:
 - **After pulling new code that changes the lanes** (the Simulator keeps the last active graph until you do this): **Load authored lanes** →
-  **Validate and save the draft** → **Validate route** → **Save revision** → **Request activation**. It waits until the affected areas are
-  clear and then shows **Graph rN active**.
+  **Use these lanes**. That checks and saves them, starts the simulation if it does not run, and switches the robots over once the changed
+  lanes are clear (**Graph rN active**).
 - **To change where the AGVs drive:** **Edit AGV lanes**. Drag a point or bend; **Add bend** and **Draw lane** add to the lanes; a chosen lane
-  can be made one-way or deleted, a chosen point placed by its x and y. Then **Validate lanes** → **Save revision** → **Request activation**.
+  can be made one-way or deleted, a chosen point placed by its x and y. Then **Use these lanes**.
   Check on the PC that the map follows the mouse exactly (it could not be tried outside Isaac): the point must stay under the pointer. If it does
   not, photograph it and use the x and y fields.
 
-**6. Run.** Press **Start simulation** (top right). It sets up what is missing, one step after the other: lanes, run, controls, Play, activation.
-The line under the title names the step, and the reason if one fails; correct that and press it again. **Setup** → **Overview** lists what is done.
+**6. Test each type of robot (new, 2026-12-23).** **Setup** → **Overview** → **Test** on *Pallet AGV*, then *Carton AMR*, then *Trolley AMR*.
+The first press starts the simulation by itself with the orders on hold. One robot of that type drives its journey empty and goes back to
+its place; the card shows what it waits for and how it ended. **Test again** takes the other robot of the type. Photograph the three cards.
+
+**7. Run.** Press **Start orders** (after tests) or **Start simulation**. It sets up what is missing, one step after the other: lanes, run,
+controls, Play, activation. The box at the top of **Overview** names the step, and the whole reason if one fails; correct that and press again.
 **Vehicles** tab, Nav2 stacks: all five must go from *starting* to *running*; allow a few minutes. The FMS then hands out the work by itself.
 A **fleet RViz** window opens with the stacks: the map (as soon as the first stack is up), every vehicle's frames, pose arrow and planned
 path, and the three Carter front cameras in their own panels. Photograph it next to the Isaac viewport. If it does not open, the

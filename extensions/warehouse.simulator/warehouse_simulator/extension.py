@@ -133,6 +133,9 @@ def discover_fleet(stage):
 class WarehouseSimulatorExtension(omni.ext.IExt):
     """Drive the real USD prims and publish their actual poses to the WMS."""
 
+    _use_draft = False  # the start under way has to put the draft of Setup > Routes in use, not only the lanes that are active
+    _overview_elapsed = 0.0
+
     def on_startup(self, ext_id: str) -> None:
         self._ext_id = ext_id
         self._settings = carb.settings.get_settings()
@@ -401,16 +404,50 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
 
     def _start_pressed(self) -> None:
         """The Start button: Resume a paused run, cancel a start under way, else carry out every step that is still open."""
+        fms = self._fms_page()
         if self._starting is not None:
-            self._starting = None
+            self._starting, self._use_draft = None, False
+            if fms is not None:
+                fms.cancel_robot_tests()
             self._run_notice = run_control.Chip("Start cancelled: the steps already done are kept", True)
+        elif (self._run or {}).get("state") == "running" and getattr(fms, "orders_held", False):
+            fms.orders_held = False
+            self._run_notice = run_control.Chip("The orders are being served", True)
         elif (self._run or {}).get("state") == "paused":
             self._run_action("start")
         else:
-            self._starting = set()
-            self._run_error = self._station_error = None
-            self._station_elapsed = 99.0  # read the ledger now
-            self._discover()
+            if fms is not None:
+                fms.orders_held = False
+            self._begin_start()
+        self._render_run()
+
+    def _begin_start(self) -> None:
+        self._starting = set()
+        self._run_error = self._station_error = None
+        self._station_elapsed = 99.0  # read the ledger now
+        self._discover()
+
+    def _use_lanes(self) -> None:
+        """Setup > Routes, Use these lanes: check, save and activate the draft; without a run this starts the simulation, because the
+        gates of an activation read where the vehicles really stand."""
+        self._use_draft = True
+        if self._starting is None:
+            self._begin_start()
+        self._render_run()
+
+    def _test_robot(self, role: str) -> None:
+        """Setup > Overview: one robot of this type drives an empty journey. Without a run it starts one, with the orders on hold."""
+        fms = self._fms_page()
+        if fms is None:
+            self._run_notice = run_control.Chip("The FMS extension is not running, so no robot can be tested", False)
+        else:
+            fms.test_robot(role)
+            state = (self._run or {}).get("state", "stopped")
+            if state == "paused":
+                self._run_action("start")
+            elif state != "running" and self._starting is None:
+                fms.orders_held = True
+                self._begin_start()
         self._render_run()
 
     def _saved_lanes(self) -> int | None:
@@ -425,19 +462,24 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         if self._starting is None or self._run_future is not None or self._route_future is not None:
             return
         fms, outcome = self._fms_page(), self._route_outcome
+        active = self._active_revision or {}
+        if self._use_draft and self._draft is not None and self._draft.hash != active.get("networkHash"):
+            active = {}  # the lanes in use are not the ones the operator asked for
         step = run_control.next_step(
             self._run, error=self._start_error(), setup_ready=self._setup_ready(), synced=self._slots_synced,
-            active=(self._active_revision or {}).get("number"), saved=self._saved_lanes(), has_draft=self._draft is not None,
+            active=active.get("number"), saved=self._saved_lanes(), has_draft=self._draft is not None,
             passed=outcome.passed if outcome is not None and self._draft is not None and outcome.hash == self._draft.hash else None,
             activation=fms.activation_status() if fms is not None else None, stopped=self._timeline.is_stopped())
+        if self._use_draft and step.name != "stop":  # Setup > Routes follows along
+            self._route_step = "validate" if step.name in ("validate", "save") else "revision"
         if step.name == "wait" or step.name == "rewind" and step.name in self._starting:
             return self._say_start(step.text, True)
         if step.name in ("done", "stop"):
-            self._starting = None
-            edited = self._draft is not None and self._active_revision and self._draft.hash != self._active_revision.get("networkHash")
-            return self._say_start(step.text + ("; the draft in Setup > Routes is not in use yet" if edited else ""), step.name == "done")
+            used, self._starting, self._use_draft = self._use_draft, None, False  # used: the ledger read that shows it comes later
+            edited = not used and self._draft is not None and self._active_revision and self._draft.hash != self._active_revision.get("networkHash")
+            return self._say_start(step.text + ("; the draft in Setup > Routes is not in use yet (Use these lanes)" if edited else ""), step.name == "done")
         if step.name in self._starting:
-            self._starting = None
+            self._starting, self._use_draft = None, False
             why = (self._run_notice.label if step.name in ("initialize", "start") else fms.status.text if step.name == "activate" and fms
                    else self._route_message)
             return self._say_start(f"{step.text} failed: {why}", False)
@@ -449,12 +491,14 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
             elif step.name == "activate":
                 if fms is None:
                     raise ValueError("the FMS extension is not enabled")
+                if (fms.activation_status() or {}).get("state") == "waiting":
+                    fms.cancel_activation()  # it waits for older lanes
                 fms.request_activation(self._saved_lanes())
             else:
                 {"load": self._load_route_draft, "validate": self._validate_route, "save": self._save_route,
                  "rewind": self._timeline.stop}[step.name]()
         except (ValueError, RuntimeError, OSError) as error:
-            self._starting = None
+            self._starting, self._use_draft = None, False
             self._say_start(f"{step.text} failed: {error}", False)
 
     def _say_start(self, text: str, ok: bool) -> None:
@@ -471,7 +515,9 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
 
     def _run_action(self, action: str) -> None:
         if action in ("pause", "stop", "reset"):
-            self._starting = None
+            self._starting, self._use_draft = None, False
+        if action in ("stop", "reset") and self._fms_page() is not None:
+            self._fms_page().cancel_robot_tests(stopped=True)
         if self._run_future is not None and self._run_pending == "refresh":
             self._run_pressed = action  # the background refresh is under way: _poll_run presses the button again when it is done
         elif self._run_future is None:
@@ -632,7 +678,8 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
     def _render_run(self) -> None:
         if not getattr(self, "_fleet_scene", False) or not hasattr(self, "_run_label"):
             return
-        enabled = run_control.controls(self._run, self._setup_ready(), self._starting is not None)
+        enabled = run_control.controls(self._run, self._setup_ready(), self._starting is not None,
+                                       getattr(self._fms_page(), "orders_held", False))
         self._initialize_button.enabled = enabled.initialize
         self._start_button.enabled = enabled.start
         self._start_button.text = enabled.start_label
@@ -648,6 +695,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         view = getattr(self, "_view", None)
         if view is not None:
             self._run_label.style = view.run_colors(ok)
+            view.refresh_overview(self)
 
     def _set_tab(self, name):
         self._tab_name = name
@@ -747,7 +795,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
                 self._route_message = f"Saved setup {result['number']:02d}: reload restores it"
                 self._station_elapsed = 99.0
             else:
-                self._route_message = f"Saved as revision {result['number']}. Request activation when the affected area can clear."
+                self._route_message = f"Saved as revision {result['number']}. Use these lanes switches the robots to it."
                 self._station_elapsed = 99.0
         except Exception as error:
             self._route_message = f"Route {job} failed: {error}"
@@ -755,6 +803,10 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
 
     def _poll_station(self, dt):
         self._station_elapsed += dt
+        self._overview_elapsed += dt
+        if self._overview_elapsed >= 0.5:
+            self._overview_elapsed = 0.0
+            self._view.refresh_overview(self)
         self._poll_route()
         if self._spawn is not None:
             self._advance_spawn()
@@ -877,8 +929,8 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
                                + (", ".join(enabled) if enabled else "no vehicle commissioned"))
                 ready += 1
         self._fleet_details.text = "\n".join(details) or "No fleet transport legs discovered."
-        self._set_ui("Phase 1 transport legs — no motion commands sent" + (" | lidar off" if getattr(self, "_lidar_note", "") else ""),
-                     f"Docking preflight: {ready}/{len(routes)} passed")
+        started = any(row["ready"] for row in sim_commissioning.status(self._stage)["vehicles"].values())
+        self._set_ui(f"{ready} of {len(routes)} journeys ready: see Fleet > Commissioning" if started and ready < len(routes) else "", "")
 
     async def _enable_ros2_bridge(self) -> bool:
         """Enable the built-in bridge after Kit and the viewport have settled."""
@@ -1322,5 +1374,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
     def _set_ui(self, status: str, progress: str) -> None:
         if self._status_label:
             self._status_label.text = status
+            self._status_label.visible = bool(status)  # an empty label would still take half of the line from the run's message
         if self._progress_label:
             self._progress_label.text = progress
+            self._progress_label.visible = bool(progress)

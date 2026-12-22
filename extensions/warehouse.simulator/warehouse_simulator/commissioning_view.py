@@ -10,7 +10,8 @@ from warehouse_ui import widgets as w
 
 ROW = 32
 COLUMNS = [("Vehicle", 140), ("Ready", 150), ("Loaded radius", 190), ("Source", 120), ("Manual", 0)]
-NOTE_LINES = ("Simulation-derived: loaded radii are geometric estimates, not measurements, and are not live docking evidence.",
+NOTE_LINES = ("Start simulation does all of this by itself. Use this page only to set a vehicle by hand or to look at the values.",
+              "Simulation-derived: loaded radii are geometric estimates, not measurements, and are not live docking evidence.",
               "Everything is written to the session layer only; the scene file is never changed.")
 SOURCES = {"simulation": "simulation", "manual": "manual"}
 
@@ -85,7 +86,7 @@ def section(sim, stage):
         for line in NOTE_LINES:
             w.info_line(line, "info")
         with ui.HStack(height=34, spacing=8):
-            w.IconButton("Auto-commission fleet", "play", lambda: act(sim, sim._commission_auto), primary=True).build()
+            w.IconButton("Auto-commission fleet", "play", lambda: act(sim, sim._commission_auto)).build()
             w.IconButton("Clear commissioning", "reset", lambda: act(sim, sim._commission_clear)).build()
         with ui.VStack(spacing=2):
             with ui.ZStack(height=30):

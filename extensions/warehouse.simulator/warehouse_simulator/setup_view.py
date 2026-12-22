@@ -105,8 +105,11 @@ def chips(stage: Usd.Stage) -> list[tuple[str, bool]]:
     templates = bool(sources) and all(
         _target(p, "spawnTemplate") and stage.GetPrimAtPath(_target(p, "spawnTemplate")) for p in sources)
     markers = _children(stage, "Placements")
-    placements = bool(markers) and all(_attribute(m, "placementValidated") is True for m in markers)
-    return [("Scene bindings valid", bindings), ("Templates resolved", templates), ("Placement markers validated", placements),
+    checked = [_attribute(m, "placementValidated") is True for m in markers]
+    untouched = bool(checked) and not any(checked)  # Start checks them all at once: before it there is nothing for the operator to do
+    placements = untouched or bool(checked) and all(checked)
+    return [("Scene bindings valid", bindings), ("Templates resolved", templates),
+            ("Placement markers: checked by Start" if untouched else "Placement markers validated", placements),
             ("Setup ready", bindings and templates and placements)]
 
 

@@ -318,3 +318,24 @@ Arch 63, 64, 93–95, 104. The shop's own pages are unchanged: they need a payme
 
 Differences from the slides: orders survive a new run (owner, 2026-12-16), so an order is found whatever `run_id` is sent. No 429: nothing queues requests.
 
+## Simpler start, robot tests, plain-language window (owner, 2026-12-23)
+Owner, with a photo of the workstation: activation is too complicated, starting should be simpler, a button to test each robot type,
+a more intuitive window. The photo showed a dead end: **Request activation** was pressed before any run existed. Its first gate reads
+where the vehicles stand, which is known only after Start has set them up, so it could never pass, and the message was cut off.
+
+| Area | Before | Now |
+|---|---|---|
+| Lanes into use | Validate, Save revision, Request activation, then Start; in the wrong order it waited for ever | **Use these lanes**: one press validates, saves, starts the simulation if needed and activates. The three gates are unchanged; the single steps stay under *Check step by step* |
+| Activation without a run | "set measured warehouse:loadedRadius…", cut off | "The robots switch to these lanes by themselves once the simulation runs", with a Start button; Start takes a waiting request along |
+| A newer draft while an older one waits | Refused | The older request gives way |
+| Robot tests | Only the guided test of a named route, on its page, after activation; it did not start a vehicle's Nav2 | **Test** per type on the Overview: starts the run if needed (orders on hold), wakes one robot, drives its mission empty, reports the end. **Start orders** then lets the shop's orders go |
+| A test or charger drive as the first job of a run | The FMS had not adopted the scene yet and would have stopped the vehicle | Every job adopts it first |
+| Overview | Chips, a text checklist, *Open Routes* as the green button | A box that says what is going on and what to press, four steps, the test cards, the robots. Errors are shown whole |
+| Header and footer | "Phase 1 transport legs - no motion commands sent", "Docking preflight 0/9", amber chips before Start | Empty when there is nothing to do; amber only for a real fault |
+| Commissioning page | A green *Auto-commission fleet* looked like a required step | Says that Start does it |
+
+Checked: Gazebo with the real Nav2 and the real buttons, twice. Run 1 began with the photo's situation (activation requested, nothing
+running); then the three tests (AGV_01, AMR_01, AMR_03 all arrived), **Start orders**, and one retail and one bulk order dispatched. Run 2
+changed an AGV lane while running: saved and active 3 s after the press, then a pallet delivered and dispatched. The pages were looked at
+through an HTML stand-in for omni.ui, not in Isaac. Not checked: the look and the buttons in Isaac itself.
+Limits: a test drives one fixed mission per type (`TEST_ROUTES`); a test that ends in a fault is cleared under Fleet > Dispatch & traffic.
