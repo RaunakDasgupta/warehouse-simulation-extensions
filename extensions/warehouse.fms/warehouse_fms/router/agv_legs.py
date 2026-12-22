@@ -15,7 +15,7 @@ STEP = 0.1  # m between returned points
 STAGING = 2.0  # m of straight docking run (the guided controller's docking distance)
 JOINS = (2.0, 3.0, 4.0, 6.0, 8.0, 10.0, 12.0, 15.0)  # m from the end junction where a Dubins curve may meet the lane
 FREE_ZONE = JOINS[-1]  # m: corners this near either end may be replaced by the end curves, so the search lets them through
-SNAP = 3.0  # m: how far an undocked vehicle may stand from the graph
+SNAP = 12.0  # m: how far an undocked vehicle may stand from the graph, as after a step-aside (yield_spot.RINGS); the map check still applies
 # m: the tightest corner a leg may keep where the lanes leave no room for the planning radius. The forklift steers 60 degrees on a 1.39 m
 # wheelbase (0.80 m); the guided controller stays inside 0.89 m (controllers.guided.Limits.max_curvature); a test keeps this above both
 MIN_RADIUS = 1.0
@@ -204,13 +204,15 @@ def _at(points, s):
 
 
 def _s_of(points, xy):
-    """Path length to the vertex nearest `xy`."""
+    """Path length to the point nearest `xy`, between vertices too: straightening a lane drops the vertices of the nodes on it."""
     best, s, best_s = math.inf, 0.0, 0.0
-    for i, p in enumerate(points):
-        if i:
-            s += math.dist(points[i - 1], p)
-        if math.dist(p, xy) < best:
-            best, best_s = math.dist(p, xy), s
+    for a, b in zip(points, points[1:]):
+        seg = math.dist(a, b)
+        f = max(0.0, min(1.0, ((xy[0] - a[0]) * (b[0] - a[0]) + (xy[1] - a[1]) * (b[1] - a[1])) / (seg * seg))) if seg else 0.0
+        off = math.dist(xy, (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f))
+        if off < best - 1e-9:
+            best, best_s = off, s + f * seg
+        s += seg
     return best_s
 
 
@@ -332,7 +334,7 @@ def agv_leg(network, start, start_port, goal, goal_port, radius, clear=None):
     candidate against the map. Raises ValueError with the reason when there is no clear pallet leg."""
     if goal_port not in network.nodes:
         raise ValueError(f"unknown goal node {goal_port}")
-    origin = start_port or rn.nearest_node(network, start[:2], SNAP)
+    origin = start_port or rn.nearest_node(network, start[:2], SNAP, "pallet")
     if origin is None:
         raise ValueError(f"the AGV at ({start[0]:.1f}, {start[1]:.1f}) is more than {SNAP:g} m from the route graph")
     problems = []

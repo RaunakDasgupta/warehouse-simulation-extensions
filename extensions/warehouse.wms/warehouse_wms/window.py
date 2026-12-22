@@ -143,7 +143,7 @@ def load_panel(ext, snapshot, order, load, height):
             w.IconButton("Select load in scene", "target", lambda code=card["Load"]: ext._select_load(code)).build()
             w.IconButton("View transport", "arrow_down", lambda: ext._tab("Transport requests")).build()
         if ext._show_carton and load:
-            lines = [f"{item['carton'] + ': ' if item.get('carton') else ''}{item.get('qty', '?')} x {item.get('sku', '?')} {item.get('name', '')}" for item in load.get("contents") or []]
+            lines = [f"{item['carton'] + ': ' if item.get('carton') else ''}{item.get('qty', '?')} x {item.get('sku', '?')} {item.get('name') or ''}" for item in load.get("contents") or []]
             for line in lines or ["No contents reported."]:
                 w.label(line, "muted")
         w.label("The same cartons continue to shipping after packing." if str(load.get("id", "")).startswith("CARTON_") else "", "green")

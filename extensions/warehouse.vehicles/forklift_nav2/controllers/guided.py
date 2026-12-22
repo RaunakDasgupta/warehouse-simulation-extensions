@@ -2,8 +2,8 @@
 
 Tracks the path's nearest point with curvature feedforward plus lateral and heading feedback (pure pursuit would cut a 4 m arc by about
 lookahead^2 / 2R, beyond the 0.10 m AGV target). The path is split at its cusps into pieces driven forward or in reverse; each piece
-ends in a stop. Speed: the loaded or unloaded cruise speed, ramped within the acceleration limit, slowed on a stopping curve, and held to
-the docking speed over the final approach. Output is the front-axle twist (base_link) the forklift's command gate turns into rear
+ends in a stop. Speed: the loaded or unloaded cruise speed, ramped within the acceleration limit, slowed before a curve so the same limit
+holds sideways, slowed on a stopping curve, and held to the docking speed over the final approach. Output is the front-axle twist (base_link) the forklift's command gate turns into rear
 steering. Pure Python: runs in the ROS worker and in pytest.
 """
 import math
@@ -23,7 +23,7 @@ PLAN_BRAKE = 0.8  # stopping curves use 80 % of the deceleration limit, so the l
 class Limits:
     cruise_loaded: float
     cruise_unloaded: float
-    accel: float  # m/s^2, also used to brake
+    accel: float  # m/s^2, also used to brake and as the sideways limit in curves
     docking_speed: float
     reverse_speed: float = 0.5  # m/s; not on the slides: the reversing speed kept since 2026-12-17
     dock_distance: float = 2.0  # m of final approach at docking speed
@@ -74,7 +74,7 @@ def pieces(points):
 
 
 class _Piece:
-    def __init__(self, points, offset):
+    def __init__(self, points, offset, accel):
         self.points = points
         self.s = [0.0]
         for a, b in zip(points, points[1:]):
@@ -85,6 +85,10 @@ class _Piece:
                         for i in range(1, len(points))]
         w = 3  # smooth the polyline's curvature over +-3 samples (0.3 m)
         self.curvature = [sum(turn[max(0, i - w):i + w + 1]) / len(turn[max(0, i - w):i + w + 1]) for i in range(len(turn))]
+        # the fastest speed at each sample that keeps v^2 * curvature within `accel` there and can still brake for the curves ahead
+        self.speed = [math.sqrt(accel / max(abs(k), 1e-6)) for k in self.curvature]
+        for i in range(len(points) - 2, -1, -1):
+            self.speed[i] = min(self.speed[i], math.sqrt(self.speed[i + 1] ** 2 + 2 * PLAN_BRAKE * accel * (self.s[i + 1] - self.s[i])))
         self.offset = offset  # path length before this piece
         self.length = self.s[-1]
 
@@ -94,7 +98,7 @@ class GuidedController:
         dense = _densify(path)
         self.pieces, offset = [], 0.0
         for points in pieces(dense):
-            piece = _Piece(points, offset)
+            piece = _Piece(points, offset, limits.accel)
             self.pieces.append(piece)
             offset += piece.length
         self.total = offset
@@ -149,7 +153,7 @@ class GuidedController:
             target = 0.0
         else:
             target = min(self.cruise, self.limits.reverse_speed) if self.gear == "reverse" else self.cruise
-            target = min(target, math.sqrt(2 * brake * max(left - END_TOLERANCE, 0.0)) + self.limits.accel * dt)
+            target = min(target, piece.speed[i], math.sqrt(2 * brake * max(left - END_TOLERANCE, 0.0)) + self.limits.accel * dt)
             if self.current + 1 == len(self.pieces):
                 dd, docking = self.limits.dock_distance, self.limits.docking_speed
                 target = min(target, docking if final_left <= dd else math.sqrt(docking ** 2 + 2 * brake * (final_left - dd)))

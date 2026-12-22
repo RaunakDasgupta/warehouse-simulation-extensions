@@ -90,4 +90,27 @@ Second half of the step:
 A scene without `/World/Fleet/Missions` no longer gets forklift controls or automatic map discovery from this extension.
 
 Open: the owner saves and activates the new route draft in Setup > Routes; then the Isaac run (one pallet AGV ASRS → processing → D4 and
-Inbound → ASRS, back to H2). Nothing of RB.4 has run in Isaac yet.
+Inbound → ASRS, back to H2). Nothing of RB.4 has run in Isaac yet. Correction: the return to the holding position was missing when RB.4 was
+reported as code done; it came with RB.5.
+
+## RB.5 Carton AMR: batches, corridor, return home (2026-12-22, code done; Isaac run open)
+
+| What | Before | Now |
+|---|---|---|
+| What a carton AMR carries | One carton per order | The order's cartons as one batch (V8 slide 08): the storefront order's lines decide them, at most four, one per unit below four units. The batch keeps its load ID; its cartons are `CARTON_7_1` … `_4`. The shop needed no change |
+| Batch in the scene | One carton at full size | Up to four cartons, 2 × 2, at half scale |
+| Carton lanes | 77 lanes allowed cartons | 38: pick faces, packing, shipping, H1's stand-in docks (route data only, no geometry) |
+| Keep-out | Nav2 could plan anywhere on the floor | Each carton stack gets a map copy with everything outside its lanes occupied (2.0 m each side, 1.5 m on spurs); 30,934 → 1,181 m² |
+| After a job | Vehicles stayed at the last port | Every vehicle returns to its holding position after 15 s without work |
+| AGV on its way home | Took the first heading that worked; one that had stepped aside was refused ("more than 3 m from the route graph") | Takes the shortest way clear of parked vehicles, in either heading, or drives straight back beside its dock. Undocked AGVs join the nearest pallet lane up to 12 m away |
+| Guided AGV in curves | Cruise speed in every curve | Slows so sideways acceleration stays within the limit |
+| Joining a straight lane | Nodes in the middle of a straightened lane were not found, so some legs were refused | Any point on the lane counts |
+| Test orders | One unit, so one carton | Four units |
+
+Checked in Gazebo, not in Isaac: one retail order pick → pack → ship → home (at most 0.52 m from its lane), and one pallet order with both AGVs back
+on their docks (365 s). An earlier pallet run left its path by 0.75 m: the curve limit alone did not cure it, the Gazebo model's
+turn-rate cap was the second cause.
+
+Known limits: an AGV leaving for a job still asks the AGV parked beside the lane to step aside (the lane runs 2–2.4 m from both docks and moving it did
+not help). A returning vehicle finishes its trip before taking a job. A running stack keeps its corridor until restarted. PACKING_OUT → SHIPPING_IN stays an AMR leg, as the scene has no conveyor there.
+Open: the owner activates the route draft; then the Isaac run (pick face → packing, back to H1).

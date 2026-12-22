@@ -119,7 +119,7 @@ def main():
 def scenario_file(args):
     """The orders a scenario run works on (warehouse.wms order_sync.ScenarioOrders): --retail cartons and --bulk pallets at the start,
     with the stock they need. Replenishments and the trolley are the warehouse's own work, not the shop's: driver.py asks the ledger."""
-    orders = [{"at": 0, "code": f"ORD_{9001 + k}", "channel": "retail", "lines": [{"sku": "R-1", "qty": 1}]} for k in range(args.retail)]
+    orders = [{"at": 0, "code": f"ORD_{9001 + k}", "channel": "retail", "lines": [{"sku": "R-1", "qty": 4}]} for k in range(args.retail)]
     orders += [{"at": 0, "code": f"ORD_{9101 + k}", "channel": "bulk", "lines": [{"sku": "B-1", "qty": 1}]} for k in range(args.bulk)]
     inventory = [{"sku": "R-1", "name": "Retail carton", "channel": "retail", "systemId": "AUTOSTORE", "locationId": "AS_1", "quantity": 50},
                  {"sku": "B-1", "name": "Bulk pallet", "channel": "bulk", "systemId": "ASRS", "locationId": "ASRS_BIN_1", "quantity": 20},

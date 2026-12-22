@@ -33,7 +33,7 @@ YIELD = "YIELD_"  # the load ID of a vehicle stepping aside
 TEST = "ROUTETEST_"  # the load ID of an empty guided route test (wireframe R08)
 HOME = "HOME_"  # the load ID of an empty vehicle going back to its holding position (H1 / H2, V8 slides 07 and 08)
 HOME_AFTER_SECONDS = 15.0  # simulation seconds without a job before it goes: longer than the packing step, so it can take the next leg
-HOME_NEAR = 1.0  # m: this close to its dock node a vehicle is on its holding position
+HOME_NEAR = 1.5  # m: this close to its dock node a vehicle is on its holding position (the forklifts stand 0.8 m from theirs)
 YIELD_AFTER_SECONDS = 8.0  # how long a path must stay blocked by a parked vehicle before that vehicle is asked to step aside
 YIELD_COOLDOWN_SECONDS = 60.0
 HAND_BACK_HOLD_SECONDS = 15.0  # a handed-back load waits at least this long (W1.15; was 60 s), and until the vehicle it gave way for
@@ -959,7 +959,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
             return
 
     def _home_leg(self, vehicle, home, field):
-        """(pose, [route]) back to the holding position. An AGV may park facing either way: it cannot turn on the spot."""
+        """(pose, [route]) back to the holding position. An AGV cannot turn on the spot, so it may park facing either way: it takes the
+        shortest way that is clear of the other vehicles, or the shortest if none is."""
         (xy, radius), dock = field[vehicle], f"DOCK_{vehicle}"
         role = VEHICLE_ROLES[vehicle]
         if role != "pallet":
@@ -971,14 +972,25 @@ class WarehouseFmsExtension(omni.ext.IExt):
             return home, [[p for i, p in enumerate(points) if i == 0 or math.dist(p, points[i - 1]) > 0.05]]
         from .router import agv_legs
 
-        start, clear, problem = (*xy, self._heading(vehicle)), agv_legs.clearance_check(self._map_clearance(), radius), None
+        start, clear = (*xy, self._heading(vehicle)), agv_legs.clearance_check(self._map_clearance(), radius)
+        ways, problem = [], None
         for heading in (home[2], home[2] + math.pi):
             pose = (*home[:2], heading)
-            try:
-                return pose, [agv_legs.first_leg(self.network, start, pose, dock, clear)]
-            except ValueError as error:
-                problem = error
-        raise problem
+            tries = [lambda: agv_legs.first_leg(self.network, start, pose, dock, clear)]
+            if math.dist(xy, home[:2]) <= agv_legs.SNAP:  # it stepped aside: straight back, off the graph
+                tries.append(lambda: agv_legs.aside_leg(start, pose, clear=clear))
+            for way in tries:
+                try:
+                    points = way()
+                except ValueError as error:
+                    problem = problem or error
+                    continue
+                cells, _ = self.ops.traffic.proposal(points, radius, ())
+                ways.append((bool(self.ops.traffic.standing_on(vehicle, cells, field, points=points)), agv_legs.length(points), pose, points))
+        if not ways:
+            raise problem
+        _, _, pose, points = min(ways, key=lambda way: way[:2])
+        return pose, [points]
 
     def _step_aside_heading(self, vehicle):
         """Which way a forklift (it cannot turn on the spot) really faces, for a step-aside it reaches in one arc. From PhysX; failing

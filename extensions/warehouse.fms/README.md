@@ -46,7 +46,7 @@ request; opening this window does not consume WMS orders.
    actual pickup/station handoff, then click **Source released** for that robot (with automatic
    operation on, the FMS does this itself after checking the vehicle and load).
    The destination approach gets a separate plan and grant. Retail shipping is
-   a second request after packing; enter the **same carton ID**. An AMR or AGV
+   a second request after packing; enter the **same batch ID** (`CARTON_…`: one order, up to four cartons). An AMR or AGV
    does not spawn a load, move a belt, or complete an order by reaching a pose.
 4. Each grant reserves the full swept corridor (0.5 m grid, loaded radius plus
    0.6 m tracking allowance, conservatively rounded) and capacity-one zones
