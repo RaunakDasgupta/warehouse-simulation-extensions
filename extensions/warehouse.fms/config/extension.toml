@@ -13,5 +13,8 @@ category = "Simulation"
 "omni.timeline" = {}
 "omni.pip.compute" = {}
 
+[settings.exts."warehouse.fms"]
+batteryScale = 1.0  # tests and demonstrations: batteries drain and charge this many times faster
+
 [[python.module]]
 name = "warehouse_fms"

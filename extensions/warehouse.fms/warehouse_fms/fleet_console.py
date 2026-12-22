@@ -40,7 +40,8 @@ def example_movements(stage, missions_path: str) -> list:
 
 def endpoints(plan: dict) -> tuple:
     """(source port, destination port) names of a checked journey leg."""
-    return tuple(goal["port"].rsplit("/", 1)[-1] for goal in plan["goals"])
+    ports = tuple(goal["port"].rsplit("/", 1)[-1] for goal in plan["goals"])
+    return ports if len(ports) > 1 else (plan.get("from", ""), *ports)  # a job that goes on after a fault has one goal left
 
 
 def vehicle_states(records, controls, busy, field, interlocked=(), charging=()) -> list:

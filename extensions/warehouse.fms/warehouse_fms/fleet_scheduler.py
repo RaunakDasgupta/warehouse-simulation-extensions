@@ -14,12 +14,13 @@ class Policy:
     min_battery: float = 30.0  # percent needed to accept a job
     charge_below: float = 35.0  # idle vehicles below this are sent to charge
     charge_to: float = 90.0  # charging vehicles leave the dock at this level
+    reserve: float = 10.0  # percent left over after a job and the way to a charger
 
     @classmethod
     def from_baseline(cls, values):
         """The running FMS's policy: slide 17's thresholds from the parameter baseline (the field defaults serve the tests)."""
         return cls(min_battery=values["charging.mission_min_soc"], charge_below=values["charging.request_soc"],
-                   charge_to=values["charging.release_soc"])
+                   charge_to=values["charging.release_soc"], reserve=values.get("charging.reserve_soc", cls.reserve))
 
 
 @dataclass(frozen=True)
@@ -127,20 +128,28 @@ def plan_assignments(requests, vehicles, now: float, policy: Policy, distance, t
     return plan
 
 
-def charge_orders(vehicles, docks, policy: Policy, distance) -> list:
-    """docks: name -> (xy, role, occupant or None). Idle low vehicles go to the nearest free dock; charged ones leave."""
-    orders, claimed = [], {name for name, (_, _, occupant) in docks.items() if occupant}
-    for vehicle in sorted(vehicles, key=lambda v: v.id):
+def charge_orders(vehicles, docks, policy: Policy, distance, waiting=None) -> list:
+    """docks: name -> (xy, role, occupant or None). Idle low vehicles go to their own dock if it is free, else to the nearest free one;
+    charged ones leave. `waiting`: vehicle -> since when it needs a charge; it also counts above the request level, when no job fits its
+    battery any more. The lowest battery goes first, then the longest wait. Starts are staggered (V8 slide 15): while one vehicle of a
+    role charges, another one that may still work goes on working."""
+    orders, claimed, waiting = [], {name: occupant for name, (_, _, occupant) in docks.items() if occupant}, waiting or {}
+    charging = {v.role for v in vehicles if v.state == "charging"}
+    for vehicle in sorted(vehicles, key=lambda v: (v.battery or 0.0, waiting.get(v.id, 0.0), v.id)):
         if vehicle.battery is None:
             continue
         if vehicle.state == "charging" and vehicle.battery >= policy.charge_to:
             dock = next((n for n, (_, _, occupant) in docks.items() if occupant == vehicle.id), None)
             if dock:
                 orders.append(ChargeOrder("release", vehicle.id, dock))
-        elif vehicle.state == "idle" and vehicle.battery < policy.charge_below:
-            free = [(n, xy) for n, (xy, role, _) in docks.items() if role == vehicle.role and n not in claimed]
+        elif vehicle.state == "idle" and (vehicle.battery < policy.charge_below or vehicle.id in waiting
+                                          and vehicle.battery < policy.charge_to):
+            if vehicle.role in charging and vehicle.battery >= policy.min_battery:
+                continue
+            free = [(n, xy) for n, (xy, role, _) in docks.items() if role == vehicle.role and claimed.get(n, vehicle.id) == vehicle.id]
             if free:
-                name = min(free, key=lambda item: distance(vehicle.xy, item[1]))[0]
-                claimed.add(name)
+                name = min(free, key=lambda item: (item[0] != f"DOCK_{vehicle.id}", distance(vehicle.xy, item[1])))[0]
+                claimed[name] = vehicle.id
+                charging.add(vehicle.role)
                 orders.append(ChargeOrder("charge", vehicle.id, name))
     return orders

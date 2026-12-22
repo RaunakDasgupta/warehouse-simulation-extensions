@@ -8,8 +8,9 @@ import json
 import math
 
 try:  # inside Kit the FMS package is importable
-    from warehouse_fms import route_network as rn
-except ImportError:  # tests register the module under its plain name
+    from warehouse_fms import route_generator as gen, route_network as rn
+except ImportError:  # tests register the modules under their plain names
+    import route_generator as gen
     import route_network as rn
 
 PROFILES = {"pallet": "Forklift AGV · pallet", "carton": "Nova Carter AMR · carton", "trolley": "iw.hub AMR · trolley"}
@@ -148,6 +149,67 @@ def remove_point(net: dict, lane_id: str, index: int) -> dict:
     data = _edit(net)
     del lane(data, lane_id)["points"][index]
     return canonical(data)
+
+
+AREA_HALF = 3.5  # m: half the side of a junction's controlled area, as in the authored network (route_generator.Params.junction_half)
+HOLD_MIN = 3.0  # m along the lane from a junction to where a vehicle waits (route_network.Spec.hold_min)
+
+
+def _approach(points, centre, end: dict) -> float | None:
+    """How far from a new junction, along its lane `points`, the holding point goes: just outside the area. None: the lane's own end
+    `end` already is a place to wait there."""
+    length, distance = sum(math.dist(p, q) for p, q in zip(points, points[1:])), HOLD_MIN
+    outside = lambda x, y: max(abs(x - centre[0]), abs(y - centre[1])) >= AREA_HALF + 0.5
+    while distance <= length - 1.0:
+        if outside(*gen._split_at(points, distance)[0][-1]):
+            return distance
+        distance += 0.5
+    if end["kind"] in ("holding", "port", "dock") and length >= HOLD_MIN and outside(end["x"], end["y"]):
+        return None
+    raise ValueError(f"Too narrow for a junction: it is too close to {end['id']}")
+
+
+def add_junction(net: dict, lane_id: str, xy) -> tuple[dict, str]:
+    """A junction where a new lane can branch off: the lane is cut at its nearest point to xy, and gets the controlled area and a holding
+    point on each side. A route that owned the lane owns its pieces."""
+    edge, taken = lane(net, lane_id), {n["id"] for n in net["nodes"]} | {r["name"] for r in net["resources"]}
+    points = [tuple(p) for p in edge["points"]]
+    _, i = _nearest_on(points, xy)
+    (px, py), (qx, qy) = points[i], points[i + 1]
+    t = max(0.0, min(1.0, ((xy[0] - px) * (qx - px) + (xy[1] - py) * (qy - py)) / ((qx - px) ** 2 + (qy - py) ** 2 or 1.0)))
+    x, y = px + t * (qx - px), py + t * (qy - py)
+    area = [x - AREA_HALF, y - AREA_HALF, x + AREA_HALF, y + AREA_HALF]
+    for other in net["resources"]:
+        b = other["bounds"]
+        if other["kind"] == "junction" and area[0] < b[2] and b[0] < area[2] and area[1] < b[3] and b[1] < area[3]:
+            raise ValueError(f"Too narrow for a junction: it is too close to {other['name']}")
+    before, after = points[:i + 1] + [(x, y)], [(x, y)] + points[i + 1:]
+    name = next(f"J{k}" for k in range(1, 1000) if f"J{k}" not in taken)
+    data = _edit(net)
+    data["nodes"].append({"id": name, "kind": "junction", "x": x, "y": y, "port": None})
+    data["resources"].append({"name": name, "kind": "junction", "bounds": area})
+    pieces, back = [], _approach(before[::-1], (x, y), node(net, edge["a"]))
+    ahead = _approach(after, (x, y), node(net, edge["b"]))
+    ends = [edge["a"], name, edge["b"]]
+    if back is not None:
+        near, far = gen._split_at(before[::-1], back)
+        data, hold = place_holding(data, None, near[-1])
+        pieces, before, ends = [far[::-1]], near[::-1], [edge["a"], hold, name, edge["b"]]
+    pieces.append(before)
+    if ahead is not None:
+        near, far = gen._split_at(after, ahead)
+        data, hold = place_holding(data, None, near[-1])
+        pieces, ends = [*pieces, near, far], [*ends[:-1], hold, edge["b"]]
+    else:
+        pieces.append(after)
+    data = _edit(data)
+    made = [{**edge, "id": f"{lane_id}_{k}", "a": a, "b": b, "points": [list(p) for p in piece]}
+            for k, (a, b, piece) in enumerate(zip(ends, ends[1:], pieces), 1)]
+    data["edges"] = [e for e in data["edges"] if e["id"] != lane_id] + made
+    for owner in data["routes"]:
+        if lane_id in owner["edges"]:
+            owner["edges"] = [e for e in owner["edges"] if e != lane_id] + [e["id"] for e in made]
+    return canonical(data), name
 
 
 def set_lane(net: dict, lane_id: str, direction: str | None = None, role: str | None = None, allowed: bool = True) -> dict:

@@ -587,6 +587,17 @@ class Ledger:
             self._set("slots", "port", port, state="unknown", note=(reason or "")[:200])
             return _slot_out(self._slot(port))
 
+    def slot_block(self, port: str, on: bool, reason: str = "") -> dict:
+        """A station out of service takes no new reservation and starts nothing (V8 slide 18); what stands there stays there. It comes
+        back only when it is known what stands there."""
+        with self._tx():
+            slot = self._slot(port)
+            if not on and slot["state"] == "unknown":
+                raise ConflictError(f"{port} is not reconciled: say first what stands there.")
+            self._set("slots", "port", port, blocked=bool(on), note=(reason or "")[:200] or None)
+            self._log(port, "slot_blocked" if on else "slot_unblocked", reason=reason)
+            return _slot_out(self._slot(port))
+
     def reconcile_slot(self, port: str, observed: str, load_id: str | None = None) -> dict:
         """An operator looked at the port: it is empty, or holds the named load."""
         with self._tx():

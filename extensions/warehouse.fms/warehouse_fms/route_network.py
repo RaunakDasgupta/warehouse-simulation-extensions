@@ -8,7 +8,7 @@ import hashlib
 import heapq
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable
 
 ROLES = ("pallet", "carton", "trolley")
@@ -183,6 +183,31 @@ WIDER = {"trolley": 0.6}  # m: a carried trolley's circle is that much larger th
 CORRIDOR_HALF_WIDTH, SPUR_HALF_WIDTH = 2.0, 1.5  # m: a 4 m main corridor and 3 m spurs to the ports and docks (V8 slide 08)
 
 
+HERE = "HERE"
+
+
+def joined(network: Network, xy, role: str, reach: float = 3.0) -> "Network":
+    """The graph with a node HERE at the nearest point of the role's lanes, for a vehicle that stopped in the middle of a lane.
+    ValueError when no lane of its own is within `reach` metres."""
+    best = None
+    for edge in network.edges.values():
+        if role not in edge.roles:
+            continue
+        for i, (a, b) in enumerate(zip(edge.points, edge.points[1:])):
+            size = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2
+            t = max(0.0, min(1.0, ((xy[0] - a[0]) * (b[0] - a[0]) + (xy[1] - a[1]) * (b[1] - a[1])) / size)) if size else 0.0
+            at = (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
+            if best is None or math.dist(xy, at) < best[0]:
+                best = math.dist(xy, at), edge, i, at
+    if best is None or best[0] > reach:
+        raise ValueError(f"no {role} lane within {reach:g} m")
+    _, edge, i, at = best
+    halves = [replace(edge, id=f"{edge.id}<", b=HERE, points=(*edge.points[:i + 1], at)),
+              replace(edge, id=f"{edge.id}>", a=HERE, points=(at, *edge.points[i + 1:]))]
+    edges = {name: e for name, e in network.edges.items() if name != edge.id}
+    return replace(network, nodes={**network.nodes, HERE: Node(HERE, "via", *at)}, edges={**edges, **{e.id: e for e in halves}})
+
+
 def corridor(network: Network, role: str) -> list:
     """The floor a vehicle type may use: [(lane points, half width)]."""
     ends = {n.id for n in network.nodes.values() if n.kind in ("port", "dock")}
@@ -219,10 +244,20 @@ def _smooth_nodes(points, node_indices, limit_deg, reach=2.5):
 DRAWN_COST = 0.1  # a metre on a lane the operator drew for this journey counts as this much, so it wins over a shorter shared way
 
 
+def _named_for(network: Network, start: str, goal: str, role: str) -> list:
+    """The operator's routes for the drive from access point `start` to `goal` (Setup > Routes)."""
+    return [r for r in network.routes.values() if r.role == role and (
+        (r.source, r.destination) == (start, goal) or not r.one_way and (r.destination, r.source) == (start, goal))]
+
+
 def drawn_lanes(network: Network, start: str, goal: str, role: str) -> frozenset:
-    """The lanes a named route owns for the drive from access point `start` to `goal` (Setup > Routes)."""
-    return frozenset(e for r in network.routes.values() if r.role == role and (
-        (r.source, r.destination) == (start, goal) or not r.one_way and (r.destination, r.source) == (start, goal)) for e in r.edges)
+    """The lanes the operator drew for that drive."""
+    return frozenset(e for r in _named_for(network, start, goal, role) for e in r.edges)
+
+
+def loaded_speed(network: Network, start: str, goal: str, role: str) -> float | None:
+    """The maximum loaded speed (m/s) the operator set for that drive (R03), or None: the vehicle's own loaded speed."""
+    return min((r.max_speed for r in _named_for(network, start, goal, role) if r.max_speed), default=None)
 
 
 def route(network: Network, start: str, goal: str, role: str, max_turn: float | None = None) -> Route | None:

@@ -135,8 +135,8 @@ may run), and the current status. Status keys: ✅ done and tested · 🟡 built
   ETA); reserve the destination slot before the vehicle leaves to collect.
 - **Success:** only eligible vehicles receive work; at most one active mission per vehicle; a full destination keeps the work
   queued with a stated reason; lower-priority work is eventually served in the fairness test (S06-1, S06-3, TR-17, TR-20).
-- **Status:** ✅ unit-tested. 🟡 Selection uses straight-line distance, not route ETA. 🔴 Charging orders are never issued
-  (`charge_orders` unused), so a vehicle below 30 % would stop taking work.
+- **Status:** ✅ unit-tested. 🟡 Selection uses straight-line distance, not route ETA. ✅ Charging: below 30 % a vehicle reserves a charger,
+  drives there and charges to 80 % (RB.8).
 
 ### E8. Route selection and traffic grant
 - **Owner:** FMS (`route_network.py`, `fleet_traffic.py`), slides 29, 56, 100, TR-02..TR-15.

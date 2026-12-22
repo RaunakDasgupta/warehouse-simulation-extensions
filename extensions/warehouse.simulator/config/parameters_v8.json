@@ -189,6 +189,19 @@
    "note": "Below this, no new transport work."
   },
   {
+   "name": "charging.reserve_soc",
+   "unit": "%",
+   "baseline": 10,
+   "range": null,
+   "basis": "assumption",
+   "confidence": null,
+   "owner": null,
+   "validationStatus": "to_validate",
+   "phase": "1",
+   "slide": "V8 17; arch 31",
+   "note": "Left over after a job and the way to a charger. The slides ask for a reserve but give no value."
+  },
+  {
    "name": "charging.recharge_minutes_20_80",
    "unit": "min",
    "baseline": 90,

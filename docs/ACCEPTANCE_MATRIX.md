@@ -56,11 +56,11 @@ dry runs on the agreed hardware (`docs/WINDOWS_TEST.md`). Numeric tolerances and
 
 | # | Target | Status |
 |---|---|---|
-| 01 | Assignment and energy | Built: dispatch-ready and role checks, one active transport per vehicle, battery threshold keeps work queued |
+| 01 | Assignment and energy | Built: dispatch-ready and role checks, one active transport per vehicle; a job starts only if the battery covers it, the way to a charger and a reserve |
 | 02 | Traffic and docking | Built: no conflicting zone grants, held areas during activation. Docking alignment and transfer are confirmed separately (arrival check, then ledger) |
 | 03 | Load and resource consistency | Built: an effects table stops duplicate pickup or delivery. A zone is released only when the full footprint leaves it |
-| 04 | Charging and availability | Partly built: one vehicle per dock, charge after arrival, return at the leave level. Charging confirmation is simulated by the battery model |
-| 05 | Fault and cancellation | Partly built: blocked routes (replan, step-aside, hand-back), interlock and cancellation are handled. Lost feedback, docking failure and destination failure are not yet injected in a test run |
+| 04 | Charging and availability | Built: reserve, dock, connect, charge, disconnect, depart (`operations/charging.py`); no connection means no charging. Seven bays in the slide, five positions here |
+| 05 | Fault and cancellation | Partly built: blocked routes (replan, step-aside, hand-back), interlock, inspection and going on with the load, and cancellation are handled. Lost feedback, docking failure and destination failure are not yet injected in a test run |
 | 06 | Restart and stale events | Built: epoch fencing, obsolete commands rejected, a duplicate transfer event changes nothing |
 | 07 | Scenario comparison across rule profiles | Not built: one profile today (Setup > Traffic profiles shows it). Editable profiles and toggles are W1.17; replay comparison comes after |
 | 08 | Implementation and calibration | In progress: these wireframes are now built; controller limits are partly calibrated (forklift RPP, Carter MPPI) |
@@ -87,13 +87,13 @@ stock, slots, loads and transports (owner, 2026-12-11).
 | Catalog and sellable quantities | Built | shop products and stock; ledger bays for warehouse stock |
 | Checkout validates SKU, quantity, stock; one order per checkout | Built | `services/orders.py` `create_orders`: products locked, all lines reserved in one transaction or none |
 | Retry without duplicates: same request, same result; changed contents, conflict | Built | the payment `ref` is the checkout ID; a request fingerprint returns the same orders or 409 |
-| `checkout_id` named field | Partly built | the payment `ref` plays this role; no field of that name |
-| `schema_version`; `run_id` / `catalog_revision` rejection of stale runs or catalogs | Not built | prices are re-checked against the paid total (409 if they changed), but there is no catalog revision |
+| `checkout_id` named field | Built | `POST /checkouts` (`services/checkouts.py`, `test_checkouts.py`); on the shop's own pages the payment `ref` plays this role |
+| `schema_version`; `run_id` / `catalog_revision` rejection of stale runs or catalogs | Built | `GET /session` gives both, `POST /checkouts` refuses `STALE_RUN` and `STALE_CATALOG`; the shop's own pages re-check prices against the paid total |
 | Shortage without partial reservation | Built | 409 names the first product short; nothing is taken |
 | Accepted / Reserved / Queued shown separately | Partly built | `commitment` (open, committed, cancelling, cancelled) plus `step`; no separate Reserved state |
 | Reload / lost response: look up before resubmitting | Built | the order is stored with its payment; a resubmit returns it |
-| Paused or unavailable: queue while healthy, reject while recovering; stale status shown | Partly built | the thin order API answers 503 without its token; the site's stale display is not checked |
-| Tracking with a state revision; cancellation progress shown apart | Partly built | orders carry `version`; cancelling is its own state |
+| Paused or unavailable: queue while healthy, reject while recovering; stale status shown | Partly built | `POST /checkouts` accepts while paused and answers 503 `RECOVERY_HOLD` while recovering; the site's stale display is not checked |
+| Tracking with a state revision; cancellation progress shown apart | Built | `GET /orders/{id}` with `revision`, `GET /cancellations/{id}`; the shop's own pages show cancelling as its own state |
 | API handlers separate from fulfilment logic | Built | thin order API `/simulation` (`order_api.py`) |
 
 ### FMS interfaces, completion and stations (slides 96–99)
@@ -103,14 +103,14 @@ stock, slots, loads and transports (owner, 2026-12-11).
 | Approved alternate destination | Not built | |
 | Vehicles: pose, progress, faults; navigate, hold, cancel | Built | `fleet_worker.py`, `fleet_status.py` |
 | Stations: capacity grants, occupancy, transfer results | Built | ledger slots (`slot_reserve` / `slot_spawn` / `slot_departure` / `slot_placement`) |
-| Charging requests and confirmed connection | Partly built | dock-node charging in `battery.py`; no connection confirmation |
+| Charging requests and confirmed connection | Built | `operations/charging.py`, `test_charging.py` |
 | Simulator → FMS: validated route revision, scene and load state, battery | Built | route activation gates, `load_carry.py`, `battery.py` |
 | Operator view: mission progress, vehicle and load IDs, held zones, blocking reason | Built | Setup → Overview and Fleet → Dispatch & traffic |
 | Operator requests: retry, replan, cancel | Built | FMS console |
 | Operator requests: resume; remove a vehicle from service | Partly built / Not built | resume is the run control; no removal from service |
 | Navigate, dock, transfer, depart each confirmed before the next step | Partly built | separate job states and approach / placement markers; dock settle time and tolerances not measured in Isaac |
 | Docking failure: bounded retries | Built | `fleet_operations.py`: three attempts, growing wait |
-| Station readiness Ready / Disabled / Faulted / Recovery hold | Partly built | a slot has only `blocked`; no named readiness states |
+| Station readiness Ready / Disabled / Faulted / Recovery hold | Partly built | out of service with its reason, by the operator (`slot_block`); no recovery hold as a named state |
 | Slot occupancy Empty / Occupied / Unknown; Unknown blocks reuse | Built | ledger `reconcile_slot` |
 | Station operation phases with elapsed time and blocking reason | Not built | packing has a timer only |
 | Never clear occupancy or a reservation on a timer, a disconnect or a reload | Built | TR-21; ledger survives a restart |
@@ -148,14 +148,14 @@ stock, slots, loads and transports (owner, 2026-12-11).
 | TR-01 Validated configuration | Partly built | route validation gates activation; unresolved sheet references do not yet block Initialize |
 | TR-02 Direction, TR-06 Entry permission, TR-07 Zone capacity, TR-08 Exit space, TR-09 Two-way access | Built | `fleet_traffic.py`, `route_network.py` |
 | TR-03 Compatibility | Partly built | role per mission and lane, and a permitted route on the vehicle's own lanes before assignment; no payload weight check |
-| TR-04 Closures | Not built | |
-| TR-05 Movement limits | Partly built | role speed caps; a route's maximum loaded speed is validated, not enforced |
+| TR-04 Closures | Built | `disruptions.py`, `test_disruptions.py`: junction, station or lane; clear before closed, reopened only after the operator's check |
+| TR-05 Movement limits | Partly built | role speed caps; a route's maximum loaded speed holds on the loaded leg (`route_network.loaded_speed`) |
 | TR-10 Separation | Built | a vehicle follows another one stretch by stretch and never overtakes; the distance is the grant's margin around both |
 | TR-11 Active grants, TR-12 Fair queues, TR-13 Holding positions, TR-14 Full clearance, TR-17 Receiving capacity, TR-18 Transfer evidence, TR-21 Uncertain state | Built | FMS and ledger |
 | TR-15 Mixed fleet | Built | one traffic authority; AMRs on permitted lanes, forklifts plan freely inside their grants |
 | TR-16 Obstacles | Partly built | AGVs stop and wait; AMRs also go round inside their own lanes with a new grant. Nav2's Collision Monitor is the AMRs' extra stop layer. Missing: an approved alternative route for a lasting obstacle (RB.9) |
 | TR-19 Load ownership | Partly built | kept through faults and retries; a carried load is not continued after a restart (L.2, L.3) |
-| TR-20 Energy | Partly built | 30% dispatch floor; no charger reservation |
+| TR-20 Energy | Built | job + way to a charger + reserve; charger reserved before the trip (`test_battery.py`, `test_charging.py`) |
 | TR-22 Reversing | Built | reversing allowed per vehicle (owner, 2026-12-11) |
 | TR-23 Pause and restart | Partly built | ledger survives; FMS queue and grants are not durable |
 | TR-24 Decision history | Built | ledger journey and route events; every assignment, grant, wait, stop, release, hand-back and deadlock as `fms_…` in the load's journey |

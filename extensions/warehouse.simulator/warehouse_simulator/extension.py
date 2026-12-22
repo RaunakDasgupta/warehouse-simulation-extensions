@@ -270,6 +270,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         self._setup_view, self._run_control, self._route_editor, self._load_spawn = setup_view, run_control, route_editor, load_spawn
         self._route_workspace, self._route_schematic = route_workspace, route_schematic
         self._routes_view = _load_sibling("routes_view.py", "warehouse_simulator_routes_view")
+        self._disruptions_view = _load_sibling("disruptions_view.py", "warehouse_simulator_disruptions_view")
         self._fleet_details = SimpleNamespace(text="")
         self._view.build(self, EXTENSION_TITLE, TABS)
 
@@ -463,7 +464,10 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
             self._render_run()
 
     def _start_error(self) -> str | None:
-        return (None if self._api_url() else "storefront API URL is not set") or self._run_error or self._station_error
+        from warehouse_ui import hub
+
+        return (run_control.providers_error(hub.missing()) or (None if self._api_url() else "storefront API URL is not set")
+                or self._run_error or self._station_error)
 
     def _run_action(self, action: str) -> None:
         if action in ("pause", "stop", "reset"):
@@ -771,7 +775,11 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
             except Exception as error:
                 self._station_error = str(error)
                 self._log("error", f"Could not read stations and loads from the storefront: {error}")
-            if getattr(getattr(self, "_route_map", None), "drag", None) is None:  # never rebuild the page under a dragged lane
+            shown = repr((self._slots, self._loads, self._route_history, self._active_revision and self._active_revision.get("number"),
+                          self._configuration, self._station_error, self._run, self._disruptions_view.fleet_state()))
+            # only when something changed, so an open drop-down stays open; never under a lane that is being dragged
+            if shown != getattr(self, "_shown", None) and getattr(getattr(self, "_route_map", None), "drag", None) is None:
+                self._shown = shown
                 self._setup_frame.rebuild()
         elif self._station_elapsed >= 3.0 and self._api_url() and self._stage is not None:
             self._station_elapsed = 0.0

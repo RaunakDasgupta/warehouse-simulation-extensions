@@ -80,7 +80,7 @@ def plan_actions(loads, slots, busy, now: float, timers: dict, transports=(),
     claimed_ports: set[str] = set()
     for load in sorted(loads or [], key=lambda row: str(row.get("id"))):
         code, kind, state, place = load.get("id", ""), kind_of(load.get("id", "")), load.get("state"), load.get("location")
-        if kind is None or code in busy:
+        if kind is None or code in busy or slot.get(place, {}).get("blocked"):  # a station out of service starts nothing (V8 slide 18)
             continue
         if state == "planned":
             sources = SOURCES[kind]
@@ -108,9 +108,11 @@ def plan_actions(loads, slots, busy, now: float, timers: dict, transports=(),
             continue
         if in_buffer_or_dock(transport):
             stop = transport["destination"]
+            if slot.get(stop, {}).get("blocked"):
+                continue
             timed(transport["id"], stop, "ship", dispatch_seconds, TROLLEY_STOPS[stop])
             continue
         route = TRANSPORT_ROUTES.get((transport.get("kind"), transport.get("source")))
-        if route and transport.get("state") == "requested" and transport.get("id") not in busy:
+        if route and transport.get("state") == "requested" and transport.get("id") not in busy and not slot.get(transport["source"], {}).get("blocked"):
             actions.append(Action("dispatch_transport", transport["id"], port=transport["source"], route=route))
     return actions

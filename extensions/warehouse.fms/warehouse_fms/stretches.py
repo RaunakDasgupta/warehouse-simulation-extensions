@@ -93,13 +93,13 @@ class Stretch:
                                                                           and not (first == 0 and started_in(z, self.points, self.radius))})
                   for other, (xy, size) in field.items()
                   if other != robot and not (first == 0 and leaves(self.points, self.radius + TRACKING_MARGIN, xy, size))]
-        areas = [area for area, concerned in traffic.held.values()
-                 if (concerned is None or robot in concerned) and not (first == 0 and started_in(area, self.points, self.radius))]
+        here = self.at[first - 1] if first else self.points[0]  # a vehicle that stands in a barred area may leave it
+        areas = [(area, why) for area, why in traffic.barred(robot) if not area.intersects(here, here, self.radius)]
         for k in range(first, last):
             cells, touched, p = self.cells[k], self.touched[k], self.at[k]
-            for area in areas:
+            for area, why in areas:
                 if area.intersects(p, p, self.radius + TRACKING_MARGIN + SLICE):
-                    return k, f"Waiting for route activation at {area.name}"
+                    return k, why
             for other, (occupied, held) in traffic.grants.items():
                 if other != robot:
                     if touched & held:

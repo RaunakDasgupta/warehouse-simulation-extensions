@@ -1,6 +1,7 @@
 """Single-vehicle transit worker: plans a path, waits for the FMS grant, follows it. One long-lived process per vehicle (`serve`).
 Run directly in the ROS Jazzy Python."""
 
+from dataclasses import replace
 import json
 import math
 import os
@@ -210,6 +211,14 @@ def validate_test_motion(request):
     return value
 
 
+def validate_max_speed(request):
+    """The route's maximum loaded speed in m/s (Setup > Routes, R03), or None."""
+    value = request.get("max_speed")
+    if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < 10):
+        raise ValueError("max_speed must be a speed in m/s")
+    return value
+
+
 def vehicles_module(module):
     """A pure module of warehouse.vehicles, loaded without its Kit extension package (the worker runs in the ROS Python)."""
     import importlib
@@ -290,6 +299,7 @@ class Navigation:
             (ComputePathToPose, "compute_path_to_pose"), (FollowPath, "follow_path"))}
         self.active = set()  # Nav2 servers seen ACTIVE; they stay so for the stack's life
         self.speed_limit = None
+        self.max_speed = None  # the job's route may set a lower loaded speed
         self.leg_limit = self.slowed = None  # the speed limit of this leg, and whether an obstacle has lowered it
         self.scan = self.scanned = self.laser = None  # (when, obstacle points in the map frame), the message it came from, its publisher
 
@@ -611,22 +621,27 @@ class Navigation:
                 break
         return type(path)(header=path.header, poses=min(found)[3]) if found else path
 
-    def limit_speed(self, loaded):
-        """An AMR's cruise for this leg (V8 slide 16): its loaded speed as a share of the unloaded one, or no limit when empty."""
+    def limit_speed(self, loaded, test=False):
+        """An AMR's cruise for this leg (V8 slide 16): its loaded speed as a share of the unloaded one, or no limit when empty. A lower
+        maximum of the job's route holds on the loaded leg. Test motion: only that maximum, and what an obstacle asks for."""
         from nav2_msgs.msg import SpeedLimit
 
         if self.speed_limit is None:
             self.speed_limit = self.node.create_publisher(SpeedLimit, "speed_limit", 10)
         self.wait(self.speed_limit.get_subscription_count, DISCOVERY_SECONDS, "controller_server speed_limit")
         self.leg_limit = None
-        if loaded is None:  # test motion: no limit but the one an obstacle asks for
+        baseline = vehicles_module("baseline")
+        role = VEHICLE_ROLES[self.ns.upper()]
+        own = baseline.values()[f"motion.{baseline.robot_class(role)}.speed_loaded"]
+        if loaded and self.max_speed and (test or self.max_speed < own):
+            self.leg_limit, self.slowed = SpeedLimit(percentage=False, speed_limit=float(self.max_speed)), None
+            self.speed_limit.publish(self.leg_limit)
+            return
+        if test:
             self.slow(False)
             return
         self.slowed = False
-        baseline = vehicles_module("baseline")
-        role = VEHICLE_ROLES[self.ns.upper()]
-        share = baseline.values()[f"motion.{baseline.robot_class(role)}.speed_loaded"] / baseline.motion(role)["speed"]
-        self.leg_limit = SpeedLimit(percentage=True, speed_limit=100.0 * share if loaded else 0.0)
+        self.leg_limit = SpeedLimit(percentage=True, speed_limit=100.0 * own / baseline.motion(role)["speed"] if loaded else 0.0)
         self.speed_limit.publish(self.leg_limit)
 
     def slow(self, on, speed=0.0):
@@ -711,7 +726,10 @@ class Navigation:
         if math.dist(current[:2], points[0]) > XY_TOLERANCE:
             raise ValueError("robot moved away from granted start")
         guided = guided_controller()
-        controller = guided.GuidedController(points, guided.Limits.for_role("pallet", test), loaded)
+        limits = guided.Limits.for_role("pallet", test)
+        if self.max_speed:
+            limits = replace(limits, cruise_loaded=min(limits.cruise_loaded, self.max_speed))
+        controller = guided.GuidedController(points, limits, loaded)
 
         def publish(linear, angular):
             message = Twist()
@@ -897,7 +915,8 @@ def guided_leg(nav, command_id, emit, offer, points, goal, loaded, test, watch=N
     end("succeeded")
 
 
-def mission(nav, goals, commands, emit, routes=None, guided=False, test=False, watch=None):
+def mission(nav, goals, commands, emit, routes=None, guided=False, test=False, watch=None, loaded=False):
+    """`loaded`: the vehicle goes on with the load it carries (its only leg); otherwise leg 1 carries the load."""
     if watch:  # it does not move before it can see
         nav.wait(lambda: nav.scan and nav.now() - nav.scan[0] <= watch.limits.scan_timeout, DISCOVERY_SECONDS, "an obstacle scan")
     for index, goal in enumerate(goals):
@@ -911,7 +930,7 @@ def mission(nav, goals, commands, emit, routes=None, guided=False, test=False, w
             return answer["command"] == "grant"
 
         if guided:  # a pallet AGV drives its leg exactly as the FMS laid it out (RB.4); index 1 carries the load
-            guided_leg(nav, f"{commands.job_seq}-{index}", emit, offer, [tuple(p) for p in routes[index]], goal, index == 1, test, watch)
+            guided_leg(nav, f"{commands.job_seq}-{index}", emit, offer, [tuple(p) for p in routes[index]], goal, loaded or index == 1, test, watch)
             commands.check()
             emit(event="arrived", index=index)
             continue
@@ -919,10 +938,8 @@ def mission(nav, goals, commands, emit, routes=None, guided=False, test=False, w
             path, points = nav.authored(routes[index], goal) if routes else nav.plan(goal)
             if offer(points):
                 break
-        if not test:
-            nav.limit_speed(loaded=index == 1)
-        elif watch:
-            nav.limit_speed(None)
+        if not test or watch or nav.max_speed or nav.leg_limit:  # the last: lift the limit of the leg before
+            nav.limit_speed(loaded or index == 1, test)
         nav.follow(path, goal, None if routes else offer, **({"watch": watch, "around": offer} if watch else {}))
         commands.check()
         emit(event="arrived", index=index)
@@ -976,6 +993,7 @@ def serve(vehicle, commands, emit):
             try:
                 goals, radius = validate(request)
                 routes = validate_routes(request)
+                nav.max_speed = validate_max_speed(request)
                 guided = VEHICLE_ROLES[vehicle] == "pallet"
                 if guided and routes is None:  # AGVs never free-plan: they drive the legs the FMS lays out on the route graph
                     raise ValueError("a pallet AGV needs its legs from the FMS route graph (no active route revision?)")
@@ -986,7 +1004,8 @@ def serve(vehicle, commands, emit):
                 if request.get("obstacles") and radius is not None:
                     obstacles = vehicles_module("obstacles")
                     watch = obstacles.Watch(obstacles.Limits.from_baseline(), radius, emit)
-                mission(nav, goals, commands, emit, routes, guided, validate_test_motion(request), **({"watch": watch} if watch else {}))
+                mission(nav, goals, commands, emit, routes, guided, validate_test_motion(request), **({"watch": watch} if watch else {}),
+                        **({"loaded": True} if request.get("loaded") is True else {}))
                 commands.check(allow_pending=True)
                 emit(event="done")
             except GoalShutdownError:

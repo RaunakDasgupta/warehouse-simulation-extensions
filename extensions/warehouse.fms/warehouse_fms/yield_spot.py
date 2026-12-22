@@ -9,21 +9,19 @@ ONE_ARC = math.radians(45) + 1e-9  # off the vehicle's own axis; 4 m away that i
 FREE_ABOVE = 205  # a trinary map pixel brighter than this is free (the free_thresh 0.196 of a negate=0 map); everything else is obstacle or unknown
 
 
-def aside_spot(origin, radius, avoid, others, free, margin=0.6, gap=0.5, steer=None):
-    """The nearest place for a vehicle of `radius` at `origin` to wait: free in the map, clear of every path in `avoid` ([(points, radius)]) and
-    of the other parked vehicles ([(xy, radius)]). Among the candidates on the nearest ring that has any, the one farthest from the paths wins.
-    Returns (x, y, heading) with the heading pointing away from `origin`, or None.
+def aside_spots(origin, radius, avoid, others, free, margin=0.6, gap=0.5, steer=None):
+    """Places, best first, for a vehicle of `radius` at `origin` to wait: free in the map, clear of every path in `avoid` ([(points, radius)]) and
+    of the other parked vehicles ([(xy, radius)]). The nearest ring comes first, on it the place farthest from the paths.
+    Yields (x, y, heading) with the heading pointing away from `origin`.
     `steer`: the heading of a vehicle that cannot turn on the spot. It gets a place it reaches in one arc, forwards or back, if there is
     one: a place beside it takes a chain of short shuffles, and a forklift got stuck in one."""
     if steer is not None:
-        spot = _search(origin, radius, avoid, others, free, margin, gap, steer)
-        if spot is not None:
-            return spot
-    return _search(origin, radius, avoid, others, free, margin, gap, None)
+        yield from _search(origin, radius, avoid, others, free, margin, gap, steer)
+    yield from _search(origin, radius, avoid, others, free, margin, gap, None)
 
 
 def aside_node(origin, radius, avoid, others, nodes, margin=0.6, gap=0.5):
-    """Like aside_spot, for a vehicle that must stay on its own lanes: the nearest of their holding places `nodes` [(x, y)]."""
+    """Like aside_spots, for a vehicle that must stay on its own lanes: the nearest of their holding places `nodes` [(x, y)]."""
     for x, y in sorted(nodes, key=lambda xy: math.dist(origin, xy)):
         if any(math.dist((x, y), other) < radius + size + 1.0 for other, size in others):
             continue
@@ -34,7 +32,7 @@ def aside_node(origin, radius, avoid, others, nodes, margin=0.6, gap=0.5):
 
 def _search(origin, radius, avoid, others, free, margin, gap, steer):
     for ring in RINGS:
-        best = None
+        found = []
         for k in range(BEARINGS):
             bearing = heading = (steer or 0.0) + math.tau * k / BEARINGS
             if steer is not None:
@@ -50,11 +48,9 @@ def _search(origin, radius, avoid, others, free, margin, gap, steer):
             clearance = min((min(math.dist((x, y), p) - radius - size for p in points) for points, size in avoid if points), default=math.inf)
             if clearance < margin + gap:
                 continue
-            if best is None or clearance > best[0]:
-                best = (clearance, x, y, heading)
-        if best is not None:
-            return best[1], best[2], best[3]
-    return None
+            found.append((clearance, x, y, heading))
+        for _, x, y, heading in sorted(found, key=lambda place: -place[0]):
+            yield x, y, heading
 
 
 class FreeSpace:

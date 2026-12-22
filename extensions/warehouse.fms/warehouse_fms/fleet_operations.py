@@ -42,6 +42,7 @@ class Movement:
     until: int = 0  # slices of it granted so far
     offers: int = 0  # paths the worker has offered for this job; an extension names the one it is for
     blocked_by: str | None = None  # what the vehicle stands still for on its granted path (its obstacle watch)
+    rerouting: bool = False  # called off to go on over other lanes (RB.9): no fault, and its grant stays until the new path has one
     waits_for: set = dataclass_field(default_factory=set)  # the reasons to wait recorded since its last grant to start
     trail: list = dataclass_field(default_factory=list)  # the worker's last "drive ..." lines: which piece, how far, replans left
 
@@ -108,9 +109,9 @@ class FleetOperations:
                     worker.close()
                     break
 
-    def start(self, vehicle, load, plan, field, routes=None, test_motion=False):
-        if any(j.state == "Interlocked" for j in self.jobs.values()):
-            raise ValueError("Fleet interlocked: verify stopped robots and clear the fault first")
+    def start(self, vehicle, load, plan, field, routes=None, test_motion=False, max_speed=None, loaded=False):
+        if vehicle in self.jobs and self.jobs[vehicle].state == "Interlocked":
+            raise ValueError(f"{vehicle} is interlocked: verify that it stands still and clear the fault first")
         if vehicle not in field or not any(c["vehicle_id"] == vehicle and c["dispatch_ready"]
                                            and c["namespace"] == "/" + vehicle.lower() for c in plan["vehicles"]):
             raise ValueError(f"{vehicle} is not commissioned for this route")
@@ -130,6 +131,10 @@ class FleetOperations:
                 extra["test_motion"] = True  # the guided AGV drives at the test speed (testMotion)
             if self.detection:
                 extra["obstacles"] = True
+            if loaded:
+                extra["loaded"] = True  # it goes on with the load it carries: its only leg is the loaded one
+            if max_speed:
+                extra["max_speed"] = max_speed  # the route's own maximum on the loaded leg (R03)
             worker.send("plan", goals=plan["goals"], radius=radius, **extra)
         except (OSError, RuntimeError, ValueError):
             self.workers.pop(vehicle, None)
@@ -184,7 +189,7 @@ class FleetOperations:
 
     def clear(self, vehicle):
         j = self.jobs.get(vehicle)
-        if not j or j.worker or j.state != "Interlocked":
+        if not j or j.worker or j.state not in ("Interlocked", "Stopped"):
             raise ValueError("Wait for the worker to exit before clearing an inspected fault")
         self.traffic.release(vehicle)
         self.note(j, "released", reason="operator cleared the interlock")
@@ -220,7 +225,7 @@ class FleetOperations:
             return
         if kind == "failed":
             message = str(e.get("message", "Unknown ROS failure"))
-            if j.vehicle in self.traffic.grants:
+            if j.vehicle in self.traffic.grants and not j.rerouting:
                 self.interlock(j, message)
             elif j.state == "Canceling":  # asked for, before any grant: the vehicle never moved for this job, so not a fault
                 j.state, j.detail = "Cancelled", message
@@ -268,7 +273,7 @@ class FleetOperations:
 
     @staticmethod
     def _following(j):
-        return "Following granted path to " + ("source" if j.index == 0 else "destination")
+        return "Following granted path to " + ("source" if j.index == 0 and len(j.plan["goals"]) > 1 else "destination")
 
     @staticmethod
     def _progress(j, xy):
@@ -351,7 +356,7 @@ class FleetOperations:
 
     def gives_back(self, j):
         """It is still on its way to a source and has no grant, so its job can go back to the dispatcher."""
-        return j.state == "Waiting" and j.index == 0 and j.vehicle not in self.traffic.grants
+        return j.state == "Waiting" and j.index == 0 and not j.released and j.vehicle not in self.traffic.grants
 
     def standstill(self, field, zones):
         """`waits` of the vehicles that cannot drive on, and whom they let through first: one of those may itself be what the others wait
@@ -496,7 +501,7 @@ class FleetOperations:
                 if j.vehicle in self.traffic.grants and j.state == "Moving" and j.granted:
                     self._progress(j, field[j.vehicle][0])
                     self._trim(j, field, zones)
-                    if j.stretch and not any(k.state == "Interlocked" for k in self.jobs.values()):
+                    if j.stretch:
                         self._drive_on(j, field, zones, ahead)
                 if j.vehicle in self.traffic.grants and j.state in ("Planning", "Waiting", "Moving"):
                     occupied = corridor([field[j.vehicle][0]], j.radius)
@@ -520,7 +525,7 @@ class FleetOperations:
                     # A parked Carter creeps with a zero drive command (dry runs 11, 12: ~1 m at AUTOSTORE_OUT). It holds no grant, so plan
                     # again from where it stands rather than interlock the fleet; one that creeps into a reserved corridor still interlocks.
                     self.replan(j.vehicle)
-                elif j.state == "Waiting" and not any(k.state == "Interlocked" for k in self.jobs.values()):
+                elif j.state == "Waiting":
                     if j.stretch is not None:
                         j.until = 0
                         j.detail = self._next_stretch(j, field, zones, ahead)
@@ -551,7 +556,4 @@ class FleetOperations:
                         ahead.append(j)
             except (KeyError, TypeError, ValueError, OSError, RuntimeError) as exc:
                 self.interlock(j, str(exc))
-        if any(j.state == "Interlocked" for j in self.jobs.values()):
-            for other in self.active:
-                if other.state not in ("Interlocked", "Stopped", "Finishing"):
-                    self.interlock(other, "Stopped for fleet traffic interlock")
+        # a vehicle at fault keeps its grant, and its body blocks the paths over it; the others go on (architecture slide 32)

@@ -115,6 +115,13 @@ class FleetTraffic:
     def __init__(self):
         self.grants = {}
         self.held = {}  # name -> (Zone, vehicles concerned or None for all): areas a route revision waits to change (R07); no new grant enters them
+        self.closed = ()  # (Zone, vehicles concerned or None for all) of closed areas (disruptions.py): no new grant enters them either
+
+    def barred(self, robot):
+        """[(area, why)]: what no new grant for this vehicle may enter now."""
+        return [(area, f"Waiting for route activation at {area.name}") for area, concerned in self.held.values()
+                if concerned is None or robot in concerned] + [
+            (area, f"Waiting for {area.name}, which is closed") for area, concerned in self.closed if concerned is None or robot in concerned]
 
     @staticmethod
     def proposal(points, radius, zones):
@@ -134,9 +141,9 @@ class FleetTraffic:
         if math.dist(position, points[0]) > TRACKING_MARGIN:
             raise ValueError("Robot moved since planning; request a fresh path")
         cells, touched = proposal if proposal is not None else self.proposal(points, radius, zones)
-        for area, concerned in self.held.values():
-            if (concerned is None or robot in concerned) and not started_in(area, points, radius) and any(area.intersects(a, b, radius + TRACKING_MARGIN) for a, b in zip(points, points[1:] or points)):
-                return f"Waiting for route activation at {area.name}"
+        for area, why in self.barred(robot):
+            if not started_in(area, points, radius) and any(area.intersects(a, b, radius + TRACKING_MARGIN) for a, b in zip(points, points[1:] or points)):
+                return why
         for other, (occupied, held) in self.grants.items():
             if other == robot:
                 continue  # a path planned again on the way replaces this vehicle's grant; until it is clear the old one stays

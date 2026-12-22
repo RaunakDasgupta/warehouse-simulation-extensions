@@ -11,11 +11,13 @@ import uuid
 import carb
 import omni.ext
 
+from warehouse_stations.operations.charging import Charger
+
 from . import fleet_console
 from . import fleet_scheduler as sch
 from . import route_network as rn
-from . import auto_dispatch, fleet_status, load_carry, route_activation, transfers, wait_graph, yield_spot
-from .battery import BatteryBank
+from . import auto_dispatch, disruptions, fleet_status, load_carry, route_activation, transfers, wait_graph, yield_spot
+from .battery import BatteryBank, Rates
 from .fleet_operations import FleetOperations
 from .fleet_scene import RouteMap, chassis_heading, chassis_position, live_field, traffic_zones
 from .fleet_traffic import CELL, CREEP_MARGIN, TRACKING_MARGIN, Zone
@@ -34,6 +36,10 @@ RETRY_SECONDS = 8.0
 YIELD = "YIELD_"  # the load ID of a vehicle stepping aside
 TEST = "ROUTETEST_"  # the load ID of an empty guided route test (wireframe R08)
 HOME = "HOME_"  # the load ID of an empty vehicle going back to its holding position (H1 / H2, V8 slides 07 and 08)
+CHARGE = "CHARGE_"  # the load ID of an empty vehicle driving to a charger (RB.8)
+REST = "#rest"  # the route ID suffix of a job that goes on to its destination after a fault (RB.9)
+STILL_SECONDS, STILL_METRES = 2.0, 0.05  # a vehicle that moved less than this for so long (simulation time) stands still
+CONNECT_NEAR = 1.0  # m: this close to a charging position, with no movement open, a vehicle is docked
 HOME_AFTER_SECONDS = 15.0  # simulation seconds without a job before it goes: longer than the packing step, so it can take the next leg
 HOME_NEAR = 1.5  # m: this close to its dock node a vehicle is on its holding position (the forklifts stand 0.8 m from theirs)
 ON_MAP = 0.2  # m from an occupied map cell within which a solid thing counts as part of the building
@@ -95,7 +101,10 @@ class WarehouseFmsExtension(omni.ext.IExt):
         from forklift_nav2.baseline import values
 
         self.policy = sch.Policy.from_baseline(values())  # slide 17 thresholds
-        self.battery, self.battery_time = BatteryBank(), None
+        self.battery, self.battery_time = BatteryBank(self._battery_rates(values())), None
+        self.closures, self.out, self.still, self.disrupted_at = {}, set(), {}, 0.0  # area -> Closure; vehicles out of service; vehicle ->
+        # (where, since when it stands there); when the closures were last looked at
+        self.chargers, self.charge_since = {}, {}  # dock -> Charger (Stations); vehicle -> since when it needs a charge
         self.queue, self.queue_notes, self.blocked_until = [], {}, {}
         self.route_drafts = []
         self.activation = None  # the route revision waiting for its affected areas to clear (wireframe R07)
@@ -141,14 +150,33 @@ class WarehouseFmsExtension(omni.ext.IExt):
         if self.stage is None:
             return {}
         zones = [{"name": z.name, "bounds": z.bounds} for z in self.zones]
-        docks = [(n.x, n.y) for n in self.network.nodes.values() if n.kind == "dock"] if self.network else []
+        charging = {c.vehicle: c.state for c in self.chargers.values() if c.in_use}
         jobs = {j.vehicle: j for j in self._open_jobs()}
         states = {}
         for vehicle in VEHICLE_ROLES:
             record = self.stage.GetPrimAtPath(f"{VEHICLES}/{vehicle}")
             xy = chassis_position(record) if record else None
-            states[vehicle] = fleet_status.vehicle_state(jobs.get(vehicle), xy, zones, bool(xy) and self.battery.charging(vehicle, xy, docks))
+            states[vehicle] = fleet_status.vehicle_state(jobs.get(vehicle), xy, zones, charging.get(vehicle), vehicle in self.charge_since,
+                                                         vehicle in self.out)
         return states
+
+    def battery_levels(self):
+        """vehicle -> percent, for the operator's fleet table."""
+        return {v: level for v, level in self.battery.level.items()}
+
+    def charger_rows(self):
+        """Setup > Traffic profiles: [(charger, role, state, vehicle, enabled)]."""
+        return [(name, c.role, c.state, c.vehicle or "", c.state != "disabled") for name, c in sorted(self.chargers.items())]
+
+    def enable_charger(self, name, on):
+        """The operator takes a charger out of use, or back (V8 slide 19: one charger disabled)."""
+        self.chargers[name].enable(on, self.timeline.get_current_time())
+
+    def _battery_rates(self, values):
+        from forklift_nav2.baseline import robot_class
+
+        scale = carb.settings.get_settings().get_as_float("/exts/warehouse.fms/batteryScale") or 1.0
+        return {vehicle: Rates.from_baseline(values, robot_class(role), scale) for vehicle, role in VEHICLE_ROLES.items()}
 
     def _act(self, action):
         try:
@@ -237,14 +265,25 @@ class WarehouseFmsExtension(omni.ext.IExt):
         return records
 
     def _advance_battery(self, field):
-        """Drain by driven distance and charge while parked on a dock, from the simulation clock (never while paused or rewound)."""
+        """Use and charge on the simulation clock, never while paused. A level rises only on a confirmed connection (arch slide 31)."""
         now = self.timeline.get_current_time()
         last, self.battery_time = self.battery_time, now
-        if last is None or now <= last or not self.timeline.is_playing():
+        if last is not None and now < last:  # the timeline went back to zero
+            self.battery.restart()
+            self.chargers.clear()
+            self.charge_since.clear()
+            self.still.clear()
+            self.closures = {name: c for name, c in self.closures.items() if c.kind != "crossing"}
+        if last is None or now <= last or not self.timeline.is_playing() or not self.stage:
             return
-        docks = [(n.x, n.y) for n in self.network.nodes.values() if n.kind == "dock"] if self.network else []
-        for vehicle, (xy, _) in field.items():
-            self.battery.advance(vehicle, xy, now - last, docks)
+        charging, loaded = {c.vehicle for c in self.chargers.values() if c.charging}, set(self.carrying.values())
+        for vehicle, (xy, _) in (field or live_field(self.stage)).items():  # `field` is empty while nothing is driving
+            level = self.battery.advance(vehicle, xy, now - last, vehicle in loaded, vehicle in charging)
+            if vehicle not in self.still or math.dist(self.still[vehicle][0], xy) > STILL_METRES:
+                self.still[vehicle] = xy, now
+            job = self.ops.jobs.get(vehicle)
+            if level == 0 and job and job.worker and job.state not in ("Interlocked", "Finishing"):
+                self.ops.interlock(job, "Battery empty")  # arch slide 31: it stops, and keeps its load and its place
 
     def _open_jobs(self):
         """Jobs being driven, or delivered but not accepted by the ledger yet: the vehicle holds the only record and the load is not free."""
@@ -254,9 +293,14 @@ class WarehouseFmsExtension(omni.ext.IExt):
     def _states(self, field):
         from forklift_nav2.fleet_control import commissioned_fleet_ids
 
-        busy = {j.vehicle for j in self._open_jobs()}
-        faulted = {j.vehicle for j in self.ops.jobs.values() if j.state == "Interlocked"}
-        return fleet_console.vehicle_states(self._vehicle_records(), commissioned_fleet_ids(self.stage), busy, field, faulted)
+        busy = {j.vehicle for j in self._open_jobs()} | set(self.carrying.values())  # one that still carries a load takes no other job
+        faulted = self._faulted()
+        charging = {c.vehicle for c in self.chargers.values() if c.in_use}
+        return fleet_console.vehicle_states(self._vehicle_records(), commissioned_fleet_ids(self.stage), busy, field, faulted, charging)
+
+    def _faulted(self):
+        """Vehicles nobody may send anywhere: a fault not cleared yet, or taken out of service by the operator."""
+        return {j.vehicle for j in self.ops.jobs.values() if j.state == "Interlocked"} | self.out
 
     def _dispatch(self):
         """Check the request now and queue it; the queue gives it a robot by priority, oldest first."""
@@ -422,8 +466,6 @@ class WarehouseFmsExtension(omni.ext.IExt):
         if not self.queue or now < self.assign_at or not self.stage or not self.timeline.is_playing():
             return
         self.assign_at = now + ASSIGN_SECONDS
-        if any(j.state == "Interlocked" for j in self.ops.jobs.values()):
-            return
         field = live_field(self.stage)
         ready = [r for r in self.queue if self.blocked_until.get(r.id, 0) <= now]
         states = [s for s in self._states(field) if self.pinned in (None, s.id)]
@@ -436,6 +478,10 @@ class WarehouseFmsExtension(omni.ext.IExt):
         states = [s for s in states if s.id not in held_back or s.id in standby]
         starting = self._roles_starting(now, held_back)
         self.queue_notes.update({r.id: f"waiting for every {r.role} vehicle that is starting" for r in ready if r.role in starting})
+        blocked = self._blocked_ports()
+        shut = {r.id: port for r in ready for port in (r.source, r.destination) if port in blocked}
+        self.queue_notes.update({r: f"{port} is out of service: {blocked[port]}" for r, port in shut.items()})
+        ready = [r for r in ready if r.id not in shut]  # held upstream: nothing is picked up for a station that cannot take it (V8 slide 18)
         users = {r.id: self._pickup_user(r, field) for r in ready}
         self.queue_notes.update({r.id: f"waiting for {users[r.id]} to leave {r.source}" for r in ready if users[r.id]})
         ready = [r for r in ready if r.role not in starting and not users[r.id]]
@@ -533,7 +579,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
             raise ValueError("Scene or traffic rules changed during active dispatch")
         self.zones = zones
         routes = self._legs(plan, vehicle, field)
-        job = self.ops.start(vehicle, request.load, plan, field, routes, self._vehicles_flag("testMotion"))
+        limit = self.network and rn.loaded_speed(self.network, *fleet_console.endpoints(plan), plan["role"])
+        job = self.ops.start(vehicle, request.load, plan, field, routes, self._vehicles_flag("testMotion"), max_speed=limit)
         job.transfer = transfers.open_transfer((self.run_state or {}).get("runId", ""), request.load, *fleet_console.endpoints(plan), vehicle,
                                                self.timeline.get_current_time(),
                                                transfers.cartons(self.remote_data.get("loads", []), request.load))
@@ -555,19 +602,104 @@ class WarehouseFmsExtension(omni.ext.IExt):
         routes = self._legs(self._plan(request.route), vehicle.id, field)
         if not routes:
             return math.dist(vehicle.xy, request.source_xy)
-        return sum(math.dist(a[:2], b[:2]) for a, b in zip(routes[0], routes[0][1:]))
+        empty, loaded = (sum(math.dist(a[:2], b[:2]) for a, b in zip(leg, leg[1:])) for leg in routes)
+        need = self.battery.need(vehicle.id, empty + self._to_charger(request.destination, vehicle.role, empty), loaded) + self.policy.reserve
+        if vehicle.battery < need:  # arch slide 31: available >= mission + travel to a charger + reserve
+            self.charge_since.setdefault(vehicle.id, self.timeline.get_current_time())
+            raise ValueError(f"battery {vehicle.battery:.0f}% does not cover the job, the way to a charger and the reserve ({need:.0f}%)")
+        return empty
+
+    def _to_charger(self, port, role, otherwise):
+        """Metres from a port to the nearest charger of this role; `otherwise` when the graph has no such way."""
+        ways = [rn.route(self.network, port, name, role, None) for name, c in self.chargers.items() if c.role == role and c.state != "disabled"]
+        return min((way.length for way in ways if way), default=otherwise)
+
+    def _charge(self, now):
+        """Charging between transport jobs (V8 slide 17, arch slide 31): FMS decides who goes to which charger, Stations confirms the
+        connection, and the vehicle is out of service from the reservation until it is disconnected."""
+        if self.network is None or not self._auto_live():
+            return
+        field, sim_now = live_field(self.stage), self.timeline.get_current_time()
+        busy = {j.vehicle for j in self._open_jobs()} | ({self.reserving[1]} if self.reserving else set())
+        docks, away = {}, []
+        for name, node in self.network.nodes.items():
+            owner = name.removeprefix("DOCK_")
+            if node.kind != "dock" or owner not in VEHICLE_ROLES:
+                continue
+            charger = self.chargers.setdefault(name, Charger(name, VEHICLE_ROLES[owner]))
+            if owner not in self.homes:
+                continue  # its exact pose is known once a vehicle has stood there (_go_home)
+            place = self.homes[owner][:2]
+            there = {v for v, (xy, _) in field.items() if math.dist(xy, place) <= CONNECT_NEAR}
+            charger.update(sim_now, charger.vehicle in there - busy)
+            if charger.state == "reserved" and charger.vehicle not in there | busy:
+                away.append((charger.vehicle, owner))
+            if charger.state != "disabled":
+                docks[name] = (place, charger.role, charger.vehicle or next(iter(there), None))
+        states = [s for s in self._states(field) if s.id not in busy]
+        for state in states:
+            if state.state == "idle" and state.battery is not None and state.battery < self.policy.charge_below:
+                self.charge_since.setdefault(state.id, sim_now)
+        for order in sch.charge_orders(states, docks, self.policy, math.dist, self.charge_since):
+            charger = self.chargers[order.dock]
+            if order.action == "release":
+                charger.finish(sim_now)
+                self.charge_since.pop(order.vehicle, None)
+            else:
+                charger.reserve(order.vehicle, VEHICLE_ROLES[order.vehicle], sim_now)
+                carb.log_info(f"[warehouse.fms] {order.vehicle} reserved charger {order.dock}")
+        if not away or self.reserving or self.activation or any(j.state == "Waiting" for j in self.ops.jobs.values()):
+            return
+        from forklift_nav2.fleet_control import commissioned_fleet_ids
+
+        controls, held, status = commissioned_fleet_ids(self.stage), self._stacks_not_ready(now), self._stack_status()
+        for vehicle, owner in [(v, o) for v, o in away if v not in self._faulted()]:
+            if status.get(vehicle) == "standby":
+                self._wake(vehicle)
+            elif vehicle in controls and vehicle not in held and self.cooldown.get(("charge", vehicle), 0) <= now:
+                self._hold(("charge", vehicle), now, YIELD_COOLDOWN_SECONDS)
+                try:
+                    self._drive_to_dock(vehicle, owner, CHARGE, field)
+                except ValueError as error:
+                    self.auto_note = f"{vehicle} cannot reach its charger: {error}"
+                    continue
+                self.auto_note = f"{vehicle} goes to charger DOCK_{owner}"
+                return
 
     def _legs(self, plan, vehicle, field):
         """The job's two legs: guided legs on the route graph for a pallet AGV (it never free-plans), the authored lanes for an AMR."""
         if plan["role"] != "pallet":
-            return fleet_console.plan_routes(self.network, plan, field[vehicle][0], rn.DEFAULT_MAX_TURN)
+            return fleet_console.plan_routes(self._lanes(field[vehicle][0]), plan, field[vehicle][0], rn.DEFAULT_MAX_TURN)
         from .router import agv_legs
 
         if self.network is None:
             raise ValueError("A pallet AGV drives only on the route graph: activate a route revision in Setup > Routes")
         xy, radius = field[vehicle]
         start = (*xy, self._heading(vehicle))
-        return agv_legs.job_legs(self.network, start, plan["goals"], agv_legs.clearance_check(self._map_clearance(), radius))
+        return agv_legs.job_legs(self._lanes(xy), start, plan["goals"], agv_legs.clearance_check(self._map_clearance(), radius))
+
+    def _lanes(self, xy):
+        """The active graph without its closed lanes; all of it for a vehicle that stands in a closed area and has to leave."""
+        closures = list(self.closures.values())
+        if self.network is None or any(z.intersects(xy, xy, 0.0) for c in closures for z in c.zones()):
+            return self.network
+        return disruptions.open_lanes(self.network, closures)
+
+    def _place_aside(self, vehicle, waiting, field, avoid, free):
+        """(place, routes) for a step-aside: the nearest free place with a clear way to it that does not cross the floor held by the vehicle
+        it makes way for: that one keeps its grant while it waits. ValueError when there is none."""
+        (xy, radius), problem = field[vehicle], None
+        others = [(position, size) for v, (position, size) in field.items() if v != vehicle]
+        held = self.ops.traffic.grants.get(waiting)
+        for spot in yield_spot.aside_spots(xy, radius, avoid, others, free, steer=self._step_aside_heading(vehicle)):
+            try:
+                routes = self._aside_routes(vehicle, spot, field)
+                if held and routes and self.ops.traffic.conflict(self.ops.traffic.proposal(routes[0], radius, self.zones), held):
+                    raise ValueError(f"every way aside crosses the path {waiting} holds")
+                return spot, routes
+            except ValueError as error:
+                problem = problem or error
+        raise problem or ValueError("no free place was found")
 
     def _aside_routes(self, vehicle, spot, field):
         """A step-aside's route: one guided curve for a pallet AGV, None (Nav2 plans) for an AMR."""
@@ -751,7 +883,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 continue
             load = f"{TEST}r{number}_{vehicle}"
             routes = self._legs(plan, vehicle, field)
-            self.ops.start(vehicle, load, plan, field, routes, self._vehicles_flag("testMotion"))
+            self.ops.start(vehicle, load, plan, field, routes, self._vehicles_flag("testMotion"), max_speed=route.get("max_speed"))
             self.route_tests[load] = {"number": number, "route": route["name"], "vehicle": vehicle, "result": None}
             started.append(vehicle)
         if not started:
@@ -802,6 +934,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 ("Hold after a hand-back", f"{HAND_BACK_HOLD_SECONDS:g} s", "and until the vehicle given way to has its grant"),
                 ("Waiting priority", f"+{policy.aging_per_minute:g}/min, at most +{policy.aging_cap:g}", "the longest wait is served first"),
                 ("Battery to accept a job", f"{policy.min_battery:g} %", "energy-infeasible work stays queued"),
+                ("Battery reserve", f"{policy.reserve:g} %", "left over after a job and the way to a charger"),
                 ("Charge below / leave at", f"{policy.charge_below:g} % / {policy.charge_to:g} %", "one vehicle per charging position")]
 
     def activation_status(self):
@@ -900,8 +1033,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
 
     @staticmethod
     def _is_drive(job):
-        """A movement with no load and no ledger: stepping aside, going home, or a guided route test."""
-        return job.load.startswith((YIELD, TEST, HOME))
+        """A movement with no load and no ledger: stepping aside, going home or to a charger, or a guided route test."""
+        return job.load.startswith((YIELD, TEST, HOME, CHARGE))
 
     def _free_space_map(self):
         """The Nav2 occupancy map as free-space lookups, read once (None when the scene has no map)."""
@@ -924,6 +1057,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         """A parked, idle vehicle that blocks a waiting vehicle's path steps aside (one at a time); the waiting path is then granted."""
         # not read from job.detail: that names one reason, and passing traffic would hide the parked vehicle (and restart its timer) for good
         busy = {j.vehicle for j in self._open_jobs()}
+        busy |= self._faulted()  # it cannot step aside
         waiting = {(job.vehicle, other): job for job in self.ops.active
                    if field and job.proposal and (job.state == "Moving" or job.state == "Waiting" and (job.released or job.index != 1))
                    for other in {*self.ops._in_the_way(job, field, self.zones), *job.yields} if other not in busy}  # its cells and the areas it
@@ -987,15 +1121,13 @@ class WarehouseFmsExtension(omni.ext.IExt):
             if self.network and role != "pallet":  # its Nav2 plans only inside the corridor
                 lanes = {end for e in self.network.edges.values() if role in e.roles for end in (e.a, e.b)}
                 holding = [(n.x, n.y) for n in self.network.nodes.values() if n.id in lanes and n.kind == "holding" and clear(n.x, n.y)]
-                spot = yield_spot.aside_node(xy, radius, avoid, others, holding)
-            else:
-                spot = yield_spot.aside_spot(xy, radius, avoid, others, lambda x, y, size: space(x, y, size) and clear(x, y),
-                                             steer=self._step_aside_heading(blocker))
-            if spot is None:
-                self.auto_note = f"{blocker} blocks {job.vehicle} but no free place was found to step aside to"
-                return
+                spot, routes = yield_spot.aside_node(xy, radius, avoid, others, holding), None
+                if spot is None:
+                    self.auto_note = f"{blocker} blocks {job.vehicle} but no free place was found to step aside to"
+                    return
             try:
-                routes = self._aside_routes(blocker, spot, field)
+                if not self.network or role == "pallet":
+                    spot, routes = self._place_aside(blocker, job.vehicle, field, avoid, lambda x, y, size: space(x, y, size) and clear(x, y))
             except ValueError as error:
                 self.auto_note = f"{blocker} blocks {job.vehicle} but cannot step aside: {error}"
                 return
@@ -1020,13 +1152,14 @@ class WarehouseFmsExtension(omni.ext.IExt):
             if vehicle in busy or sim_now < self.idle_since.get(vehicle, 0):  # working, or the timeline went back to zero
                 self.idle_since[vehicle] = sim_now
             self.idle_since.setdefault(vehicle, sim_now)
-        if self.reserving or self.activation or any(j.state in ("Waiting", "Interlocked") for j in self.ops.jobs.values()):
+        if self.reserving or self.activation or any(j.state == "Waiting" for j in self.ops.jobs.values()):
             return
         wanted = {request.role for request in self.queue}
         controls, held = commissioned_fleet_ids(self.stage), self._stacks_not_ready(now)
         standby = {v for v, state in self._stack_status().items() if state == "standby"}
+        charging = {c.vehicle for c in self.chargers.values() if c.in_use}
         for vehicle in self.homes:
-            if (vehicle not in field or vehicle in busy or vehicle not in controls or vehicle in held or vehicle in standby
+            if (vehicle not in field or vehicle in busy or vehicle in charging or vehicle in self._faulted() or vehicle not in controls or vehicle in held or vehicle in standby
                     or VEHICLE_ROLES[vehicle] in wanted or self.cooldown.get(("home", vehicle), 0) > now
                     or sim_now - self.idle_since[vehicle] < HOME_AFTER_SECONDS):
                 continue
@@ -1047,18 +1180,24 @@ class WarehouseFmsExtension(omni.ext.IExt):
         if self.network is None or home is None or math.dist(xy, home[:2]) <= HOME_NEAR or any(
                 math.dist(other, home[:2]) < radius + size for v, (other, size) in field.items() if v != vehicle):
             return False
-        spot, routes = self._home_leg(vehicle, home, field)
-        self.ops.start(vehicle, HOME + vehicle, self._yield_plan(vehicle, spot), field, routes, self._vehicles_flag("testMotion"))
+        self._drive_to_dock(vehicle, vehicle, HOME, field)
         return True
 
-    def _home_leg(self, vehicle, home, field):
+    def _drive_to_dock(self, vehicle, owner, kind, field):
+        """Start an empty drive to the holding position of `owner`, which is also a charging position."""
+        spot, routes = self._home_leg(vehicle, self.homes[owner], field, f"DOCK_{owner}")
+        self.ops.start(vehicle, kind + vehicle, self._yield_plan(vehicle, spot), field, routes, self._vehicles_flag("testMotion"))
+
+    def _home_leg(self, vehicle, home, field, dock=None, either=True):
         """(pose, [route]) back to the holding position. An AGV cannot turn on the spot, so it may park facing either way: it takes the
         shortest way that is clear of the other vehicles, or the shortest if none is."""
-        (xy, radius), dock = field[vehicle], f"DOCK_{vehicle}"
-        role = VEHICLE_ROLES[vehicle]
+        (xy, radius), dock = field[vehicle], dock or f"DOCK_{vehicle}"
+        role, network = VEHICLE_ROLES[vehicle], self._lanes(field[vehicle][0])
         if role != "pallet":
-            here = rn.nearest_node(self.network, xy, 3.0, role)
-            route = here and rn.route(self.network, here, dock, role, rn.DEFAULT_MAX_TURN[role])
+            here = rn.nearest_node(network, xy, 3.0, role)
+            if here is None and math.dist(xy, home[:2]) > HOME_NEAR:
+                network, here = rn.joined(network, xy, role), rn.HERE  # it stopped in the middle of a lane
+            route = here and rn.route(network, here, dock, role, rn.DEFAULT_MAX_TURN[role])
             if not route:
                 raise ValueError(f"no {role} route to {dock}")
             points = [tuple(xy), *map(tuple, route.points), tuple(home[:2])]
@@ -1067,11 +1206,13 @@ class WarehouseFmsExtension(omni.ext.IExt):
 
         start, clear = (*xy, self._heading(vehicle)), agv_legs.clearance_check(self._map_clearance(), radius)
         ways, problem = [], None
-        for heading in (home[2], home[2] + math.pi):
+        for heading in (home[2], home[2] + math.pi) if either else (home[2],):
             pose = (*home[:2], heading)
-            tries = [lambda: agv_legs.first_leg(self.network, start, pose, dock, clear)]
-            if math.dist(xy, home[:2]) <= agv_legs.SNAP:  # it stepped aside: straight back, off the graph
+            tries = [lambda: agv_legs.first_leg(network, start, pose, dock, clear)]
+            if math.dist(xy, home[:2]) <= yield_spot.RINGS[-1] + HOME_NEAR:  # it stepped aside: straight back, off the graph
                 tries.append(lambda: agv_legs.aside_leg(start, pose, clear=clear))
+            if math.dist(xy, home[:2]) > agv_legs.SNAP:  # it stopped in the middle of a lane
+                tries.append(lambda: agv_legs.first_leg(rn.joined(network, xy, role), start, pose, dock, clear))
             for way in tries:
                 try:
                     points = way()
@@ -1307,7 +1448,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         for job in self.ops.active:
             order = str(by_load.get(job.load, {}).get("orderId", ""))
             mission = self.missions.get(order)
-            if not mission or not job.plan["route"].endswith("/RetailToPacking"):
+            if not mission or not job.plan["route"].removesuffix(REST).endswith("/RetailToPacking"):
                 continue
             for step, reached, status in (("arrived", job.index >= 1, "nav2_arrived"), ("pickup", job.released, "pickup_complete")):
                 key = (job.load, status)
@@ -1318,12 +1459,189 @@ class WarehouseFmsExtension(omni.ext.IExt):
                     self.mission_future = self.executor.submit(self.wms.update_mission, mission["missionId"], payload)
                     return
 
-    def _clear(self):
-        if not self.timeline.is_stopped() or not self.verified.model.as_bool:
-            raise ValueError("Stop the timeline and explicitly verify Nav2 idle and physical standstill first")
-        self.ops.clear(self.selected)
-        self.verified.model.set_value(False)
-        self.status.text = "Selected interlock cleared. No restart or re-dispatch."
+    def _plan_of(self, job):
+        """What the scene says now about a job's route; compared with the plan it was given."""
+        name = job.plan["route"].rsplit("/", 1)[-1]
+        if self._is_drive(job):
+            return job.plan
+        return self._rest(self._plan(name.removesuffix(REST))) if name.endswith(REST) else self._plan(name)
+
+    @staticmethod
+    def _rest(plan):
+        return plan if plan["route"].endswith(REST) else {
+            **plan, "route": plan["route"] + REST, "goals": plan["goals"][-1:], "from": fleet_console.endpoints(plan)[0]}
+
+    def _stands_still(self, vehicle):
+        _, since = self.still.get(vehicle, (None, math.inf))
+        return self.timeline.is_stopped() or self.timeline.get_current_time() - since >= STILL_SECONDS
+
+    def _clear(self, vehicle=None, inspected=False):
+        """The operator inspected a vehicle at fault. It must be measured standing still; its reservations go back. One that carries a load
+        goes on with that load, from where it stands (V8 slide 18: vehicle and load location reconciled first)."""
+        vehicle = vehicle or self.selected
+        job = self.ops.jobs.get(vehicle)
+        if not (inspected or self.verified.model.as_bool):
+            raise ValueError("Look at the vehicle first: tick that it stands still and that its load is as shown")
+        if not self._stands_still(vehicle):
+            raise ValueError(f"{vehicle} still moves")
+        rest = None
+        if job and self._loaded(job) and self.timeline.is_playing():
+            rest = self._rest_of(job)  # raises when there is no way on: the fault and its reservations then stay
+        self.ops.clear(vehicle)
+        self.out.discard(vehicle)
+        if not inspected:
+            self.verified.model.set_value(False)
+        self.status.text = f"{vehicle} is back in service"
+        if rest:
+            rest()
+            self.status.text += f" and goes on with {job.load}"
+
+    def _loaded(self, job):
+        return job.released and not job.placed and self.carrying.get(job.load) == job.vehicle
+
+    def _rest_of(self, job):
+        """The way on for a loaded vehicle, as a call that starts it."""
+        field, plan = live_field(self.stage), self._rest(job.plan)
+        goal, (source, port) = plan["goals"][0], fleet_console.endpoints(plan)
+        (x, y), q = goal["position"][:2], goal.get("orientation") or (0.0, 0.0, 0.0, 1.0)
+        transfer = transfers.open_transfer((self.run_state or {}).get("runId", ""), job.load, source, port, job.vehicle,
+                                           self.timeline.get_current_time(), job.transfer.cartons if job.transfer else ())
+        if math.dist(field[job.vehicle][0], (x, y)) <= 0.35:  # it had arrived: only the placement is open
+
+            def placed():
+                job.state, job.detail, job.transfer = "Delivered to approach", "Navigation only", transfer
+            return placed
+        routes = None if self.network is None else self._home_leg(
+            job.vehicle, (x, y, 2 * math.atan2(q[2], q[3])), field, port, either=False)[1]
+
+        def start():
+            limit = self.network and rn.loaded_speed(self.network, source, port, plan["role"])
+            again = self.ops.start(job.vehicle, job.load, plan, field, routes, self._vehicles_flag("testMotion"), max_speed=limit, loaded=True)
+            again.released, again.transfer = True, transfer
+        return start
+
+    # ---- disruptions (RB.9): closures, crossings, stations and vehicles out of service -------------------------------------------
+    def _blocked_ports(self):
+        """port -> why, for the stations the ledger keeps out of service."""
+        return {s["port"]: s.get("note") or "no reason given" for s in self.remote_data.get("slots") or [] if s.get("blocked")}
+
+    def closable_areas(self):
+        """What the operator can close: the active graph's controlled areas, stations and lanes."""
+        if self.network is None:
+            return []
+        return [*sorted(self.network.resources), *sorted(n.id for n in self.network.nodes.values() if n.kind == "port"), *sorted(self.network.edges)]
+
+    def closure_rows(self):
+        return [(name, c.kind, c.state, c.detail) for name, c in sorted(self.closures.items())]
+
+    def close_area(self, name, kind="maintenance"):
+        if self.network is None:
+            raise ValueError("Areas can be closed once a route graph is active")
+        if name in self.closures:
+            raise ValueError(f"{name} is closed already")
+        self.closures[name] = disruptions.Closure(name, kind, disruptions.boxes(self.network, name), self.timeline.get_current_time())
+        self._say(f"{name}: {disruptions.KINDS[kind]} asked for; nobody new may enter")
+
+    def open_area(self, name):
+        """Release after checks (V8 slide 10): not while a vehicle stands in a closed area."""
+        closure = self.closures[name]
+        problem = closure.obstructed(live_field(self.stage)) if closure.state == "closed" and self.stage else ""
+        if problem:
+            raise ValueError(f"{problem}: move it out first")
+        del self.closures[name]
+        self._say(f"{name} is open again")
+
+    def set_station(self, port, on, reason="operator"):
+        """A station out of service, or back in service; the ledger keeps it, so it survives a reload."""
+        def call():
+            try:
+                self.wms.slot_block(port, not on, "" if on else reason)
+                self._say(f"{port} is {'back in' if on else 'out of'} service")
+            except Exception as error:  # noqa: BLE001 - e.g. what stands there is not reconciled yet
+                self._say(f"{port}: {error}")
+            self.remote_at = 0.0
+        self.executor.submit(call)
+
+    def take_out(self, vehicle):
+        """A vehicle fault the operator reports, or injects in a scenario (arch slide 39): it stops and keeps its load and its place."""
+        job = self.ops.jobs.get(vehicle)
+        if job and job.worker and job.state != "Interlocked":
+            self.ops.interlock(job, "Taken out of service by the operator")
+        self.out.add(vehicle)
+
+    def bring_back(self, vehicle, inspected=False):
+        job = self.ops.jobs.get(vehicle)
+        if job and job.state in ("Interlocked", "Stopped"):
+            self._clear(vehicle, inspected)
+        self.out.discard(vehicle)
+
+    def out_of_service(self):
+        """vehicle -> why: at fault, taken out by the operator, or stopped with a load it did not deliver."""
+        stopped = {j.vehicle: j.detail for j in self.ops.jobs.values()
+                   if j.state == "Interlocked" or j.state == "Stopped" and self.carrying.get(j.load) == j.vehicle}
+        return {**{v: "taken out of service by the operator" for v in self.out}, **stopped}
+
+    @staticmethod
+    def closure_kind(kind):
+        return disruptions.KINDS[kind]
+
+    def _say(self, text):
+        self.auto_note = text
+        report = getattr(self, "_report", None)
+        if report:
+            report("FMS traffic", text, "info")
+
+    def _disruptions(self, now):
+        """Bring closures and outages up to date, bar their areas for new grants, and send unloaded vehicles that wait at one back to the
+        dispatcher: their job is planned again over the open lanes, or stays queued with the reason. A loaded one goes round with its load, or
+        waits for the area when there is no way round."""
+        sim_now, blocked = self.timeline.get_current_time(), self._blocked_ports()
+        elapsed, self.disrupted_at = max(0.0, sim_now - self.disrupted_at), sim_now
+        self._go_round()
+        for slot in self.remote_data.get("slots") or []:
+            if slot["port"] in blocked and slot.get("loadId") in self.timers:
+                self.timers[slot["loadId"]] += elapsed  # a fault pauses the station's timer (arch slide 39)
+        if self.network is None or not (self.closures or blocked or self.ops.traffic.closed):
+            return
+        field, bars = live_field(self.stage) if self.stage else {}, []
+        for name, closure in list(self.closures.items()):
+            change = closure.update(sim_now, field, self.ops.traffic.grants)
+            if change == "reopened":
+                del self.closures[name]
+            if change:
+                self._say(f"{name} is {'open again' if change == 'reopened' else 'clear and closed'}: {disruptions.KINDS[closure.kind]}")
+        bars += [(zone, None) for c in self.closures.values() for zone in c.zones()]
+        for port in blocked:  # stop entry (V8 slide 18): only the vehicles on their way to that station are concerned
+            heading = frozenset(j.vehicle for j in self.ops.active if not self._is_drive(j) and j.index < len(j.plan["goals"])
+                                and j.plan["goals"][j.index]["port"].rsplit("/", 1)[-1] == port)
+            if port in self.network.nodes and heading:
+                bars += [(Zone(f"{port} (out of service)", box), heading) for box in disruptions.boxes(self.network, port)]
+        self.ops.traffic.closed = tuple(bars)
+        for job in [j for j in self.ops.active if j.detail.endswith("which is closed") and disruptions.KINDS["crossing"] not in j.detail]:
+            if self.ops.gives_back(job):
+                for kind in ("dispatch", "dispatch_transport"):
+                    self._hold((kind, job.load), now)
+                self.ops.note(job, "gives_way", to=job.detail)
+                self.ops.cancel(job.vehicle)
+            elif self._loaded(job) and self._stands_still(job.vehicle) and self.cooldown.get(("reroute", job.vehicle), 0) <= now:
+                self._hold(("reroute", job.vehicle), now, YIELD_COOLDOWN_SECONDS)
+                try:
+                    self._rest_of(job)
+                except ValueError:
+                    continue  # no way round
+                self.ops.note(job, "reroutes", reason=job.detail)
+                self.ops.cancel(job.vehicle)
+                job.rerouting = True
+                self._say(f"{job.vehicle} takes the way round a closed area with {job.load}")
+
+    def _go_round(self):
+        """The worker confirmed the stop of a loaded vehicle that takes another way: it goes on from where it stands."""
+        for job in [j for j in self.ops.jobs.values() if j.rerouting and j.state == "Cancelled" and not j.worker]:
+            job.rerouting = False
+            try:
+                self._rest_of(job)()
+            except ValueError as error:  # the lanes changed meanwhile: the operator sends it on (Disruptions > Inspected: go on)
+                job.state, job.detail = "Stopped", str(error)
 
     def _sense(self):
         """Every tenth of a second of simulation time, tell each vehicle with a job what stands around it: anything solid that is not on
@@ -1387,7 +1705,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
                         raise ValueError(f"{j.vehicle}: scoped controls are no longer installed")
                     if field[j.vehicle][1] != j.radius:
                         raise ValueError(f"{j.vehicle}: loaded radius changed from {j.radius} to {field[j.vehicle][1]} during the job")
-                    plan = self._plan(j.plan["route"].rsplit("/", 1)[-1]) if not self._is_drive(j) else j.plan
+                    plan = self._plan_of(j)
                     if plan != j.plan:
                         raise ValueError("Live route or commissioning data changed")
         except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
@@ -1410,6 +1728,14 @@ class WarehouseFmsExtension(omni.ext.IExt):
             self._poll_activation(now)
         except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
             self.status.text = f"Route activation: {error}"
+        try:
+            self._disruptions(now)
+        except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
+            self.auto_note = f"Closures: {error}"
+        try:
+            self._charge(now)
+        except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
+            self.auto_note = f"Charging: {error}"
         try:
             self._assign(now)
         except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
@@ -1470,14 +1796,12 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.check_button.enabled = bool(mission)
         self.rig_button.enabled = bool(self.selected and stage and stage.GetPrimAtPath(f"{VEHICLES}/{self.selected}"))
         self.dispatch_button.enabled = bool(ports_ready and mission.GetAttribute("warehouse:role").Get() in ready_roles
-                                            and self.timeline.is_playing() and self.load.model.as_string.strip()
-                                            and not any(j.state == "Interlocked" for j in self.ops.jobs.values()))
+                                            and self.timeline.is_playing() and self.load.model.as_string.strip())
         self.release_button.enabled = bool(job and job.index == 1 and job.state in ("Planning", "Waiting") and not job.released)
         self.placed_button.enabled = bool(job and self._awaits_placement(job))
         self.replan_button.enabled = bool(job and job.state == "Waiting")
         self.cancel_button.enabled = bool(job and job.worker and job.state in ("Planning", "Waiting", "Moving"))
-        self.clear_button.enabled = bool(job and not job.worker and job.state == "Interlocked"
-                                         and self.timeline.is_stopped() and self.verified.model.as_bool)
+        self.clear_button.enabled = bool(job and not job.worker and job.state in ("Interlocked", "Stopped") and self.verified.model.as_bool)
         if job:
             command = f"  |  command {job.command['state']}" if job.command else ""
             self.selection.text = f"{job.vehicle}  |  {job.state}{command}  |  {job.detail}"

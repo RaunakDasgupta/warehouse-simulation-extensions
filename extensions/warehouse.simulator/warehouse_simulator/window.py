@@ -164,6 +164,7 @@ def tab(sim, stage):
 
 def run_results_tab(sim, stage):
     overview_tab(sim, stage)
+    sim._disruptions_view.panel(sim)
     logs_tab(sim, stage)
 
 
@@ -197,6 +198,7 @@ def overview_page(sim, stage):
     rows = sim._setup_view.vehicle_rows(stage)
     fms = hub.get("FMS")
     states = fms.vehicle_states() if fms is not None and hasattr(fms, "vehicle_states") else {}
+    levels = fms.battery_levels() if fms is not None and hasattr(fms, "battery_levels") else {}
     restored = bool(setup) and bool(active) and setup.get("routeNumber") == active.get("number")
     with ui.HStack(height=30, spacing=10):
         w.chip(f"Setup {setup['number']:02d} " + ("restored" if restored else "saved") if setup else "No saved setup", "ok" if restored else "warn")
@@ -209,9 +211,9 @@ def overview_page(sim, stage):
         for text, ok in checks:
             w.check_chip(text, ok)
     with w.panel("Warehouse overview", height=w.table_height(len(rows) or 1, 32, 48)):
-        w.table([("Vehicle", 150), ("Role", 230), ("State", 0)],
-                [[name, ROLE_LABELS.get(role, role), states.get(name, "FMS not running")] for name, role, _, _ in rows]
-                or [["no vehicles discovered", "", ""]], row_height=32)
+        w.table([("Vehicle", 150), ("Role", 230), ("Battery", 90), ("State", 0)],
+                [[name, ROLE_LABELS.get(role, role), f"{levels[name]:.0f} %" if name in levels else "-", states.get(name, "FMS not running")]
+                 for name, role, _, _ in rows] or [["no vehicles discovered", "", "", ""]], row_height=32)
         with ui.HStack(height=34, spacing=10):
             w.IconButton("Open Routes", "pin", lambda: _setup_page(sim, "Routes"), primary=True).build()
             w.info_line("Reload restores the saved setup. It never reseeds inventory or duplicates loads.")
@@ -241,6 +243,17 @@ def traffic_page(sim, stage):
         w.table([("Rule", 230), ("Value", 200), ("What it does", 0)], [list(row) for row in rows] or [["FMS not enabled", "", ""]],
                 row_height=32)
         w.info_line("Editable rule profiles and policy toggles come with W1.17; numeric values need commissioning on the target layout.")
+    chargers = fms.charger_rows() if fms is not None and hasattr(fms, "charger_rows") else []
+    with w.panel("Chargers", height=w.table_height(len(chargers) or 1, 32, 48), subtitle="one compatible vehicle per charging position"):
+        for name, role, state, vehicle, enabled in chargers:
+            with ui.HStack(height=32, spacing=10):
+                w.label(name, "", width=ui.Pixel(190), height=32)
+                w.label(ROLE_LABELS.get(role, role), "muted", width=ui.Pixel(230), height=32)
+                w.label(f"{state} {vehicle}".strip(), "", height=32)
+                w.IconButton("Disable" if enabled else "Enable", "stop" if enabled else "play",
+                             lambda n=name, on=not enabled: (fms.enable_charger(n, on), sim._setup_frame.rebuild()), width=110).build()
+        if not chargers:
+            w.info_line("The chargers appear once a run is running on an active route graph.")
 
 
 def configurations_page(sim, stage):
@@ -371,11 +384,18 @@ def overview_tab(sim, stage):
 
 
 def fleet_tab(sim, stage):
-    rows = sim._setup_view.vehicle_rows(stage)
-    with w.panel("Fleet vehicles", height=w.table_height(len(rows) or 1, 32)):
+    from warehouse_ui import hub
+
+    rows, fms = sim._setup_view.vehicle_rows(stage), hub.get("FMS")
+    with w.panel("Fleet vehicles", height=w.table_height(len(rows) or 1, 32, 48)):
         w.table([("Vehicle", 160), ("Role", 160), ("ROS namespace", 220), ("Dispatch", 0)],
                 [[name, role, ns, ("chip", approval, "ok" if approval == "Approved" else "off")] for name, role, ns, approval in rows]
                 or [["no vehicles discovered", "", "", ""]], row_height=32)
+        if rows and hasattr(fms, "take_out"):
+            with ui.HStack(height=34, spacing=8):
+                w.label("Stop a vehicle and take it out of service (it comes back under Run & results > Disruptions):", "small", height=34)
+                for name, *_ in rows:
+                    w.IconButton(name, "stop", lambda v=name: sim._disruptions_view.act(sim, fms.take_out, v), width=100).build()
     commissioning_view().section(sim, stage)
     text = sim._fleet_details.text or "No fleet transport legs discovered."
     block_lines = sum(max(1, len(line) // 110 + 1) for line in text.split("\n"))
@@ -399,15 +419,27 @@ def loads_tab(sim, stage):
 
 
 def stations_tab(sim, stage):
+    from warehouse_ui import hub
+
     rows = []
     for slot in sim._slots:
         owner = slot.get("loadId") or "—"
         owner += f" ({slot['vehicle']})" if slot.get("vehicle") else ""
         state = str(slot.get("state"))
         rows.append([slot["port"], str(slot.get("role")), ("chip", state, SLOT_KINDS.get(state, "off")), owner,
-                     slot.get("blockReason", "yes") if slot.get("blocked") else "no"])
-    with w.panel("Station slots", height=w.table_height(len(rows) or 1, 32)):
-        w.table([("Port", 190), ("Role", 230), ("State", 160), ("Owner", 230), ("Blocked", 0)], rows or [["No slots reported yet.", "", "", "", ""]], row_height=32)
+                     f"out of service: {slot.get('note') or 'no reason given'}" if slot.get("blocked") else "yes"])
+    with w.panel("Station slots", height=w.table_height(len(rows) or 1, 32, 48)):
+        w.table([("Port", 190), ("Role", 230), ("State", 160), ("Owner", 230), ("In service", 0)], rows or [["No slots reported yet.", "", "", "", ""]], row_height=32)
+        fms = hub.get("FMS")
+        if rows and hasattr(fms, "set_station"):
+            with ui.HStack(height=34, spacing=8):
+                choice = getattr(sim, "_station_choice", 0)
+                box = ui.ComboBox(min(choice, len(rows) - 1), *[row[0] for row in rows], height=34, width=ui.Pixel(260))
+                box.model.get_item_value_model().add_value_changed_fn(lambda m: setattr(sim, "_station_choice", m.as_int))
+                port = lambda: rows[min(getattr(sim, "_station_choice", 0), len(rows) - 1)][0]
+                w.IconButton("Take out of service", "stop", lambda: fms.set_station(port(), False)).build()
+                w.IconButton("Back in service", "play", lambda: fms.set_station(port(), True)).build()
+                ui.Spacer()
 
 
 def logs_tab(sim, stage):

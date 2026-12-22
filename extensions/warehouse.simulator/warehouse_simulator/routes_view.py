@@ -12,9 +12,10 @@ from warehouse_ui import widgets as w
 STEPS = (("endpoints", "Endpoints"), ("holding", "Holding point"), ("geometry", "Geometry"), ("rules", "Rules"), ("validate", "Validation"))
 GUIDES = "/World/Fleet/RouteGuides"
 MAP_W, MAP_H = 900, 520
-TOOLS = (("move", "Move / select"), ("bend", "Add bend"), ("draw", "Draw lane"))
+TOOLS = (("move", "Move / select"), ("bend", "Add bend"), ("draw", "Draw lane"), ("junction", "Add junction"))
 HINTS = {"move": "Click a point or lane to choose it; drag a point to move it. Drag with the right button to pan.",
          "bend": "Press on a lane where it should bend and drag the new bend into place.",
+         "junction": "Click on a lane where another one should branch off: it gets a controlled area and a holding point on each side.",
          "draw": "Click the point to start from, then where the lane goes: another point, or free floor for a holding point."}
 
 
@@ -306,6 +307,9 @@ def _press(sim, x, y, button):
     hit = _ws(sim).pick(net, at, 9 / state.view.scale, _role(sim))
     if state.tool == "draw":
         _act(sim, _draw, hit[1] if hit and hit[0] == "node" else None, at)
+    elif state.tool == "junction":
+        if hit and hit[0] != "node":
+            _act(sim, _junction, hit[1], at)
     elif state.tool == "bend":
         if hit and hit[0] in ("lane", "point"):
             state.drag = ("bend", x, y, hit[1])
@@ -361,6 +365,12 @@ def _draw(sim, node_id, at):
     state.start = None if _ws(sim).node(net, reached)["kind"] in ("port", "junction") else reached
     state.selected = ("lane", f"L_{begin}_{reached}")
     set_candidate(sim, net, _verdict(sim, net, state.selected))
+
+
+def _junction(sim, lane_id, at):
+    net, name = _ws(sim).add_junction(_net(sim), lane_id, at)
+    _map(sim).selected = ("node", name)
+    set_candidate(sim, net, f"{name} added. Use Draw lane from it; put the first point outside its amber area.")
 
 
 def _verdict(sim, net, chosen):

@@ -399,6 +399,16 @@ the vehicle, on the floor and about 1 m high, then right-click it: **Add > Physi
 10 s. Do not save the scene afterwards. If a vehicle stops with "no obstacle scan", or for something that belongs to the building, photograph the
 job line and the Logs tab.
 
+Disruption checks (new on 2026-12-22, not yet run in Isaac), all under **Run & results > Disruptions** while a pallet or carton is being driven:
+- Choose `E041` and **Close for maintenance**. Pass: it says *closing* until it is empty, then *closed: nobody inside*; a pallet assigned after that takes the
+  way round (284 m instead of 151 m). **Checked: open again** ends it.
+- Choose `J5` and **Pedestrian crossing**. Pass: vehicles wait before it, and it opens by itself 15 simulated seconds after it was clear.
+- **Fleet** tab, stop a vehicle that carries a load. Pass: only that vehicle stops and the load stays on it; **Inspected: go on** and it finishes the trip.
+- **Stations** tab, take `PACKING_IN` out of service. Pass: queued cartons wait with that reason until **Back in service**.
+
+Charging check: start Isaac with `--/exts/warehouse.fms/batteryScale=30` as well. Pass: a vehicle below 30 % drives to a charger by itself, its level rises
+only after *connecting*, and it leaves at 80 % (**Overview**, Battery column; **Setup > Traffic profiles > Chargers**).
+
 If it fails:
 
 | You see | Do |
@@ -406,7 +416,7 @@ If it fails:
 | A vehicle stays *starting* | Check terminal A is still running. It is restarted once after about 4 minutes, then marked failed |
 | `nav2_mppi_controller` missing in a stack log | `pixi add ros-jazzy-nav2-mppi-controller` in `C:\IsaacSim-ros_workspaces\jazzy_ws`, then restart Isaac |
 | `nav2_collision_monitor is not installed` in a stack log | `pixi add ros-jazzy-nav2-collision-monitor` in the same folder, then restart Isaac. Optional: the AMRs drive without this extra layer |
-| `Interlocked` | Press **Stop**, check the vehicle stands still, tick the confirmation in the FMS tab, **Clear selected interlock** |
+| `Interlocked` | Look at the vehicle: it stands still, its load is as shown. Then **Run & results > Disruptions > Inspected: go on**. No **Stop** needed: the others keep working |
 | `RecoveryHold` | **Stop**, then **Start simulation** |
 | 401 or 503 in the Logs tab | The token differs or is empty: redo step 4 in a new terminal |
 | "The warehouse ledger is not set up" | `WAREHOUSE_LEDGER_URL` was not set in terminal B: redo step 4 in a new terminal |

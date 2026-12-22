@@ -7,6 +7,7 @@ category = "Simulation"
 [dependencies]
 "omni.kit.uiapp" = {}
 "omni.usd" = {}
+"warehouse.ui" = {}
 
 [[python.module]]
 name = "warehouse_stations"

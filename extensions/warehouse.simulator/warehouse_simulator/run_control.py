@@ -87,6 +87,11 @@ class Step:
     text: str = ""
 
 
+def providers_error(missing) -> str | None:
+    """Why no run can start: an extension that stopped, or failed while starting."""
+    return "extension not running: " + ", ".join(f"warehouse.{name.lower()}" for name in missing) if missing else None
+
+
 def next_step(run, *, error, setup_ready, synced, active, saved, has_draft, passed, activation, stopped) -> Step:
     """What still stands between this state and a running simulation (deck slides 74-86: author, validate, save, activate). The Simulator
     carries the steps out one by one after a single press of Start. active / saved: the active revision's number and that of a saved,

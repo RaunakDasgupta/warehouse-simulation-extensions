@@ -238,5 +238,83 @@ bend), shipped after 232 s, no fault. Tests: fms 303 (ROS), vehicles 162 (+6 Win
 failures. The dry run now presses the same button.
 
 Known limits: the window has not been seen in Isaac; whether the map follows the mouse exactly on the PC's display scaling has to be looked at there
-(`WINDOWS_TEST.md`, step 5; the x and y fields do not depend on it). A new junction in the middle of a lane cannot be made in the UI. A route's
-maximum speed is still validated only (W1.17). Editing AMR lanes changes the floor Nav2 may use, not a fixed path.
+(`WINDOWS_TEST.md`, step 5; the x and y fields do not depend on it). Editing AMR lanes changes the floor Nav2 may use, not a fixed path.
+
+## Route speed and new junctions (2026-12-22; Isaac check open)
+| Area | Before | Now |
+|---|---|---|
+| A route's maximum loaded speed (R03) | Validated and saved; nothing used it | Goes with the job for that journey and holds on the loaded leg: the AGV's cruise speed, or Nav2's `speed_limit` for an AMR (`route_network.loaded_speed`) |
+| A junction in the middle of a lane | Could only be authored in the config layer | **Add junction** on the lane map: cuts the lane at the point clicked and adds the controlled area and a holding point outside it on each side; the route that owned the lane owns its pieces |
+
+Gazebo: junction J19 added on the west trunk lane and `BulkToOutbound` limited to 0.8 m/s through the Routes page, then Start. The pallet was shipped after
+327 s without a fault; AGV_02 drove 2.5 m/s empty and at most 0.81 m/s loaded. The first try interlocked the fleet: the limit had been put in the scene
+plan, which is compared with the scene on every tick. It is now an argument of its own, with a test.
+
+## RB.8 Charging (2026-12-22; Isaac check open)
+V8 15 and 17, arch 31, 39, 117. The holding positions serve as the charging positions: existing equipment, no scene change.
+
+| Area | Before | Now |
+|---|---|---|
+| Battery model | One guess for all: percent per km; levels stood still while nothing drove | Per type from slide 17 (runtime over the 20–80 % window, 90 min recharge) on simulation time: empty, loaded, idle and handling use (`battery.Rates`) |
+| When a level rises | Whenever a vehicle stood on its place | Only on a connection Stations confirms: reserve, dock, connect, charge, disconnect, depart (`warehouse_stations/operations/charging.py`) |
+| Who charges | The rules existed but nothing called them | Below 30 % when idle, or when no queued job fits the battery; lowest level first; released at 80 %; below 20 % no work. Own position if free, else the nearest one of its type; it drives there if needed |
+| Staggered starts | - | While one vehicle of a type charges, another one that may still work goes on working |
+| Energy check (TR-20) | A fixed minimum | Job + way to a charger + 10 % reserve; otherwise the job stays queued with the reason. The slides ask for a reserve but give no value: 10 % is an assumption (`charging.reserve_soc`) |
+| Operator | - | Battery column on Overview; **Chargers** under Setup > Traffic profiles, each can be disabled (V8 slide 19) |
+
+Gazebo (batteries 30 times faster): AGV_01 at 22 %, AGV_02 at 45 %, AMR_01 at 25 %, AGV_01's own charger disabled. AMR_01 charged where it stood,
+25 to 80 %. AGV_01 waited until AGV_02 had left for the pallet order, drove to AGV_02's charger, charged from 19 to 80 % and went home; AGV_02,
+back at 26 %, then took the charger and reached 80 %. Order shipped after 222 s, no fault. Tests: charger handshake 5, battery 5, FMS 5.
+
+For a demonstration set `/exts/warehouse.fms/batteryScale` (1 is real; 30 charges 20–80 % in three minutes) and a vehicle's `warehouse:batteryPercent`.
+Known limits: the split between empty, loaded, idle and handling use is an assumption; seven bays in the slide, five positions here; the charger
+models in the scene stand near the positions, not at them.
+
+## RB.9 Disruptions and recovery (2026-12-22; Isaac check open)
+V8 10, 18, 19; arch 32, 39, 104–106; TR-04. Operated under **Run & results > Disruptions**, on the Stations tab and on the Fleet tab.
+
+| Area | Before | Now |
+|---|---|---|
+| Maintenance visit, route closure | - | Any junction, station or lane can be closed: nobody new enters, what is inside leaves, only then is it closed; it opens again only when the operator says it was checked (`disruptions.py`) |
+| Alternative route | A lane could only be taken out by a new route revision | New legs avoid closed lanes and take the way round if there is one. A vehicle already waiting at a closed area is planned again: an empty one through the dispatcher, a loaded one from where it stands, with its load (`_go_round`) |
+| Pedestrian crossing | - | The same, for 15 s once clear, then it opens by itself (nothing senses a pedestrian; the time is an assumption) |
+| Station fault | A `blocked` slot stopped deliveries, and only the ledger could set it | Taken out of service with a reason: no new job to it, its processing timer stops and keeps what was done, back in service on a click |
+| Vehicle fault | Every vehicle stopped until the operator pressed Stop and cleared the fault; the loaded vehicle's job was lost | Only that vehicle stops and keeps its load and its place. After an inspection (it must be measured standing still) it goes on with the load from where it stands, also from the middle of a lane |
+| Battery empty | The level reached 0 and the vehicle drove on | It stops where it is, with its load |
+| Step-aside of an AGV | Looked at the nearest free place only; both vehicles waited for good when no clear curve led there, or when the curve crossed the floor the other one held | Takes the nearest place with a clear way that the other one does not hold (`_place_aside`) |
+| Window | Pages were rebuilt every 3 s, which closed an open drop-down | Only when something shown has changed |
+
+Gazebo, one pallet and one carton order in one run: lane E041 closed, AGV_02 stopped with its pallet and sent on after 15 s, a crossing at J5, the
+outbound place out of service for 105 s. AGV_02 went round the closed lane, the pallet was placed after 289 s, both orders were dispatched, no
+other vehicle stopped for the fault, and AGV_02 parked at home. In a second run E041 closed after the job was planned: AGV_02 took the way round
+from the source and the pallet shipped after 287 s. These runs found the two step-aside faults and the missing reroute above. After the last one the
+way back from a far step-aside was extended (12 to 20 m); that change is tested on the real map, not in a run.
+Tests: fms 333 (ROS), vehicles 162 (+6 Windows-only), simulator 242, stations 25, ui 40, wms 51 (+6 against the real shop).
+
+The other slide 18 events hold through earlier steps: full buffer, missing load or trolley and a wrong or repeated
+transfer (`test_transfer.py`), blocked path (TR-16, step-aside), low battery (RB.8).
+Known limits: a vehicle notices a closed lane only when it stands before it, not on its way there. An area cannot be closed for
+good while a parked vehicle stands in it: move it out first.
+
+## RB.10 Readiness barrier (2026-12-22); the package move is not done
+| Area | Before | Now |
+|---|---|---|
+| A stopped or failed extension | Start ran until something was missing | Start refuses and names it (`hub.missing`, slides 17 and 52); also in the Overview checklist |
+| Stations | Not in the registry | Registers like WMS, FMS and Vehicles |
+
+Not done: folding `warehouse.ui` into `warehouse.simulator/ui`, and RB.12. Both only move files and change no
+behaviour, so they wait until RB.4–RB.9 have run in Isaac: a fault there is easier to trace without a move of every file in between.
+
+## RB.11 API v1.0 in the shop (2026-12-22)
+Arch 63, 64, 93–95, 104. The shop's own pages are unchanged: they need a payment and an address, which the contract does not have.
+
+| Area | Before | Now |
+|---|---|---|
+| Checkout | `POST /orders`, retry-safe by its payment | Also `POST /checkouts`: retry-safe by `checkout_id`, all lines or none, checked against the run and the catalog revision; the answer, also a refusal, is recorded with the order in one transaction |
+| Lost answer | List all orders | `GET /checkouts/{id}`, `GET /orders/{id}` with a revision |
+| Cancellation | At once or `cancelling` | With `cancellation_id` and the expected revision; `GET /cancellations/{id}` tells returning, completed or rejected |
+| Refusals | A message | Also a `reason_code` |
+| Run | The shop did not know it | The warehouse reports it (`PUT /simulation/run`) whenever it changes; no new checkout during a recovery hold |
+
+Differences from the slides: orders survive a new run (owner, 2026-12-16), so an order is found whatever `run_id` is sent. No 429: nothing queues requests.
+

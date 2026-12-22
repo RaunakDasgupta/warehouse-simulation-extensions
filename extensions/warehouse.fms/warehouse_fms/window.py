@@ -129,8 +129,8 @@ def interlock_panel(ext):
     with w.panel("Interlock", height=130):
         with ui.HStack(height=34, spacing=10):
             ext.verified = ui.CheckBox(width=22)
-            w.label("I verified the stopped robot and no active Nav2 goal.", "", height=34)
-            ext.clear_button = w.IconButton("Clear selected interlock", "check", lambda: ext._act(ext._clear), width=210)
+            w.label("I looked: the vehicle stands still and its load is as shown.", "", height=34)
+            ext.clear_button = w.IconButton("Clear fault and go on", "check", lambda: ext._act(ext._clear), width=210)
             ext.clear_button.enabled = False
             ext.clear_button.build()
         w.info_line("Source release is an operator handoff. Arrival is not proof of load transfer or WMS completion.")

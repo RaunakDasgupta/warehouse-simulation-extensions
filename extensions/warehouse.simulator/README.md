@@ -131,7 +131,7 @@ reason at the first one that fails; press it again after correcting that. **Setu
 | Discover & Validate or Initialize Run shows nothing, or `RecoveryHold` | API restarted, token mismatch or API down | Check the notice under the buttons; **Stop**, then **Start simulation** |
 | A vehicle stays *starting* in Nav2 stacks | Nav2 servers not active yet, or ROS discovery is slow | Wait; confirm `pixi run zenoh` is running; after about 4 minutes the stack is restarted once, then marked failed |
 | Job waits on "Waiting for X to clear the path" | A parked vehicle is in the path | The FMS asks that vehicle to step aside after 8 s, if its stack is running |
-| `Interlocked` | A worker exit, lost telemetry, a corridor breach or a controls fault | Stop the timeline, confirm the robot stopped and no goal is active, then **Clear selected interlock** |
+| `Interlocked` | A worker exit, lost telemetry, a corridor breach or a controls fault | Look at the vehicle: it stands still and its load is as shown. Then **Run & results > Disruptions > Inspected: go on**. It continues with its load; the others never stopped |
 | Worker "timed out waiting for ..." | New ROS processes discover slowly while the simulation is busy | The worker is now long-lived (one discovery per vehicle); see HANDOVER for the live status |
 
 ### Dry-run harness
@@ -176,9 +176,8 @@ verified. The Nova Carter payload is a remote asset that did not open
 on this workstation, so the AMR figures from that tool are not trustworthy until the asset loads.
 No one-way lanes are authored
 because no layout calls for them. Vehicle records carry `warehouse:batteryPercent = 100`
-as the starting level; the FMS console now drains it by driven distance and charges it while a
-vehicle is parked on a dock node (illustrative rates in `battery.py`), but no charger
-connection or discharge has been verified in a live run.
+as the starting level; the FMS console now drains it by driving, handling and idling (slide 17 rates, `battery.py`) and charges it only on
+a connection Stations confirms. Tested in Gazebo, not yet in Isaac.
 
 **Setup → Routes** follows the approved wireframe walkthrough (deck slides 74–87; coverage in
 `docs/ACCEPTANCE_MATRIX.md`). The candidate graph starts as the active revision (or the authored
