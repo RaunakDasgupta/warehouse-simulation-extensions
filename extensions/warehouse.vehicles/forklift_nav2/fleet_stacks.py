@@ -188,19 +188,24 @@ class FleetStacks:
 
     def _restart_if_stalled(self, vehicle):
         """A stack that never becomes active (hung in discovery or activation) is restarted, then failed."""
-        spec, launched, restarts = self._launched[vehicle]
+        _, launched, restarts = self._launched[vehicle]
         if self._state.get(vehicle) != "starting" or self._clock() - launched < START_TIMEOUT_SECONDS:
             return
         self._close(vehicle)
         if restarts >= MAX_RESTARTS:
             self._fail(vehicle, f"Nav2 was not active within {START_TIMEOUT_SECONDS:g} s after {restarts} restart(s)")
             return
+        self._relaunch(vehicle)
+
+    def _relaunch(self, vehicle):
+        spec, _, restarts = self._launched[vehicle]
         try:
             self._processes[vehicle] = self._launch(spec)
         except Exception as error:
             self._fail(vehicle, str(error))
             return
         self._launched[vehicle] = [spec, self._clock(), restarts + 1]
+        self._state[vehicle] = "starting"
 
     def poll(self):
         self._poll_view()
@@ -224,7 +229,10 @@ class FleetStacks:
                     else:
                         message = f"Nav2 exited unexpectedly (code {event.get('code')})"
                     self._close(vehicle)
+                    ran = self._state.get(vehicle) == "running"
                     self._fail(vehicle, message)
+                    if ran and self._launched[vehicle][2] < MAX_RESTARTS:
+                        self._relaunch(vehicle)
             if vehicle in self._processes:
                 self._restart_if_stalled(vehicle)
 

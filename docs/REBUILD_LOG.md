@@ -360,4 +360,26 @@ the ones found in the code, each now covered by a test.
 Checked: Gazebo with the real Nav2, the real buttons and the vehicles at the places measured in the real scene. A forklift and a carton AMR
 were each paused for 20 s with the Simulator's Pause and 8 s with Isaac's own, stood still with their job, and drove on; then Isaac's Stop,
 one press, and each type reached its destination in the new run. Kit load test: 0 failures. Not checked: in Isaac itself.
-Limit: a load that was on a vehicle when the run ended keeps its destination reserved until `ledger_cli.py put-down` (`WINDOWS_TEST.md` step 11).
+
+## Faults an operator can solve from the Overview (owner, 2026-12-23)
+Owner: "continue to work on fixes and to ensure that the Isaac Sim extension is working seamlessly".
+
+| Area | Before | Now |
+|---|---|---|
+| One robot's fault | An error while looking after one robot stopped the jobs of all of them | Only that robot is locked, with its reason |
+| Nav2 of a driving AMR dies | The robot rolled on with its last speed command, and its Nav2 stayed down | The robot's own ROS worker sends zero speed; Nav2 is restarted once; **Inspected: go on** gives the robot back |
+| A forklift whose command gate shut after 2 s without commands | Shut for the rest of the session | **Inspected: go on** opens it again |
+| A robot that may drive but stands | The Overview said "Running" | After 10 simulated seconds: "has a free path but does not move", and whether speed commands reach its wheels |
+| Nav2's codes | `follow_path status=6 error=105` | Plain words, for example "it made no progress on its path" |
+| Giving a robot back | A button on another page | On the Overview as well, right under the box that says so |
+| A load on a robot when a run is stopped | Its destination stayed reserved and that line stood still until a command-line tool was used | The Overview names it: **Put down there**, one press |
+| Isaac closed and opened again | Loads waiting at a port were known to the ledger but missing in the scene: robots carried nothing visible | Their objects are made again at their ports |
+| Start before the robot models have loaded | Failed with a commissioning error | Start waits and says so |
+| Scene file is a Git LFS placeholder | Isaac opened an unreadable file | The message names `git lfs pull` |
+
+Checked: Gazebo with the real Nav2 and the real buttons. (1) AMR_01's Nav2 killed at speed: it stopped, Nav2 came back, and after
+**Inspected: go on** a carton AMR finished its journey. (2) **Stop** while AGV_02 carried a pallet, the scene's loads removed, **Start
+simulation**, **Put down**: the pallet was received
+1 s after the press, and it and the carton order were both dispatched; the ledger reconciles. Kit load test: 0 failures.
+Not checked: in Isaac itself, in particular reading the wheels' last command from its graphs, and the forklift gate.
+Limits: a trolley or a replenishment pallet that was on its way when Isaac closed travels on without its object or starts again from its source.

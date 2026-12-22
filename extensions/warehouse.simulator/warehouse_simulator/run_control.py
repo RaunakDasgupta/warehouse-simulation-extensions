@@ -49,7 +49,7 @@ def run_chip(run: dict[str, Any] | None, error: str | None, clock: str = "") -> 
         return Chip("No run", False)
     head = f"Run {run['runId']}"
     if clock == "lost":
-        return Chip(f"{head} is still open, but its robots are not set up in this session. Press Start simulation: it closes that run and starts a new one", False)
+        return Chip(f"{head} is still open from before: press Start simulation", False)
     if clock == "halted":
         return Chip(f"{head}: Isaac's own clock is paused, press Resume", False)
     if run["state"] == "recovery_hold":
@@ -98,7 +98,7 @@ def providers_error(missing) -> str | None:
     return "extension not running: " + ", ".join(f"warehouse.{name.lower()}" for name in missing) if missing else None
 
 
-def next_step(run, *, error, setup_ready, synced, active, saved, has_draft, passed, activation, stopped, clock="") -> Step:
+def next_step(run, *, error, setup_ready, synced, active, saved, has_draft, passed, activation, stopped, clock="", loading="") -> Step:
     """What still stands between this state and a running simulation (deck slides 74-86: author, validate, save, activate). The Simulator
     carries the steps out one by one after a single press of Start. active / saved: the active revision's number and that of a saved,
     validated one; passed: the draft's validation (None: not validated); stopped: the timeline is stopped. The graph is activated after
@@ -124,6 +124,8 @@ def next_step(run, *, error, setup_ready, synced, active, saved, has_draft, pass
         if not passed:
             return Step("stop", "the lanes did not pass validation: fix them in Setup > Routes")
         return Step("save", "saving the lanes")
+    if loading and state in ("stopped", "ready"):
+        return Step("wait", f"waiting for the 3D models of {loading} to load (they come from the internet)")
     if state == "stopped":
         return Step("initialize", "initializing the run")
     if state == "ready" and not stopped:
@@ -154,7 +156,9 @@ def guide(run, *, error, starting, problem, held, clock="", holdup=None) -> tupl
     if state == "recovery_hold":
         return "Stopped to be safe", run_chip(run, None).label, False
     if clock:
-        return "The robots stand still", f"{run_chip(run, None, clock).label}.", False
+        return ("The robots stand still", f"{run_chip(run, None, clock).label}." if clock == "halted" else
+                f"Run {run['runId']} is still open, but Isaac was stopped or started again since, so its robots are back at their places. "
+                "Press Start simulation: it closes that run and starts a new one. The open orders go on.", False)
     if state == "paused":
         return "Paused", "Everything stands still. Press Resume to go on.", True
     if state == "running" and holdup:

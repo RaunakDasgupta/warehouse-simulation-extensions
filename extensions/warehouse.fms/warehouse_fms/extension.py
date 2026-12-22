@@ -39,6 +39,7 @@ TEST_ROUTES = {"pallet": "BulkToOutbound", "carton": "RetailToPacking", "trolley
 HOME = "HOME_"  # the load ID of an empty vehicle going back to its holding position (H1 / H2, V8 slides 07 and 08)
 CHARGE = "CHARGE_"  # the load ID of an empty vehicle driving to a charger (RB.8)
 REST = "#rest"  # the route ID suffix of a job that goes on to its destination after a fault (RB.9)
+STUCK_SECONDS = 10.0  # a vehicle with a free path that has stood for so long (simulation time) does not drive
 STILL_SECONDS, STILL_METRES = 2.0, 0.05  # a vehicle that moved less than this for so long (simulation time) stands still
 CONNECT_NEAR = 1.0  # m: this close to a charging position, with no movement open, a vehicle is docked
 HOME_AFTER_SECONDS = 15.0  # simulation seconds without a job before it goes: longer than the packing step, so it can take the next leg
@@ -117,6 +118,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.drives = {}  # role -> {vehicle, load, note, result}: the operator's test buttons, one robot of a type at a time
         self.driven = []  # the robots already tested, the latest last: the next test takes another one
         self.orders_held = False  # the run was started to test robots: no order work until the operator starts it
+        self.free_since = {}  # vehicle -> since when (simulation time) nothing but itself keeps it from driving
         self.failures = {}  # vehicle -> why its last job failed, until it drives again
         self.reserving = None  # (request, vehicle, future) while the destination slot is being reserved
         self.slot_future = None
@@ -170,14 +172,19 @@ class WarehouseFmsExtension(omni.ext.IExt):
 
     def holdup(self):
         """Why no robot drives, for the Overview: (one line, whether that is normal); None while one drives or the clock stands."""
-        if not self._running() or any(j.state == "Moving" for j in self.ops.active):
+        if not self._running():
+            return None
+        going, now = [j for j in self.ops.active if j.state == "Moving"], self.timeline.get_current_time()
+        stuck = [j for j in going if now - max(self.free_since.get(j.vehicle, now), self.still.get(j.vehicle, (None, now))[1]) >= STUCK_SECONDS]
+        if any(j not in stuck and self._free(j) for j in going):
             return None
         if self.remote_error:
             return f"The warehouse ledger does not answer: {self.remote_error}", False
         for job in self.ops.jobs.values():
             if job.state == "Interlocked":
-                return (f"{job.vehicle} stopped for safety: {job.detail}. Look at it, then press Inspected: go on under Run & results > "
-                        "Disruptions", False)
+                return (f"{job.vehicle} stopped for safety: {fleet_status.plain(job.detail)}. Look at it, then press Inspected: go on below", False)
+        for load, (vehicle, port) in self.left_loads().items():
+            return f"{load} was on {vehicle} when the last run ended, and {port} is still kept for it. Press Put down there, below: it goes on from that place", False
         stacks = self._stack_status()
         for vehicle, state in stacks.items():
             if state.startswith("failed"):
@@ -185,7 +192,10 @@ class WarehouseFmsExtension(omni.ext.IExt):
         for vehicle, why in self.failures.items():
             if any(words in why for words in UNHEARD):
                 why = "no ROS messages reach it. Is the ROS router running (pixi run zenoh, terminal A)?"
-            return f"{vehicle}: {why}", False
+            return f"{vehicle}: {fleet_status.plain(why)}", False
+        for job in stuck:
+            if self._free(job):
+                return f"{job.vehicle} has a free path but does not move: {self._wheels(job.vehicle)}", False
         for job in self.ops.active:
             return f"{job.vehicle}: {job.detail or job.state}", True
         for request in self.queue:
@@ -1403,11 +1413,28 @@ class WarehouseFmsExtension(omni.ext.IExt):
             self.auto_note = f"{other.vehicle} gives {other.load} back to step aside for {first}"
             return
 
+    @staticmethod
+    def _free(job):
+        """It has its go-ahead and waits for nobody: it has to drive."""
+        return job.state == "Moving" and "waiting for" not in job.detail and not job.detail.startswith("Stopped for")
+
+    @staticmethod
+    def _wheels(vehicle):
+        """What reaches the wheels of a vehicle that should drive: it tells a silent ROS side from a chassis that does not answer."""
+        from forklift_nav2.fleet_control import last_command
+
+        command = last_command(vehicle)
+        if command is None:
+            return "no speed command has reached it (its navigation or the ROS router)"
+        if command == (0.0, 0.0):
+            return "the last speed command it got is zero, or none came: its navigation holds it or is silent"
+        return f"it gets {command[0]:.2f} m/s and {command[1]:.2f} rad/s, but its wheels do not turn or slip (Isaac's physics)"
+
     def _start_over(self):
         """The timeline went back to zero, so every vehicle stands at its parking place again: no job, grant or fault of the run before is
         left. What the ledger says about the loads stays."""
         self.ops.close_all()
-        for old in (self.ops.jobs, self.ops.traffic.grants, self.carrying, self.timers, self.failures, self.idle_since, self.blocked_since,
+        for old in (self.ops.jobs, self.ops.traffic.grants, self.carrying, self.timers, self.failures, self.free_since, self.idle_since, self.blocked_since,
                     self.hand_back_since, self.gave_back):
             old.clear()
 
@@ -1478,9 +1505,9 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 self._hold(("spawn", action.load), now, 3.0)
             else:
                 self._hold(("spawn", action.load), now, 20.0)
-        elif name == "pack":
+        elif name in ("pack", "put_down"):
             self.timers.pop(action.load, None)
-            marker = self._marker("PACKING_OUT")
+            marker = self._marker("PACKING_OUT" if name == "pack" else action.port)
             if marker and self.stage:
                 load_carry.snap_to(self.stage, action.load, marker)
         elif name in ("ship", "trolley_release", "trolley_dispatch"):
@@ -1530,6 +1557,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 return
         busy = {r.load for r in self.queue} | {j.load for j in self._open_jobs()}
         data, sim_now = self.remote_data, self.timeline.get_current_time()
+        self._restore_loads(data.get("loads"), now)
         for action in auto_dispatch.plan_actions(data.get("loads"), data.get("slots"), busy, sim_now, self.timers, data.get("transports"),
                                                  self._setting("dispatchSeconds", auto_dispatch.DISPATCH_SECONDS), self.last_spawn):
             if self.cooldown.get((action.kind, action.load), 0) > now:
@@ -1629,6 +1657,9 @@ class WarehouseFmsExtension(omni.ext.IExt):
             rest = self._rest_of(job)  # raises when there is no way on: the fault and its reservations then stay
         self.ops.clear(vehicle)
         self.out.discard(vehicle)
+        from forklift_nav2.fleet_control import rearm
+
+        rearm(vehicle)  # a forklift's command gate that timed out stays shut until somebody looked
         if not inspected:
             self.verified.model.set_value(False)
         self.status.text = f"{vehicle} is back in service"
@@ -1717,9 +1748,48 @@ class WarehouseFmsExtension(omni.ext.IExt):
 
     def out_of_service(self):
         """vehicle -> why: at fault, taken out by the operator, or stopped with a load it did not deliver."""
-        stopped = {j.vehicle: j.detail for j in self.ops.jobs.values()
+        stopped = {j.vehicle: fleet_status.plain(j.detail) for j in self.ops.jobs.values()
                    if j.state == "Interlocked" or j.state == "Stopped" and self.carrying.get(j.load) == j.vehicle}
         return {**{v: "taken out of service by the operator" for v in self.out}, **stopped}
+
+    def left_loads(self):
+        """load -> (vehicle, port): what the last run left on a vehicle. Nobody carries it in this run and its destination stays reserved, so
+        that line stands still until the operator says that it was put down there."""
+        if self.stale or (self.run_state or {}).get("state") != "running":
+            return {}
+        ours = {j.load for j in self._open_jobs()} | set(self.carrying) | ({self.auto_busy[2].load} if self.auto_busy else set())
+        kept = {s.get("loadId"): s["port"] for s in self.remote_data.get("slots") or [] if s.get("state") == "reserved"}
+        return {l["id"]: (l.get("vehicle"), kept[l["id"]]) for l in self.remote_data.get("loads") or []
+                if l.get("state") == "in_transit" and l["id"] in kept and l["id"] not in ours}
+
+    def put_down(self, load):
+        """The operator's button for a left load: it stands at its destination now, in the ledger and in the scene."""
+        left = self.left_loads()
+        if load not in left:
+            raise ValueError(f"{load} is not waiting to be put down any more")
+        if self.auto_busy is not None:
+            raise ValueError("Another ledger request is in progress; try again when it finishes")
+        vehicle, port = left[load]
+        self._auto_job("put_down", lambda: self.wms.slot_placement(port, load, vehicle, self._epoch()), auto_dispatch.Action("put_down", load, port=port))
+
+    def _restore_loads(self, loads, now):
+        """A load that waits at a port keeps its place in the ledger when Isaac is closed, but not its object: make that again."""
+        for load in loads or []:
+            code, port = load.get("id", ""), load.get("location")
+            kind = auto_dispatch.kind_of(code)
+            if (load.get("state") not in ("placed", "at_shipping") or not port or kind is None or load_carry.load_prim(self.stage, code)
+                    or self.cooldown.get(("restore", code), 0) > now):
+                continue
+            simulator, marker = self._simulator(), self._marker(port)
+            if simulator is None:
+                return
+            try:
+                simulator.restore_load(auto_dispatch.SOURCES[kind][0], code, load.get("contents") or [])
+                if marker:
+                    load_carry.snap_to(self.stage, code, marker)
+            except (ValueError, RuntimeError) as error:
+                self.auto_note = f"{code} has no object in the scene: {error}"
+                self._hold(("restore", code), now)
 
     @staticmethod
     def closure_kind(kind):
@@ -1823,7 +1893,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         if now < self.next_update:
             return
         self.next_update = now + .3
-        field, unavailable = {}, "Stage changed or simulation clock stopped"
+        field, unavailable, lost = {}, "Stage changed or simulation clock stopped", []
         try:
             self._poll_remote(now)
             self._poll_slot()
@@ -1842,15 +1912,18 @@ class WarehouseFmsExtension(omni.ext.IExt):
                     if j.state in ("Interlocked", "Finishing", "Stopped"):
                         continue
                     if j.vehicle not in controls:
-                        raise ValueError(f"{j.vehicle}: scoped controls are no longer installed")
-                    if field[j.vehicle][1] != j.radius:
-                        raise ValueError(f"{j.vehicle}: loaded radius changed from {j.radius} to {field[j.vehicle][1]} during the job")
-                    plan = self._plan_of(j)
-                    if plan != j.plan:
-                        raise ValueError("Live route or commissioning data changed")
+                        lost.append((j, "Its controls are off: no command reached its wheels for a while, or they were removed"))
+                    elif j.vehicle not in field:
+                        lost.append((j, "The scene no longer says where it is"))
+                    elif field[j.vehicle][1] != j.radius:
+                        lost.append((j, f"Its loaded radius changed from {j.radius} to {field[j.vehicle][1]} during the job"))
+                    elif self._plan_of(j) != j.plan:
+                        lost.append((j, "Its route or commissioning data changed in the scene"))
         except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
             field, unavailable = {}, str(error)
             self.status.text = unavailable
+        for j, why in lost:  # the vehicle at fault stops, the others go on (architecture slide 32)
+            self.ops.interlock(j, why)
         if not self._halted():  # else the jobs wait as they are: Resume goes on with them, a clock set back to zero ends them
             self.ops.poll(field, self.zones, unavailable)
         for job in self.ops.jobs.values():
@@ -1858,6 +1931,10 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 self.failures[job.vehicle] = job.detail
             elif job.state == "Moving":
                 self.failures.pop(job.vehicle, None)
+            if self._free(job):
+                self.free_since.setdefault(job.vehicle, self.timeline.get_current_time())
+            else:
+                self.free_since.pop(job.vehicle, None)
             for status in transfers.follow(job, self.timeline.get_current_time()):  # the slide 14 record, one Kit log line per step
                 carb.log_info(f"[warehouse.fms] transfer {job.transfer.label()} {status}")
                 if status == "held":

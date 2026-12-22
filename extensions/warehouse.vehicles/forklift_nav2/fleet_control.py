@@ -45,6 +45,26 @@ def commissioned_fleet_ids(stage):
     return frozenset(live)
 
 
+def rearm(vehicle):
+    """The operator looked at a vehicle at fault: its command gate, which shuts for good when commands stop coming, takes them again."""
+    gate = _session.gates.get(f"{ROOT}/{vehicle}/Control") if _session is not None else None
+    if gate is not None and not gate.armed:
+        gate.arm(True)
+
+
+def last_command(vehicle):
+    """The (linear, angular) speed a vehicle's drive graph got last, or None: tells a silent ROS side from a chassis that does not move."""
+    try:
+        if ROLES[vehicle] == "pallet":
+            latest = _session.gates[f"{ROOT}/{vehicle}/Control"].latest
+            return latest and latest[:2]
+        twist = f"{ROOT}/{vehicle}/Robot/differential_drive/ros2_subscribe_twist.outputs:"
+        linear, angular = (og.Controller.get(og.Controller.attribute(twist + name)) for name in ("linearVelocity", "angularVelocity"))
+        return float(linear[0]), float(angular[2])
+    except Exception:  # not commissioned, or the graph has not run yet; Kit's graph errors have many types
+        return None
+
+
 def _gate(db):
     if _session is not None and _session.stage == omni.usd.get_context().get_stage():
         return _session.gates.get(str(db.node.get_prim_path()).rsplit("/", 1)[0])

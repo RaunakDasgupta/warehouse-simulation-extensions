@@ -28,7 +28,43 @@ def fleet_state():
     if not hasattr(fms, "closure_rows"):
         return None
     return (fms.vehicle_states(), {v: round(p) for v, p in fms.battery_levels().items()}, fms.charger_rows(), fms.closure_rows(),
-            fms.out_of_service(), len(fms.closable_areas()))
+            fms.out_of_service(), fms.left_loads(), len(fms.closable_areas()))
+
+
+def left_loads(fms):
+    return fms.left_loads() if hasattr(fms, "left_loads") else {}
+
+
+def attention():
+    """What waits for the operator: (vehicles out of service, loads the last run left on a vehicle)."""
+    fms = hub.get("FMS")
+    return (fms.out_of_service() if hasattr(fms, "out_of_service") else {}), left_loads(fms)
+
+
+def attention_panel(sim):
+    """On the Overview, right under the box that points to it; nothing when nothing waits."""
+    out, left = attention()
+    if not out and not left:
+        return
+    note = _state(sim)["note"]
+    with w.panel("Waits for you", height=60 + 34 * (len(out) + len(left) + bool(note))):
+        out_rows(sim, hub.get("FMS"), out)
+        if note:
+            w.label(note, "amber", height=34)
+
+
+def out_rows(sim, fms, out):
+    """A row per vehicle out of service with the button that gives it back, and one per load that the last run left on a vehicle."""
+    for load, (vehicle, port) in sorted(left_loads(fms).items()):
+        with ui.HStack(height=34, spacing=8):
+            w.label(load, "", width=ui.Pixel(200), height=34)
+            w.label(f"was on {vehicle} when the last run ended; {port} is kept for it", "amber", height=34)
+            w.IconButton("Put down there", "check", lambda l=load: act(sim, fms.put_down, l), width=190).build()
+    for vehicle, why in sorted(out.items()):
+        with ui.HStack(height=34, spacing=8):
+            w.label(f"{vehicle}   out of service", "", width=ui.Pixel(200), height=34)
+            w.label(why, "amber", height=34)
+            w.IconButton("Inspected: go on", "check", lambda v=vehicle: act(sim, fms.bring_back, v, inspected=True), width=190).build()
 
 
 def panel(sim):
@@ -36,7 +72,7 @@ def panel(sim):
     if not hasattr(fms, "closure_rows"):
         return
     areas, rows, out = fms.closable_areas(), fms.closure_rows(), fms.out_of_service()
-    with w.panel("Disruptions", height=120 + 34 * (len(rows) + len(out)), subtitle="close an area for new traffic; what is inside leaves first"):
+    with w.panel("Disruptions", height=120 + 34 * (len(rows) + len(out) + len(left_loads(fms))), subtitle="close an area for new traffic; what is inside leaves first"):
         with ui.HStack(height=34, spacing=8):
             if areas:
                 index = min(state["area"], len(areas) - 1)
@@ -52,9 +88,5 @@ def panel(sim):
                 w.label(f"{name}   {fms.closure_kind(kind)}", "", width=ui.Pixel(330), height=34)
                 w.label("closed: nobody inside" if closed == "closed" else f"closing: {detail}", "muted", height=34)
                 w.IconButton("Checked: open again", "check", lambda n=name: act(sim, fms.open_area, n), width=190).build()
-        for vehicle, why in sorted(out.items()):
-            with ui.HStack(height=34, spacing=8):
-                w.label(f"{vehicle}   out of service", "", width=ui.Pixel(330), height=34)
-                w.label(why, "muted", height=34)
-                w.IconButton("Inspected: go on", "check", lambda v=vehicle: act(sim, fms.bring_back, v, inspected=True), width=190).build()
+        out_rows(sim, fms, out)
         w.label(state["note"] or "A vehicle that carries a load goes on with it from where it stands.", "amber" if state["note"] else "small", height=24)

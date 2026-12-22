@@ -314,7 +314,7 @@ venv\Scripts\fastapi.exe run --port 8001
 $env:WAREHOUSE_MISSION_TOKEN = ((Get-Content C:\warehouse-simulation-extensions\storefront\backend\.env | Select-String '^WAREHOUSE_MISSION_TOKEN=').Line -split '=', 2)[1].Trim()
 $env:WAREHOUSE_LEDGER_URL = ((Get-Content C:\warehouse-simulation-extensions\storefront\backend\.env | Select-String '^DATABASE_URL=').Line -split '=', 2)[1].Trim()
 cd C:\IsaacSim-ros_workspaces\jazzy_ws
-pixi run sim --ext-folder C:\warehouse-simulation-extensions\extensions --enable warehouse.simulator
+pixi run sim --ext-folder C:\warehouse-simulation-extensions\extensions --enable warehouse.simulator --/app/extensions/fsWatcherEnabled=false
 ```
 
 The **Warehouse Simulator** window opens and loads the warehouse by itself. Wait until its tabs show.
@@ -384,13 +384,8 @@ a few seconds. More forklift work, in terminal D as set up in step 7:
 
 **11. If you stop halfway.** Finished orders stay finished. Start Isaac again and press **Start simulation**: it closes the run that was left
 open and starts a new one. The vehicles begin at their parking places and the open orders continue. Only a load that was
-*on* a vehicle (`in_transit` in the WMS tab) does not continue by itself yet. Tell the ledger it was put down at its destination,
-which is `PACKING_IN` or `SHIPPING_IN` for a carton and `OUTBOUND_PALLET` for a pallet (the port the WMS tab shows reserved for it).
-In terminal D as set up in step 7:
-
-```powershell
-& $py -B ledger_cli.py put-down PACKING_IN CARTON_1001
-```
+*on* a vehicle needs one press: **Setup > Overview** names it with a button **Put down there** (at its destination). The load is set down there
+and goes on. Without the window, the same in terminal D: `& $py -B ledger_cli.py put-down PACKING_IN CARTON_1001`.
 
 Pass:
 - WMS tab: a load goes planned → placed → in_transit → at_shipping.
@@ -422,10 +417,13 @@ If it fails:
 | The run is running, but no robot moves | Read the box at the top of **Setup > Overview**: it names the reason and what to press. Photograph it, with the **Logs** tab |
 | "The robots stand still" on the Overview | Isaac's own clock was paused or stopped, or Isaac was started again: press the green button there (**Resume** or **Start simulation**) |
 | "no ROS messages reach it" or "The ROS router is not running" | Start terminal A (step 2), then **Stop** and **Start simulation** |
-| A vehicle stays *starting* | Check terminal A is still running. It is restarted once after about 4 minutes, then marked failed |
+| A vehicle "has a free path but does not move" | The line says what reaches its wheels. *No speed command*: check terminal A, then **Stop** and **Start simulation**. Speeds, but no motion: it is Isaac's physics or drive: photograph the Overview and Logs |
+| "waiting for the 3D models of … to load" | The robot models come from the internet: wait. If it stays, check the PC's internet connection |
+| "Scene file … `git lfs pull`" | The scene is only a placeholder: run `git -C C:\warehouse-simulation-extensions lfs pull` |
+| A vehicle stays *starting* | Check terminal A is still running. It is restarted once after about 4 minutes, then marked failed. One whose navigation stops while driving is restarted once as well |
 | `nav2_mppi_controller` missing in a stack log | `pixi add ros-jazzy-nav2-mppi-controller` in `C:\IsaacSim-ros_workspaces\jazzy_ws`, then restart Isaac |
 | `nav2_collision_monitor is not installed` in a stack log | `pixi add ros-jazzy-nav2-collision-monitor` in the same folder, then restart Isaac. Optional: the AMRs drive without this extra layer |
-| `Interlocked` | Look at the vehicle: it stands still, its load is as shown. Then **Run & results > Disruptions > Inspected: go on**. No **Stop** needed: the others keep working |
+| `Stopped` or "stopped for safety" | Look at the vehicle: it stands still, its load is as shown. Then **Inspected: go on**, on the Overview. No **Stop** needed: the others keep working |
 | `RecoveryHold` | **Stop**, then **Start simulation** |
 | 401 or 503 in the Logs tab | The token differs or is empty: redo step 4 in a new terminal |
 | "The warehouse ledger is not set up" | `WAREHOUSE_LEDGER_URL` was not set in terminal B: redo step 4 in a new terminal |

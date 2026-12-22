@@ -289,6 +289,7 @@ def drive_guided(controller, read_pose, publish, now, check, spin, wall=time.mon
 
 class Navigation:
     def __init__(self, vehicle, node, commands):
+        from geometry_msgs.msg import Twist
         from nav2_msgs.action import ComputePathToPose, FollowPath
         from rclpy.action import ActionClient
         from tf2_ros import Buffer, TransformListener
@@ -300,6 +301,7 @@ class Navigation:
         self.listener = TransformListener(self.tf, node)
         self.clients = {action: ActionClient(node, action, name) for action, name in (
             (ComputePathToPose, "compute_path_to_pose"), (FollowPath, "follow_path"))}
+        self.cmd_vel = node.create_publisher(Twist, "cmd_vel", 10)  # a pallet AGV is driven with it, an AMR only stopped (stand)
         self.active = set()  # Nav2 servers seen ACTIVE; they stay so for the stack's life
         self.speed_limit = None
         self.max_speed = None  # the job's route may set a lower loaded speed
@@ -310,6 +312,15 @@ class Navigation:
         import rclpy
         rclpy.spin_once(self.node, timeout_sec=seconds)
         self.sense()
+
+    def stand(self):
+        """Zero speed from here. The wheels keep the last command they got, so a vehicle whose Nav2 died at speed would drive on (live drill,
+        2026-12-23); where Nav2 still runs it stops the vehicle itself and this changes nothing."""
+        from geometry_msgs.msg import Twist
+
+        for _ in range(3):
+            self.cmd_vel.publish(Twist())
+            self.spin(0.05)
 
     def now(self):
         return self.node.get_clock().now().nanoseconds * 1e-9
@@ -505,6 +516,10 @@ class Navigation:
             if reply.status != GoalStatus.STATUS_SUCCEEDED or reply.result.error_code != action.Result.NONE:
                 raise RuntimeError(f"{name} status={reply.status} error={reply.result.error_code}")
             return reply.result
+        except Exception:
+            if name in MOTION_ACTIONS:
+                self.stand()
+            raise
         finally:
             if not terminal:
                 try:
@@ -720,8 +735,6 @@ class Navigation:
         """Drive a granted pallet leg with the guided controller (RB.4): Twist on cmd_vel, no Nav2."""
         from geometry_msgs.msg import Twist
 
-        if not hasattr(self, "cmd_vel"):
-            self.cmd_vel = self.node.create_publisher(Twist, "cmd_vel", 10)
         self.wait(lambda: self.cmd_vel.get_subscription_count() > 0, DISCOVERY_SECONDS, "the forklift's command gate on cmd_vel")
         clock = self.node.get_clock()
         granted_at = clock.now().nanoseconds

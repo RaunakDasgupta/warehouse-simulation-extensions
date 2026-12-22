@@ -22,8 +22,8 @@ HINTS = (
      "The map -> odom -> base_link transforms are stale or missing. The stacks publish map -> odom themselves; check that the scene is "
      "playing and the vehicle's odometry graph is publishing."),
     (r"ROS command timeout", "error",
-     "The vehicle stopped because Nav2 sent no velocity for 2 simulated seconds. Usually the controller is starved or lost discovery; "
-     "stop and restart navigation for that vehicle."),
+     "The forklift stopped because no speed command came for 2 simulated seconds: the PC was too busy, or its ROS side lost contact. Look at "
+     "it, then press Inspected: go on under Run & results > Disruptions."),
     (r"Robot is out of bounds of the costmap", "warning",
      "The vehicle's pose is outside the Nav2 map: wrong map, wrong spawn pose, or odometry not yet published."),
     (r"Failed to make progress", "warning",

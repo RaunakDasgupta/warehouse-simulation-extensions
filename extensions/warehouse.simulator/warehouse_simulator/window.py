@@ -219,7 +219,8 @@ def refresh_overview(sim):
     """Draw the top of the Overview again when what it says has changed (a step of Start, a robot test)."""
     if getattr(sim, "_overview", None) is None or sim._tab_name != "Setup" or getattr(sim, "_setup_page", "Overview") != "Overview":
         return
-    shown = (_guide(sim), _robot_tests(), sim._start_button.text, sim._start_button.enabled, (sim._active_revision or {}).get("number"))
+    shown = (_guide(sim), _robot_tests(), sim._start_button.text, sim._start_button.enabled, (sim._active_revision or {}).get("number"),
+             sim._disruptions_view.attention())
     if shown != sim._overview_shown:
         sim._overview_shown = shown
         sim._overview.rebuild()
@@ -258,14 +259,15 @@ def _start_and_test(sim, stage, rows):
     done = [ok for _, ok in checks]
     current = done.index(False) if False in done and sim._starting is not None else None
     with ui.VStack(spacing=10, height=0):
-        with w.panel(title, height=180):
-            with ui.HStack(height=44, spacing=14):
-                w.label(text, "" if fine else "amber", word_wrap=True, height=44)
+        with w.panel(title, height=200):
+            with ui.HStack(height=64, spacing=14):
+                w.label(text, "" if fine else "amber", word_wrap=True, height=64)
                 button = w.IconButton(sim._start_button.text, "play", sim._start_pressed, primary=True, width=170, height=40)
                 button.enabled = sim._start_button.enabled
                 button.build()
             w.stepper([(name, "done" if ok else "current" if i == current else "pending")
                        for i, (name, ok) in enumerate(zip(START_STEPS, done))])
+        sim._disruptions_view.attention_panel(sim)
         with w.panel("Test one type of robot", height=206, subtitle="one robot drives its journey empty and goes back to its place; no order is touched"):
             with ui.HStack(height=150, spacing=10):
                 tests = _robot_tests()

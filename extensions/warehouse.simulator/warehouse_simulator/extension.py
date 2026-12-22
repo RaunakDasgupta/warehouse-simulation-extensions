@@ -137,6 +137,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
     _use_draft = False  # the start under way has to put the draft of Setup > Routes in use, not only the lanes that are active
     _overview_elapsed = 0.0
     _run_started = None  # the run whose robots were set up and set going in this session
+    _clock_at = 0.0  # Isaac's clock at the last look
     _clock_stood, _clock_shown = 0.0, ""  # seconds Isaac's clock has stood during an open run; what the header says about it
 
     def on_startup(self, ext_id: str) -> None:
@@ -312,8 +313,10 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         else:
             scene_path = Path(__file__).resolve().parents[1] / default_scene
             # It composes the 767 MB warehouse, which is not in git; without it USD opens an empty scene and only logs a warning.
-            if not (scene_path.parents[1] / "warehouse.vehicles" / "scenes" / default_scene).is_file():
-                raise FileNotFoundError("warehouse.vehicles/scenes/Final_Assembly.usd is missing; copy it from exts.zip")
+            warehouse = scene_path.parents[1] / "warehouse.vehicles" / "scenes" / default_scene
+            if not warehouse.is_file() or warehouse.stat().st_size < 1_000_000:  # git without LFS leaves a small text file in its place
+                raise FileNotFoundError("warehouse.vehicles/scenes/Final_Assembly.usd is missing or was not downloaded: close Isaac, run "
+                                        "`git lfs pull` in the project folder and start again")
         self._scene_path = scene_path.resolve()
         self._expected_scene_name = scene_path.name.lower()
         self._config_path = (Path(configured_config) if configured_config else
@@ -476,7 +479,8 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
             self._run, error=self._start_error(), setup_ready=self._setup_ready(), synced=self._slots_synced,
             active=active.get("number"), saved=self._saved_lanes(), has_draft=self._draft is not None,
             passed=outcome.passed if outcome is not None and self._draft is not None and outcome.hash == self._draft.hash else None,
-            activation=fms.activation_status() if fms is not None else None, stopped=self._timeline.is_stopped(), clock=self._clock())
+            activation=fms.activation_status() if fms is not None else None, stopped=self._timeline.is_stopped(), clock=self._clock(),
+            loading=self._models_loading())
         if self._use_draft and step.name != "stop":  # Setup > Routes follows along
             self._route_step = "validate" if step.name in ("validate", "save") else "revision"
         if step.name == "wait" or step.name == "rewind" and step.name in self._starting:
@@ -508,6 +512,14 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         except (ValueError, RuntimeError, OSError) as error:
             self._starting, self._use_draft = None, False
             self._say_start(f"{step.text} failed: {error}", False)
+
+    def _models_loading(self) -> str:
+        """The robots whose 3D model is still on its way while Isaac loads the scene; "" once all are here, or Isaac gave up on them (the
+        start then says which one is missing)."""
+        from forklift_nav2.fleet_roster import roster
+
+        waiting = [row.name for row in roster(self._stage) if not row.valid_binding]
+        return ", ".join(waiting) if waiting and self._usd.get_stage_loading_status()[2] else ""
 
     def _say_start(self, text: str, ok: bool) -> None:
         label = ("Started: " if ok and self._starting is None else "Starting: " if ok else "Not started: ") + text
@@ -612,6 +624,11 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         load_spawn.spawn_load(self._stage, port, code, [])
         return True
 
+    def restore_load(self, source: str, code: str, contents: list[dict]) -> None:
+        """Called by the FMS for a load the ledger has at a port but the scene does not (Isaac was restarted): its object, made at `source`."""
+        if getattr(self, "_fleet_scene", False) and self._stage is not None and code not in load_spawn.scene_loads(self._stage):
+            load_spawn.spawn_load(self._stage, source, code, contents)
+
     def request_spawn(self, port: str, load_id: str) -> bool:
         """Called by the FMS: create the object of `load_id` at its source. False while another creation is in progress."""
         if not getattr(self, "_fleet_scene", False) or self._spawn is not None:
@@ -665,6 +682,10 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
 
     def _poll_run(self, dt: float) -> None:
         self._clock_stood = 0.0 if self._timeline.is_playing() else self._clock_stood + dt
+        now = self._timeline.get_current_time()
+        if now < self._clock_at:  # Isaac's Stop, even with Play right after it: the robots are back at their places
+            self._run_started = None
+        self._clock_at = now
         if self._clock() != self._clock_shown:
             self._clock_shown = self._clock()
             self._render_run()
