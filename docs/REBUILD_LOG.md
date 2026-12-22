@@ -108,7 +108,8 @@ reported as code done; it came with RB.5.
 | Test orders | One unit, so one carton | Four units |
 
 Checked in Gazebo, not in Isaac: one retail order pick → pack → ship → home (at most 0.52 m from its lane), and one pallet order with both AGVs back
-on their docks (365 s). An earlier pallet run left its path by 0.75 m: the curve limit alone did not cure it, the Gazebo model's
+on their docks (365 s). Two retail orders at once with two AMRs (964 s): both shipped, no fault, both AMRs waited for each other at junctions and came
+home; at most 0.56 m from their lanes, never outside the corridor. No step-aside was needed, so that inside the corridor is still untested. An earlier pallet run left its path by 0.75 m: the curve limit alone did not cure it, the Gazebo model's
 turn-rate cap was the second cause.
 
 Known limits: an AGV leaving for a job still asks the AGV parked beside the lane to step aside (the lane runs 2–2.4 m from both docks and moving it did

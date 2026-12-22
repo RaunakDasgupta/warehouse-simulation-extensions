@@ -1,6 +1,6 @@
 # Project plan: two weeks to a working five-vehicle fleet (14–24 Dec 2026)
 
-Same deliverables as `Phase1_Project_Plan.docx` and `Phase1_Weekly_Deliverables.xlsx` (2026-12-22: six main deliverables per week, by the Phase 1 sections of the decks, written for the Windows workstation). Progress lives in `STATUS.md`. Platform: Windows 11, Isaac Sim 6.0.1, ROS 2 Jazzy with
+Same main deliverables as `Phase1_Project_Plan.docx` (the plan of 17 Dec, with only its deliverables replaced), same tasks as `Phase1_Weekly_Deliverables.xlsx` (2026-12-22: six main deliverables per week, by the Phase 1 sections of the decks, written for the Windows workstation). Progress lives in `STATUS.md`. Platform: Windows 11, Isaac Sim 6.0.1, ROS 2 Jazzy with
 Zenoh, Nav2 with MPPI.
 
 ## Goal
