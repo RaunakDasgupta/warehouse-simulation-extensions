@@ -1,6 +1,6 @@
 # Project plan: two weeks to a working five-vehicle fleet (14–24 Dec 2026)
 
-Same plan as `Phase1_Project_Plan.docx`. Progress lives in `STATUS.md`. Platform: Windows 11, Isaac Sim 6.0.1, ROS 2 Jazzy with
+Same deliverables as `Phase1_Project_Plan.docx` and `Phase1_Weekly_Deliverables.xlsx` (rewritten 2026-12-22 by the Phase 1 sections of the decks: completed work in week 1, pending in week 2). Progress lives in `STATUS.md`. Platform: Windows 11, Isaac Sim 6.0.1, ROS 2 Jazzy with
 Zenoh, Nav2 with MPPI.
 
 ## Goal
@@ -9,7 +9,44 @@ A digital twin of the five-vehicle warehouse (2 forklift AGVs, 2 carton AMRs, 1 
 journeys live with five vehicles under one traffic authority, fair and deadlock-free, then the acceptance run on 24 Dec.
 Live faults are fixed one at a time: stop, fix, resume from there.
 
-## Week 1 (14–20 Dec): fleet runtime, traffic policies and first live runs
+## Week 1 (14–20 December): completed
+
+| Section | Deliverable | What it means | Status | Done | Comment | Deck slides |
+|---|---|---|---|---|---|---|
+| Environment and interfaces (step 1A) | **Warehouse scene, map and five vehicles ready** | The warehouse opens in Isaac Sim with 2 AGVs, 2 carton AMRs and 1 trolley AMR on one map. | Completed | 15 Dec | Start-up check passed on the workstation | Layout 11, 21 |
+| Environment and interfaces (step 1A) | **Separate pick-up and drop-off points** | Each AGV has its own place to load and unload; pallets arrive on two conveyors. | Completed | 17 Dec | Pallets take turns between the two conveyors | Layout 21, 26 |
+| Robot movement (step 1B) | **AGV movement** | Both AGVs drive forward and in reverse, and go straight in and out of the pallet ports. | Completed | 15 Dec | Both AGVs moved pallets in Isaac Sim on 17 Dec | Layout 11, 12 |
+| Robot movement (step 1B) | **AMR movement** | The two carton AMRs and the trolley AMR find their own way with ROS 2 Nav2. | Completed | 14 Dec | All three AMRs did jobs in Isaac Sim on 17 Dec | Layout 11, 12 |
+| Fleet management and policies (step 1C) | **Job assignment** | Each job goes to a free vehicle of the right type with enough battery. Urgent and long-waiting jobs go first. | Completed | 14 Dec | One job per vehicle at a time | Layout 15 |
+| Fleet management and policies (step 1C) | **Traffic policies** | A vehicle reserves its path before moving. One vehicle per junction, longest wait first, no overtaking. | Completed | 17 Dec | Every rule has an automated test | Layout 15 |
+| Fleet management and policies (step 1C) | **Step-aside for blocked vehicles** | A parked vehicle moves out of the way, and a job waits until its pick-up point is clear. | Completed | 17 Dec | Worked in the Isaac Sim run on 17 Dec | Layout 15 |
+| Orders, stock and stations | **Storefront orders drive the warehouse** | An order placed in the shop becomes warehouse work, and the shop shows its progress. | Completed | 16 Dec | Shop owns orders; extensions own warehouse work | Architecture 6, 21-23 |
+| Orders, stock and stations | **One database for warehouse stock and jobs** | Stock, loads and jobs are saved in the store's database and survive a restart. | Completed | 17 Dec | Added all necessary tables to the DB | Architecture 21, 65 |
+| Monitoring and screens | **One operator window** | Setup, orders, fleet, stations and logs are tabs in one window. | Completed | 11 Dec | FMS and WMS are tabs in one extension | Architecture 18, 74 |
+| Monitoring and screens | **RViz view with robot cameras** | RViz shows the map, every vehicle and the front cameras of the three AMRs. | Completed | 17 Dec | Opened on the workstation with all three camera feeds | Layout 11 |
+| Testing and acceptance (step 1E) | **Full order flow outside Isaac Sim** | Orders run from pick-up to dispatch with all five vehicles in a test simulator. | Completed | 17 Dec | 22 loads and 2 replenishments delivered without a fault | Layout 12, 19 |
+
+## Week 2 (21–24 December): pending
+
+| Section | Deliverable | What it means | Status | Due | Comment | Deck slides |
+|---|---|---|---|---|---|---|
+| Environment and interfaces (step 1A) | **All warehouse points reachable** | Every pick-up, drop-off, waiting and charging place in the deck is listed and can be reached. | WIP | 23 Dec | List and scene check built; some places are not in the 3D scene, so existing equipment stands in | Layout 21, 24-26 |
+| Environment and interfaces (step 1A) | **Route planning screens** | Draw a route, check it, save it and make it active from the Simulator window. | WIP | 23 Dec | Screens built; new routes must be activated and checked in Isaac Sim | Architecture 74-86 |
+| Robot movement (step 1B) | **AGV on fixed routes** | AGVs follow set lanes, dock slowly, and return to their waiting place after a job. | WIP | 23 Dec | Built; one pallet order and the return completed in the test simulator; Isaac Sim run left | Layout 7, 16 |
+| Robot movement (step 1B) | **Carton AMR in its own lanes** | The storefront order decides the cartons: up to four travel together to packing. The AMR stays in its lanes and returns. | WIP | 23 Dec | Built; one order completed in the test simulator; Isaac Sim run left | Layout 8, 16 |
+| Robot movement (step 1B) | **Trolley AMR loop** | Take a full trolley from sorting to dispatch and bring an empty one back. | Not started | 23 Dec | Basic trolley move already works; the full loop is left | Layout 9, 16 |
+| Fleet management and policies (step 1C) | **Safe load handover** | Every load is requested, reserved, moved and confirmed in the same six steps, and never moved twice. | WIP | 23 Dec | Built and tested; Isaac Sim run left | Layout 14 |
+| Fleet management and policies (step 1C) | **Policies tab with on/off switches** | Show order priority, blocked-path and safety rules in the Simulator window, each with a switch. | Not started | 23 Dec | Rules work and are shown today; the switches are left | Layout 15 |
+| Fleet management and policies (step 1C) | **All vehicles working together** | Five vehicles run live storefront orders with no collision and no deadlock. | WIP | 24 Dec | All five drove on 17 Dec, but the run reached its time limit; repeat after the new movement work | Layout 12, 15 |
+| Orders, stock and stations | **Station timing and full buffers** | Stations take time to process. A full station blocks delivery and a missing load blocks pick-up. | WIP | 23 Dec | Station logic built; still to be connected to the live system | Layout 13 |
+| Orders, stock and stations | **Cancellations and returns with vehicles** | A cancelled order is stopped or returned, and stock is corrected once. | WIP | 24 Dec | Order and stock rules built; test with moving vehicles left | Architecture 10-13, 90 |
+| Charging and disruptions (step 1D) | **Charging** | Vehicles ask for a charger below 30%, go back to work at 80%, and take no new job below 20%. | WIP | 24 Dec | Battery limits set; charger booking and queues left | Layout 17 |
+| Charging and disruptions (step 1D) | **Blocked routes, faults and crossings** | Vehicles stop, wait or take another route, and continue safely after a fault. | Not started | 24 Dec | Laser scanner is off because it crashes Isaac Sim 6.0.1 | Layout 10, 18 |
+| Testing and acceptance (step 1E) | **Vehicle and docking measurements** | Measure each vehicle's size, speed and docking accuracy in Isaac Sim. | WIP | 24 Dec | Simulation speed measured; vehicle sizes are still estimates | Layout 16, 27 |
+| Testing and acceptance (step 1E) | **Acceptance run and results** | 60 minutes with five vehicles, then a pass, partial or fail result for each deliverable. | Not started | 24 Dec | Needs all items above | Layout 19, Architecture 88-89 |
+| Testing and acceptance (step 1E) | **Fleet size test** | Compare 50%, 100% and 150% of the planned demand to choose the number of vehicles. | Not started | 24 Dec | Starts after the acceptance run; likely to move past 24 Dec | Layout 12, 16 |
+
+## Task numbers used in STATUS.md (plan of 14 Dec)
 
 | # | Task | Exit check |
 |---|---|---|
@@ -22,36 +59,6 @@ Live faults are fixed one at a time: stop, fix, resume from there.
 | W1.7 | Dry run and live run in Isaac Sim; fix each fault and resume | Level 4 `"finished": true`, `"problems": []`; level 5 with five vehicles |
 | W1.8 | Measure the real-time factor; commission each vehicle's size, turning and speed | `"rtf"` recorded; measured values in the scene |
 
-### Key deliverables, week 1
-
-Status on 17 Dec 2026: ✅ done · 🔄 in progress · ⬜ planned. Task list with acceptance criteria and subtasks: `Phase1_Weekly_Deliverables.xlsx`.
-
-Planned for week 1:
-- ✅ W1.1 Gate 0 passed on the workstation
-- ✅ W1.2 Five Nav2 stacks start and answer (level 3b); a stack runs only while its vehicle has work
-- ✅ W1.3 MPPI and reversing for every vehicle; all four journeys reach their ports with real Nav2
-- ✅ W1.4 Traffic policies, each covered by FMS tests (149 pass)
-- ✅ W1.5 Step-aside and pickup-clear rule; two vehicles blocking each other are resolved by a hand-back
-- ✅ W1.6 Order-to-dispatch outside Isaac: 22 loads and 2 replenishments delivered with no fault (17 Dec)
-- 🔄 W1.7 Level 4 dry run in Isaac, to pass by 20 Dec: run 6 drove all five vehicles with no fault but ran out of time
-- 🔄 W1.8 Real-time factor known (about 0.2×); vehicle sizes still estimates, to measure by 20 Dec
-
-Added during week 1 (owner requests):
-- ✅ WS Warehouse state in the extensions (WS.1–WS.5): thin order API, warehouse ledger, order sync, shop cleanup
-- ✅ W1.9 One database: the warehouse ledger lives in the store's database
-- ✅ W1.10 One repository for the extensions, storefront backend and storefront frontend
-- ✅ W1.11 Off-Isaac fleet rehearsal on the Mac with real Nav2, run before every push
-- ✅ W1.12 Dry run brief readable from a photo; dry run gives all five vehicles work
-- ✅ W1.13 Faster missions: higher speeds; a grant gives back the corridor already driven
-- ✅ W1.14 Separate pick-up and drop-off places for both forklifts, pallets at two ASRS conveyors, two carton loops
-
-To finish this week (by 20 Dec):
-- ✅ W1.15 Shorter hold after a hand-back: at least 15 s (was 60 s), until the other vehicle has its grant
-- ⬜ W1.16 Second waiting place per port
-- ⬜ W1.17 Policies tab in the Simulator window: order priority, blocked paths, safety, each with an on/off switch
-
-## Week 2 (21–24 Dec): fleet-wide end-to-end navigation and acceptance run
-
 | # | Day | Task | Exit check |
 |---|---|---|---|
 | W2.1 | 21 Dec | Fixed, validated forklift paths in the route revision | Forklifts drive the lanes; curvature ≤ 0.5 m⁻¹ |
@@ -62,21 +69,6 @@ To finish this week (by 20 Dec):
 | W2.6 | 23 Dec | Retail, bulk, replenishment and trolley journeys live | Each journey confirmed; ledger reconciles |
 | W2.7 | 24 Dec | 60-minute five-vehicle run with performance measurements | ≥ 100 legs, zero violations; RTF, VRAM, FMS p95 recorded |
 | W2.8 | 24 Dec | Acceptance evidence for sign-off | Pass, partial or fail for every scope row |
-
-### Key deliverables, week 2
-
-Status on 17 Dec 2026: ✅ done · 🔄 in progress · ⬜ planned. Task list with acceptance criteria and subtasks: `Phase1_Weekly_Deliverables.xlsx`.
-
-- ⬜ W2.9 Reserve only the next stretch of a path (the largest wait left: junctions held for a whole trip)
-- ⬜ W1.7 Level 5 live run with five vehicles and the storefront (moved from week 1: needs the level 4 pass)
-- ⬜ W2.1 Forklifts drive fixed, validated lanes (today Nav2 plans their paths freely)
-- ⬜ W2.2 Every Nav2 stack sees the other vehicles
-- 🔄 W2.3 Deadlock recovery: mutual blocks and chained step-asides resolved; fleet-wide circular waits open
-- ⬜ W2.4 Entry only with exit space; release only after full clearance
-- ⬜ W2.5 Precise docking, measured per vehicle and port
-- 🔄 W2.6 All four journeys work outside Isaac; to confirm live in Isaac with a reconciled ledger
-- ⬜ W2.7 60-minute five-vehicle run with performance measurements
-- ⬜ W2.8 Acceptance evidence for sign-off
 
 ## Warehouse state moves into the extensions (WS, owner 2026-12-16; WS.1–WS.5 built, the WS.4 dry run not yet run)
 
