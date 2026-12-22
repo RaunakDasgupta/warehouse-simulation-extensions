@@ -16,12 +16,15 @@ LEGS = {("carton", "AUTOSTORE_OUT"): "RetailToPacking", ("carton", "PACKING_OUT"
         ("pallet", "ASRS_OUT_2"): "BulkToOutbound2"}
 HANDOFF = {"carton": ("SHIPPING_IN",), "pallet": ("OUTBOUND_PALLET", "OUTBOUND_PALLET_2")}  # where a load is received and shipped
 TRANSPORT_ROUTES = {("replenishment", "INBOUND_OUT"): "InboundToStingray", ("replenishment", "ASRS_OUT"): "AsrsToStingray",
-                    ("trolley", "SORTING_OUT"): "TrolleyToStaging"}
+                    ("trolley", "SORTING_OUT"): "TrolleyToStaging", ("trolley", "TROLLEY_STAGING"): "TrolleyToDispatch",
+                    ("empty_trolley", "TROLLEY_DISPATCH"): "TrolleyReturn"}
+TROLLEYS = ("trolley", "empty_trolley")
+TROLLEY_STOPS = {"TROLLEY_STAGING": "trolley_release", "TROLLEY_DISPATCH": "trolley_dispatch"}  # where a full one waits -> what ends the wait
 
 
 @dataclass(frozen=True)
 class Action:
-    kind: str  # spawn | dispatch | pack_start | pack_done | receipt | ship_start | ship | dispatch_transport
+    kind: str  # spawn | dispatch | pack_start | pack_done | receipt | ship_start | ship | dispatch_transport | trolley_release | trolley_dispatch
     load: str
     port: str = ""
     route: str = ""
@@ -30,6 +33,19 @@ class Action:
 
 def kind_of(load_id: str) -> str | None:
     return "carton" if load_id.startswith("CARTON_") else "pallet" if load_id.startswith("PALLET_") else None
+
+
+def trolley_turn(transports) -> str | None:
+    """The one trolley that may move now: the empty one coming back, then a full one past the sorter, then the oldest at the sorter.
+    shortcut: one trolley in the loop at a time, as there is one trolley AMR; reserve places at the buffer and dock when there are more."""
+    live = [t for t in transports if t.get("kind") in TROLLEYS and (t.get("state") == "requested" or in_buffer_or_dock(t))]
+    rank = lambda t: (t["kind"] != "empty_trolley", t.get("source") == "SORTING_OUT" and t["state"] == "requested", str(t.get("id")))
+    return min(live, key=rank)["id"] if live else None
+
+
+def in_buffer_or_dock(transport) -> bool:
+    """A full trolley set down where it only waits: its journey is not over."""
+    return transport.get("kind") == "trolley" and transport.get("state") == "accepted" and transport.get("destination") in TROLLEY_STOPS
 
 
 def plan_actions(loads, slots, busy, now: float, timers: dict, transports=(),
@@ -73,7 +89,14 @@ def plan_actions(loads, slots, busy, now: float, timers: dict, transports=(),
                 actions.append(Action("receipt", code, port=place, order=str(load.get("orderId", ""))))
         elif state == "at_shipping" and place in HANDOFF[kind] and slot.get(place, {}).get("loadId") == code and slot[place]["state"] == "occupied":
             timed(code, place, "ship", dispatch_seconds, "ship")
+    turn = trolley_turn(transports or [])
     for transport in sorted(transports or [], key=lambda row: str(row.get("id"))):
+        if transport.get("kind") in TROLLEYS and (transport.get("id") != turn or turn in busy):
+            continue
+        if in_buffer_or_dock(transport):
+            stop = transport["destination"]
+            timed(transport["id"], stop, "ship", dispatch_seconds, TROLLEY_STOPS[stop])
+            continue
         route = TRANSPORT_ROUTES.get((transport.get("kind"), transport.get("source")))
         if route and transport.get("state") == "requested" and transport.get("id") not in busy:
             actions.append(Action("dispatch_transport", transport["id"], port=transport["source"], route=route))

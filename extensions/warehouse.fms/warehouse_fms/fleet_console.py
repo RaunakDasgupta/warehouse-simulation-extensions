@@ -18,6 +18,8 @@ MOVEMENTS = {  # route -> (heading, what it shows); the endpoints are read from 
     "InboundToStingray": ("Forklift", "Inbound to the Stingray conveyor's north end. Reserve the connecting lane."),
     "AsrsToStingray": ("Forklift", "ASRS to storage Stingray. Reserve the connecting lane."),
     "TrolleyToStaging": ("Trolley AMR", "Sorting to trolley staging. The AMR carries the trolley."),
+    "TrolleyToDispatch": ("Trolley AMR", "Trolley staging to the truck dock (D5): the same full trolley."),
+    "TrolleyReturn": ("Trolley AMR", "An empty trolley from the truck dock back to sorting."),
 }
 
 

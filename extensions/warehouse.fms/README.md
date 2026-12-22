@@ -122,8 +122,10 @@ set, or the FMS shows "The warehouse ledger is not set up"):
   dispatch, packing start and end, receipt, shipping dispatch, transport dispatch).
 - Handoffs: pickup is recorded when the vehicle is at the source port per the live chassis and the ledger holds that load there; placement
   likewise at the destination. The scene object rides with the vehicle between the two. Packing is emulated for 6 s under the
-  pseudo-vehicle `PACKING`; the second retail leg and the shipping receipt follow. Replenishment and trolley runs have no scene object and are
+  pseudo-vehicle `PACKING`; the second retail leg and the shipping receipt follow. Replenishment and trolley runs have no load row: they are
   accepted on delivery.
+- Trolley (V8 slide 09): its orders are committed with the shop before it leaves the sorter. It waits `dispatchSeconds` in the buffer, goes on to
+  dock D5 under the same ID, waits there again, and an empty trolley returns to the sorter. One trolley is in the loop at a time.
 - Simulated dispatch: `exts."warehouse.fms".dispatchSeconds` (default 10) simulated seconds after its receipt, a load leaves `SHIPPING_IN`,
   `OUTBOUND_PALLET` or `OUTBOUND_PALLET_2` under the pseudo-vehicle `DISPATCH`. The slot is then free and the load's object is taken out of the scene.
 - A vehicle with no job that sits in another vehicle's waiting path is asked to step aside after 8 s (a one-goal job to a free place on the
@@ -137,7 +139,7 @@ set, or the FMS shows "The warehouse ledger is not set up"):
 
 Use the **live composed stage**, not a mission JSON or a saved copy. `route_id`
 is the leaf name of one of `RetailToPacking`, `RetailToShipping`, `BulkToOutbound`, `BulkToOutbound2`,
-`InboundToStingray`, `AsrsToStingray`, or `TrolleyToStaging`. No other flow is inferred.
+`InboundToStingray`, `AsrsToStingray`, `TrolleyToStaging`, `TrolleyToDispatch`, or `TrolleyReturn`. No other flow is inferred.
 
 ```python
 import omni.timeline

@@ -178,8 +178,9 @@ def movement_rows(snapshot):
     """[(code, kind, state, text)] for replenishments and trolley runs the storefront has recorded."""
     rows = []
     for t in getattr(snapshot, "transports", []):
-        what = f"{t.get('qty', '?')} × {t['sku']}" if t.get("sku") else ", ".join(t.get("orderIds") or []) or NOT_REPORTED
-        rows.append((t["id"], str(t["kind"]).title(), t["state"], f"{t.get('source', '?')} → {t.get('destination', '?')}: {what}"))
+        what = (f"{t.get('qty', '?')} × {t['sku']}" if t.get("sku") else ", ".join(t.get("orderIds") or [])
+                or ("no load" if t["kind"] == "empty_trolley" else NOT_REPORTED))
+        rows.append((t["id"], str(t["kind"]).replace("_", " ").capitalize(), t["state"], f"{t.get('source', '?')} → {t.get('destination', '?')}: {what}"))
     return rows
 
 

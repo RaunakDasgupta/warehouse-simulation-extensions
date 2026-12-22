@@ -200,7 +200,7 @@ That marker is where a load sits and is separate from the vehicle approach pose;
 markers start as unvalidated copies of the approach poses, so the **Placement markers
 validated** chip and **Setup ready** stay off until the 3D artist validates them.
 Source ports also name a `warehouse:spawnTemplate` under `/World/Fleet/LoadTemplates`
-(SkuPallet, OpenCarton, ClosedCarton, CarriedTrolley). Their geometry is a dimensioned
+(SkuPallet, OpenCarton, ClosedCarton, CarriedTrolley, EmptyTrolley). Their geometry is a dimensioned
 placeholder box, flagged `warehouse:placeholderGeometry`, to be replaced by final art.
 
 Tabs, in order (the wireframe's): **Setup** (the window opens here; side navigation Overview — S00 with the saved setup, the
@@ -247,7 +247,7 @@ slides 3, 6–9 and 101, specifies the following fleet work:
 | Retail | Two carton AMRs | AutoStore output → packing input; after packing, packing output → shipping input. Assign the two legs independently, preserving the carton ID. |
 | Bulk | Two pallet AGVs | ASRS output → outbound pallet buffer, one pallet per mission. |
 | Replenishment | Two pallet AGVs | Either inbound output **or** ASRS output → Stingray receiving handoff. |
-| Prepared trolley | One trolley AMR | Sorting output (`SORTING_OUT`, the slide's Z11) → trolley staging (`TROLLEY_STAGING`, Z14). Mission `TrolleyToStaging`. |
+| Prepared trolley | One trolley AMR | Sorting output (`SORTING_OUT`, the slide's Z11) → trolley staging (`TROLLEY_STAGING`, Z14) → truck dock D5 (`TROLLEY_DISPATCH`, a place on the open floor: the scene has no dock door there) → an empty trolley back to `SORTING_OUT`. Missions `TrolleyToStaging`, `TrolleyToDispatch`, `TrolleyReturn`. |
 
 Decanting tables provide the provisional packing faces; two distinct
 positions in the outbound area represent shipping and pallet receiving, and
@@ -255,7 +255,7 @@ positions in the outbound area represent shipping and pallet receiving, and
 (`/World/Sortingconveyor_subassembly`, measured free in the occupancy map; the pose
 is a draft until its docking is validated). These are **vehicle approach
 poses**, not load spawn transforms.
-Only `AUTOSTORE_OUT`, `ASRS_OUT`, `ASRS_OUT_2`, `INBOUND_OUT` and `SORTING_OUT` permit a new physical
+Only `AUTOSTORE_OUT`, `ASRS_OUT`, `ASRS_OUT_2`, `INBOUND_OUT`, `SORTING_OUT` and `TROLLEY_DISPATCH` (the empty trolley a truck leaves) permit a new physical
 load (`warehouse:allowsNewLoad`). The two forklifts each have a lane (2026-12-17):
 a pallet is created at whichever ASRS conveyor is free (`ASRS_OUT` at conveyor 05, `ASRS_OUT_2` at conveyor 11), and goes to that lane's
 own outbound place (`OUTBOUND_PALLET`, `OUTBOUND_PALLET_2`). Inbound replenishment goes to `STINGRAY_IN_2` at the north end of the Stingray

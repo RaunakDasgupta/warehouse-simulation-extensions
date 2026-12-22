@@ -72,7 +72,8 @@ def _thumbs() -> dict:
                '<rect x="24" y="64" width="72" height="6" fill="#8B949B"/>'
                '<circle cx="34" cy="78" r="6" fill="#2B2F33" stroke="#9AA3AB" stroke-width="2"/><circle cx="86" cy="78" r="6" fill="#2B2F33" stroke="#9AA3AB" stroke-width="2"/>')
     return {name: _wrap(body, box) for name, body in
-            (("thumb_sku_pallet", pallet), ("thumb_open_carton", open_carton), ("thumb_closed_carton", closed), ("thumb_carried_trolley", trolley))}
+            (("thumb_sku_pallet", pallet), ("thumb_open_carton", open_carton), ("thumb_closed_carton", closed), ("thumb_carried_trolley", trolley),
+             ("thumb_empty_trolley", trolley))}
 
 
 def names() -> list:

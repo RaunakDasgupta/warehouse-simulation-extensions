@@ -42,7 +42,7 @@ Live faults are fixed one at a time: stop, fix, resume from there.
 | 2.2 | **AGV on fixed routes** | Robot movement (step 1B) | Dock slowly and return to the waiting place | WIP | 23 Dec | Built; Windows run left |
 | 3.1 | **Carton and trolley AMR routes** | Robot movement (step 1B) | Carry up to four cartons together, set by the storefront order | WIP | 23 Dec | Built; Windows run left |
 | 3.2 | **Carton and trolley AMR routes** | Robot movement (step 1B) | Keep the carton AMRs in their own lanes and bring them back | WIP | 23 Dec | Built; Windows run left |
-| 3.3 | **Carton and trolley AMR routes** | Robot movement (step 1B) | Take a full trolley to dispatch and bring an empty one back | Not started | 23 Dec | Simple trolley delivery worked in week 1 |
+| 3.3 | **Carton and trolley AMR routes** | Robot movement (step 1B) | Take a full trolley to dispatch and bring an empty one back | WIP | 23 Dec | Built; Windows run left |
 | 4.1 | **All vehicles working together** | Fleet management (step 1C) | Policies tab with on/off switches | Not started | 23 Dec | Rules work and are shown; the switches are left |
 | 4.2 | **All vehicles working together** | Fleet management (step 1C) | Safe load handover: reserve, move, confirm | WIP | 23 Dec | Built; Windows run left |
 | 4.3 | **All vehicles working together** | Fleet management (step 1C) | Stop deliveries when a station is full | WIP | 23 Dec | Station logic built; to be connected to the live system |

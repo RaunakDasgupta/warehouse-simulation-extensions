@@ -186,7 +186,7 @@ rather than an older `run.py --retail 1 ...` line from the terminal history: tho
 
 The defaults are the shortest run that gives all five vehicles work and drives every kind of journey once: 2 retail orders (cartons
 for AMR_01 and AMR_02, AutoStore → packing → shipping), 1 bulk order (a pallet, ASRS → outbound), 2 replenishments (ASRS → Stingray and
-inbound → Stingray) and 1 trolley with the two retail orders (AMR_03, sorting → staging). Change them with `--retail`, `--bulk`,
+inbound → Stingray) and 1 trolley with the two retail orders (AMR_03: sorting → staging → truck dock, then an empty one back). Change them with `--retail`, `--bulk`,
 `--replenish` and `--trolley`; `--probe` adds the Nav2 discovery probes (off: they start extra ROS processes while the stacks start).
 
 **What it does**
@@ -312,7 +312,8 @@ The **Warehouse Simulator** window opens and loads the warehouse by itself. Wait
 **5. Route lanes** (once per database, before the run). **Setup** → **Routes**: with no active graph yet, **Load authored network**,
 then **Create routes from the scene missions** → **Validate and save the draft** → **Validate route** (all five checks must pass) →
 **Save revision** → **Request activation**. The page waits until the affected areas are clear (with nothing driving, at once) and then
-shows **Graph rN active**. The AMRs then keep to the lanes; the forklifts plan their own way (Smac Hybrid, 2.0 m turning radius).
+shows **Graph rN active**. All vehicles then keep to their lanes. **After pulling new
+code that changes the lanes**, repeat this step from **Load authored network**: the Simulator keeps the last active graph until you do.
 
 **6. Run.** At the top of the window: **Discover & Validate** ("Placement markers validated" may stay off) → **Initialize Run** → **Start**.
 **Vehicles** tab, Nav2 stacks: all five must go from *starting* to *running*; allow a few minutes. The FMS then hands out the work by itself.
@@ -331,7 +332,8 @@ $py = "C:\warehouse-simulation-extensions\storefront\backend\venv\Scripts\python
 & $py -B ledger_cli.py trolley ORD_1007 ORD_1008
 ```
 
-The trolley leaves only once the shop has committed both orders; if a customer cancelled one first, it is refused and AMR_03 keeps waiting.
+The trolley leaves only once the shop has committed both orders; if a customer cancelled one first, it is refused and AMR_03 keeps waiting. From staging it goes on to the truck dock by itself, and an
+empty trolley comes back to sorting. This needs the trolley lanes: Setup > Routes, **Load authored network**, then validate, save and activate.
 
 **8. What you should see**
 
@@ -339,7 +341,7 @@ The trolley leaves only once the shop has committed both orders; if a customer c
 |---|---|
 | AGV_01, AGV_02 | Pallets from ASRS to outbound, then from ASRS and inbound to Stingray |
 | AMR_01, AMR_02 | Cartons from AutoStore to packing, then from packing to shipping |
-| AMR_03 | The trolley from sorting to staging |
+| AMR_03 | The trolley from sorting to staging, then to the truck dock; an empty trolley back to sorting |
 
 A vehicle waiting for another to clear its path is normal. A carton or pallet at shipping disappears 10 simulated seconds after its
 receipt: the truck took it, and its place is free for the next one. The scene runs at about 0.2× real time, so movement looks about

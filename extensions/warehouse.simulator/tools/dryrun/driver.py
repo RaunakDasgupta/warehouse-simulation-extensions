@@ -297,6 +297,7 @@ def gates():
 
 def snapshot(sim, fms, vehicles, occupancy):
     from warehouse_fms import load_carry
+    from warehouse_fms.auto_dispatch import in_buffer_or_dock
     from warehouse_fms.fleet_scene import live_field
 
     stage = sim._stage
@@ -324,7 +325,8 @@ def snapshot(sim, fms, vehicles, occupancy):
         "amr_spin": amr_spin(),
         "radii": {v: item[1] for v, item in field.items()},
         "loads": {row["id"]: [row.get("state"), row.get("location")] for row in data.get("loads", [])},
-        "transports": {row["id"]: row.get("state") for row in data.get("transports", [])},
+        # a full trolley in the buffer or at the dock is "accepted" in the ledger, but its journey goes on
+        "transports": {row["id"]: "waiting" if in_buffer_or_dock(row) else row.get("state") for row in data.get("transports", [])},
         "objects": {row["id"]: [round(c, 1) for c in (load_carry.position(stage, row["id"]) or ())[:2]] for row in data.get("loads", [])
                     if load_carry.position(stage, row["id"])},
         "stacks": vehicles.stack_status() if hasattr(vehicles, "stack_status") else {},
@@ -340,7 +342,7 @@ def finished(shot):
     loads, transports = shot["loads"], shot["transports"]
     if not loads and not transports:
         return False
-    done = all(state[0] == "at_shipping" for state in loads.values()) and all(s != "requested" for s in transports.values())
+    done = all(state[0] == "at_shipping" for state in loads.values()) and all(s not in ("requested", "waiting") for s in transports.values())
     return done and not shot["jobs"] or (done and all(j[0] in ("Delivered to approach", "Cleared", "Stopped", "Cancelled") for j in shot["jobs"].values()))
 
 
@@ -398,6 +400,20 @@ def stalled(shot, watch, now):
     if moved or not any(j[0] == "Waiting" for j in shot["jobs"].values()):
         watch.update(state=state, since=now)
     return now - watch["since"]
+
+
+async def save_lanes(sim):
+    """Setup > Routes as an operator does it: the scratch database starts without lanes, and the AGVs drive only on an active route graph."""
+    idle = lambda: sim._route_future is None
+    await until(lambda: sim._slots_synced, 60, "the first ledger read")
+    sim._load_route_draft()
+    sim._validate_route()
+    await until(idle, 120, "the lane validation")
+    if not getattr(sim._route_outcome, "passed", False):
+        raise RuntimeError(f"the authored lanes are not valid: {sim._route_message} {getattr(sim._route_outcome, 'issues', [])[:3]}")
+    sim._save_route()
+    await until(idle, 60, "the lanes to be saved")
+    log("note", message=sim._route_message)
 
 
 async def main():
@@ -459,6 +475,7 @@ async def main():
     await until(lambda: sim._run_future is None, 60, "the run poller")
     sim._discover()
     await frames(60)
+    await save_lanes(sim)
     for attempt in range(3):
         sim._run_action("initialize")
         try:
@@ -481,6 +498,10 @@ async def main():
                 message=getattr(sim, "_run_message", ""))
         return (sim._run or {}).get("state") == "running"
     await until(running, 600, "a running run")
+    await until(lambda: fms.route_drafts, 60, "the FMS to see the saved lanes")  # activation reads PhysX positions, so only after Play
+    fms._activate_draft()
+    await until(lambda: fms.revision, 120, "the lanes to become active")
+    log("note", message=f"lane revision {fms.revision['number']} is active")
     started_at = time.monotonic() - START
     timeline = omni.timeline.get_timeline_interface()
     sim_started = timeline.get_current_time()

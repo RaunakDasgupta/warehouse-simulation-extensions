@@ -323,6 +323,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
         if transport:
             if kind == "placement":
                 self.wms.accept_transport(load, port)
+            else:
+                self.wms.transport_departure(load)  # a trolley's orders are committed before it leaves the sorter
             return f"{kind.title()} of {load} confirmed at {port}"
         if kind == "departure":
             self.wms.slot_departure(port, load, vehicle, epoch)
@@ -420,8 +422,9 @@ class WarehouseFmsExtension(omni.ext.IExt):
     def _start_stack(self, vehicle):
         from warehouse_ui import hub
 
-        # shortcut: a stack keeps the corridor it started with; stop and start it after activating a revision that moves carton lanes
-        corridors = {vehicle: rn.corridor(self.network, "carton")} if self.network and VEHICLE_ROLES.get(vehicle) == "carton" else {}
+        # shortcut: a stack keeps the corridor it started with; stop and start it after activating a revision that moves AMR lanes
+        role = VEHICLE_ROLES.get(vehicle)
+        corridors = {vehicle: rn.corridor(self.network, role)} if self.network and role != "pallet" else {}
         hub.get("Vehicles").start_stacks([vehicle], corridors=corridors)
 
     def _wake(self, vehicle):
@@ -569,6 +572,11 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 marker = self._marker(port)
                 if marker and self.stage:
                     load_carry.snap_to(self.stage, job.load, marker)  # the same object is set down on the destination's marker
+                if self.stage and self._transport_kind(job.load) == "empty_trolley":
+                    load_carry.remove(self.stage, job.load)  # the sorter fills it again; the next full trolley is made at this place
+
+    def _transport_kind(self, code):
+        return next((t.get("kind") for t in self.remote_data.get("transports", []) if t.get("id") == code), None)
 
     # ---- route revision activation (wireframes R06-R08) ---------------------------------------------------------------------
 
@@ -637,7 +645,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 if pending["step"] == "load":
                     candidate, active = result
                     pending["areas"] = route_activation.affected_areas(active and active["network"], candidate["network"])
-                    self.ops.traffic.held = {a["name"]: Zone(a["name"], a["bounds"]) for a in pending["areas"]}
+                    self.ops.traffic.held = {a["name"]: (Zone(a["name"], a["bounds"]), route_activation.vehicles_concerned(a))
+                                              for a in pending["areas"]}
                 elif pending["step"] == "reconcile":
                     pending["reconciled"] = (bool(result.get("ok")), "; ".join(result.get("issues") or [])[:200])
                 elif pending["step"] == "record":
@@ -899,12 +908,20 @@ class WarehouseFmsExtension(omni.ext.IExt):
             xy, radius = field[blocker]
             avoid = [(other.points, other.radius) for other in self.ops.active if other.points]
             others = [(position, size) for vehicle, (position, size) in field.items() if vehicle != blocker]
-            if self.network and VEHICLE_ROLES.get(blocker) == "carton":  # its Nav2 plans only inside the corridor
-                lanes = {end for e in self.network.edges.values() if "carton" in e.roles for end in (e.a, e.b)}
-                holding = [(n.x, n.y) for n in self.network.nodes.values() if n.id in lanes and n.kind == "holding"]
+            role = VEHICLE_ROLES.get(blocker)
+
+            def clear(x, y):
+                """The traffic rules' own answer: from this place it stands in no open job's way."""
+                there = {**field, blocker: ((x, y), radius)}
+                return not any(blocker in self.ops._in_the_way(j, there, self.zones) for j in self.ops.active if j.proposal and j.vehicle in field)
+
+            if self.network and role != "pallet":  # its Nav2 plans only inside the corridor
+                lanes = {end for e in self.network.edges.values() if role in e.roles for end in (e.a, e.b)}
+                holding = [(n.x, n.y) for n in self.network.nodes.values() if n.id in lanes and n.kind == "holding" and clear(n.x, n.y)]
                 spot = yield_spot.aside_node(xy, radius, avoid, others, holding)
             else:
-                spot = yield_spot.aside_spot(xy, radius, avoid, others, space, steer=self._step_aside_heading(blocker))
+                spot = yield_spot.aside_spot(xy, radius, avoid, others, lambda x, y, size: space(x, y, size) and clear(x, y),
+                                             steer=self._step_aside_heading(blocker))
             if spot is None:
                 self.auto_note = f"{blocker} blocks {job.vehicle} but no free place was found to step aside to"
                 return
@@ -1107,9 +1124,9 @@ class WarehouseFmsExtension(omni.ext.IExt):
             marker = self._marker("PACKING_OUT")
             if marker and self.stage:
                 load_carry.snap_to(self.stage, action.load, marker)
-        elif name == "ship":
+        elif name in ("ship", "trolley_release", "trolley_dispatch"):
             self.timers.pop(action.load, None)
-            if self.stage:
+            if self.stage and name != "trolley_release":  # a truck took it; a released trolley only goes on to the dock
                 load_carry.remove(self.stage, action.load)
 
     @staticmethod
@@ -1138,7 +1155,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         data = self.remote_data
         live = {"planned", "placed", "in_transit"}
         return (any(row.get("state") in live for row in data.get("loads", []))
-                or any(row.get("state") == "requested" for row in data.get("transports", [])))
+                or any(row.get("state") == "requested" or auto_dispatch.in_buffer_or_dock(row) for row in data.get("transports", [])))
 
     def _auto(self, now):
         self._auto_poll(now)
@@ -1163,7 +1180,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
                     self._auto_job("prepare", lambda a=action: self._prep_call(a), action)
                     return
                 if action.kind in ("dispatch", "dispatch_transport"):
-                    if action.kind == "dispatch_transport":
+                    # shortcut: a trolley waiting in the buffer when Isaac restarts travels on without its scene object
+                    if action.kind == "dispatch_transport" and action.port != "TROLLEY_STAGING":
                         simulator = self._simulator()  # a replenishment has no load row: its pallet is a scene object made here
                         if simulator is None or not simulator.spawn_scene_object(action.port, action.load):
                             self.auto_note = f"{action.load} waits for {action.port} to be free"
@@ -1178,6 +1196,10 @@ class WarehouseFmsExtension(omni.ext.IExt):
                     return
                 elif action.kind == "ship":
                     self._auto_job("ship", lambda a=action: self._ship_call(a), action)
+                    return
+                elif action.kind in ("trolley_release", "trolley_dispatch"):
+                    call = getattr(self.wms, {"trolley_release": "release_trolley", "trolley_dispatch": "dispatch_trolley"}[action.kind])
+                    self._auto_job(action.kind, lambda load=action.load: call(load), action)
                     return
                 elif action.kind == "receipt":
                     self._auto_job("receipt", lambda a=action: self._receipt_call(a), action)

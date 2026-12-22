@@ -115,3 +115,31 @@ turn-rate cap was the second cause.
 Known limits: an AGV leaving for a job still asks the AGV parked beside the lane to step aside (the lane runs 2–2.4 m from both docks and moving it did
 not help). A returning vehicle finishes its trip before taking a job. A running stack keeps its corridor until restarted. PACKING_OUT → SHIPPING_IN stays an AMR leg, as the scene has no conveyor there.
 Open: the owner activates the route draft; then the Isaac run (pick face → packing, back to H1).
+
+## RB.6 Trolley AMR: its own loop, dispatch at D5, the empty trolley back (2026-12-22, code done; Isaac run open)
+
+| What | Before | Now |
+|---|---|---|
+| The trolley's journey | Sorter → buffer, and it ended there | Sorter → buffer → truck dock D5 under the same ID, then an empty trolley back to the sorter (V8 slide 09). It waits `dispatchSeconds` in the buffer and again at the dock; one trolley is in the loop at a time |
+| Dock D5 | Only in the site register | Port `TROLLEY_DISPATCH` at (−98.0, −258.2), a place on the open floor: the scene has no dock door there and no geometry was added |
+| Empty trolley | None | Template `EmptyTrolley`: the scene's own steel cart with its 18 cartons switched off (config layer only) |
+| Trolley lanes | 71 of the 77 lanes allowed trolleys | 37, ten of them new: a loop round the buffer with waiting places before each junction. Two missions added: `TrolleyToDispatch`, `TrolleyReturn` |
+| Keep-out | The trolley's Nav2 could plan anywhere on the floor | Only its own lanes, 2.6 m each side and 2.1 m on spurs: the margin a carton AMR has, for a circle 0.6 m larger. It steps aside only to waiting places on its lanes |
+| Customer's cancel | Checked when the trolley *arrived* in the buffer, although the deck and `WINDOWS_TEST.md` say before it leaves | Checked at the pick-up: the shop commits every order on the trolley first, or it stays at the sorter |
+| Speed with a load | AMRs drove every leg at the empty speed | The loaded speed of V8 slide 16 on the leg with the load (trolley 1.0 of 1.2 m/s, carton 1.2 of 1.5), through Nav2's speed limit. Not in test motion, which is the same for AGVs |
+| Trolley AMR's way home | Its lane passed parked AMR_02 closer than the traffic cells allow (2.6 m between the bodies), so it could neither leave nor come home while AMR_02 was parked. The committed lanes had this too | Waiting places H42 and H62 moved 1.6 m and 0.9 m: no AMR parked at its place, even 0.2 m off it (Nav2's tolerance), blocks another one's way |
+| Where a vehicle steps aside to | The nearest place that was far enough by distance, which the traffic rules could still call "in the way": AMR_02 was sent to the same place every minute | Only a place the traffic rules themselves call clear, for AGVs and AMRs |
+| Activating new lanes | A lane that only changed *who may use it* had to be empty, so a vehicle parked on one held the switch back for ever | Such a lane concerns only the vehicle types that gain or lose it. A lane that moves still has to be clear of everyone |
+| Windows dry run | Its scratch database had no active lanes, so since RB.4 every pallet job in it would have been refused | The driver loads, validates, saves and activates the authored lanes itself |
+
+Checked in Gazebo, not in Isaac: one order's trolley sorter → buffer → D5, an empty one back, the carton shipped, both AMRs home (986 s, no fault).
+The trolley AMR drove 752 m, at most 0.24 m from its lanes; neither AMR left its corridor. The first run got stuck on the way home and led to the
+rows "way home" and "steps aside to". The speed limit was checked on its own: a 40 % limit gave 0.60 m/s, and the next leg cleared it.
+Tests: fms 258 (ROS), vehicles 150 (+6 Windows-only), simulator 220 (+1 skipped), stations 20, wms 49 (+1 skipped); Kit load test 0 failures.
+
+Known limits: an empty carton AMR cruises at about 1.2 m/s, not the slide's 1.5 (Nav2's MPPI with the slide's acceleration; to tune). A full trolley
+waiting in the buffer when Isaac restarts travels on without its scene object. The changed step-aside choice has a unit test, but no run needed it.
+Open: (1) replacing an active route revision by one that moves a lane waits as long as any vehicle is parked on that lane, as R07 asks ("full
+footprint clear"). Lanes E024 and E059 end at AMR_03's and AMR_01's own places, so on a database with an older active revision the switch waits for
+ever; a first activation, and the dry run's scratch database, are not affected. Owner to decide whether an idle vehicle parked at its own unchanged
+place may count as clear. (2) The Isaac run (sorter → buffer → D5, empty trolley back).

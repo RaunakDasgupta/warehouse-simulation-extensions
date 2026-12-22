@@ -707,12 +707,37 @@ class Ledger:
                 raise ConflictError(f"{code} is already {t['state']}.")
             if t["kind"] == "replenishment":
                 self._put(t["sku"], t["qty"], "STINGRAY", location)
-            else:
+            elif t["source"] == "SORTING_OUT":  # the buffer -> dock trip carries orders the shop already committed
                 for order_code in (t["order_ids"] or []):
                     self._tell("commit", order_code)
             self._set("transports", "id", t["id"], state="accepted", destination=location)
             self._log(code, "accepted", port=location)
             return _transport_out(self._transport(code))
+
+    def release_trolley(self, code: str) -> dict:
+        """A full trolley waiting in the buffer goes on to the truck dock (V8 slide 09), under the same ID."""
+        with self._tx():
+            t = self._transport(code)
+            if t["kind"] != "trolley" or (t["state"], t["source"]) != ("requested", "TROLLEY_STAGING"):  # else: asked before
+                if t["kind"] != "trolley" or (t["state"], t["destination"]) != ("accepted", "TROLLEY_STAGING"):
+                    raise ConflictError(f"{code} is not a trolley waiting at TROLLEY_STAGING.")
+                self._set("transports", "id", t["id"], state="requested", source="TROLLEY_STAGING", destination=None)
+                self._log(code, "released", port="TROLLEY_STAGING")
+            return _transport_out(self._transport(code))
+
+    def dispatch_trolley(self, code: str) -> dict:
+        """The truck took the full trolley and left an empty one, which goes back to the sorter. Returns the empty trolley's transport."""
+        with self._tx():
+            t = self._transport(code)
+            if t["state"] != "dispatched":
+                if t["kind"] != "trolley" or (t["state"], t["destination"]) != ("accepted", "TROLLEY_DISPATCH"):
+                    raise ConflictError(f"{code} is not a trolley waiting at TROLLEY_DISPATCH.")
+                self._set("transports", "id", t["id"], state="dispatched")
+                self._log(code, "dispatched", port="TROLLEY_DISPATCH")
+                self._db.execute("INSERT INTO transports (kind, state, source, location_id, created_at) VALUES "
+                                 "('empty_trolley', 'requested', 'TROLLEY_DISPATCH', %s, %s)", (code, _now()))
+            # location_id names the full trolley it was exchanged for, so asking twice finds the same empty one
+            return _transport_out(self._one("SELECT * FROM transports WHERE kind = 'empty_trolley' AND location_id = %s", code))
 
     def abort_transport(self, code: str) -> dict:
         """The move is called off: replenished units go back where they came from, trolley orders become cancellable again."""
@@ -722,6 +747,8 @@ class Ledger:
                 return _transport_out(t)
             if t["state"] != "requested":
                 raise ConflictError(f"{code} is already {t['state']}.")
+            if t["kind"] == "trolley" and t["source"] != "SORTING_OUT":
+                raise ConflictError(f"{code} has left the sorter: its orders are committed.")
             if t["kind"] == "replenishment":
                 self._put(t["sku"], t["qty"], t["system_id"], t["location_id"])
             else:

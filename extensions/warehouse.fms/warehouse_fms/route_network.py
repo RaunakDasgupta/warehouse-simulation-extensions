@@ -178,13 +178,14 @@ def nearest_node(network: Network, xy, max_distance: float, role: str | None = N
     return best.id if best and math.dist((best.x, best.y), xy) <= max_distance else None
 
 
+WIDER = {"trolley": 0.6}  # m: a carried trolley's circle is that much larger than a carton AMR's (1.4 to 0.8), so it keeps the same margin
 CORRIDOR_HALF_WIDTH, SPUR_HALF_WIDTH = 2.0, 1.5  # m: a 4 m main corridor and 3 m spurs to the ports and docks (V8 slide 08)
 
 
 def corridor(network: Network, role: str) -> list:
     """The floor a vehicle type may use: [(lane points, half width)]."""
     ends = {n.id for n in network.nodes.values() if n.kind in ("port", "dock")}
-    return [(list(e.points), SPUR_HALF_WIDTH if {e.a, e.b} & ends else CORRIDOR_HALF_WIDTH)
+    return [(list(e.points), (SPUR_HALF_WIDTH if {e.a, e.b} & ends else CORRIDOR_HALF_WIDTH) + WIDER.get(role, 0.0))
             for e in sorted(network.edges.values(), key=lambda e: e.id) if role in e.roles]
 
 

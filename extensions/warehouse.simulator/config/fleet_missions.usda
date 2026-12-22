@@ -199,6 +199,21 @@ over "World"
                 float xformOp:rotateZ = 180
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
             }
+            def Xform "TROLLEY_DISPATCH"
+            {
+                # truck dock D5 (V8 slides 09 and 27): the scene has no dock door there, so it is a place on the open floor west of the buffer.
+                # Full trolleys arrive here; an empty one leaves from here once the truck has taken the full one.
+                custom token warehouse:portRole = "source_release"
+                custom string warehouse:system = "Trolley dispatch"
+                custom rel warehouse:placementXform = </World/Fleet/Placements/TROLLEY_DISPATCH>
+                custom rel warehouse:spawnTemplate = </World/Fleet/LoadTemplates/EmptyTrolley>
+                custom bool warehouse:allowsNewLoad = true
+                custom rel warehouse:station = </World/Refrence_plane>
+                custom bool warehouse:dockingValidated = false
+                double3 xformOp:translate = (-98.0, -258.2, -0.74)
+                float xformOp:rotateZ = 180
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            }
             def Xform "SORTING_OUT"
             {
                 custom token warehouse:portRole = "source_release"
@@ -301,6 +316,13 @@ over "World"
                 float xformOp:rotateZ = 180
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
             }
+            def Xform "TROLLEY_DISPATCH"
+            {
+                custom bool warehouse:placementValidated = false
+                double3 xformOp:translate = (-98.0, -258.2, -0.74)
+                float xformOp:rotateZ = 180
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            }
             def Xform "SORTING_OUT"
             {
                 custom bool warehouse:placementValidated = false
@@ -374,6 +396,39 @@ over "World"
                     uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
                 }
             }
+            def Xform "EmptyTrolley"
+            {
+                custom token warehouse:templateKind = "empty_trolley"
+                custom token warehouse:role = "trolley"
+                custom bool warehouse:placeholderGeometry = false
+                custom double3 warehouse:sizeMeters = (1.57, 1.88, 1.8)
+                # the same steel cart without its cartons
+                def Xform "Geometry" (prepend references = </World/steel_cart_final/Trolley_Boxes/Trolley_Boxes>)
+                {
+                    double3 xformOp:translate = (0.0285, 0.075, 0)
+                    float3 xformOp:rotateXYZ = (0, 0, 0)
+                    float3 xformOp:scale = (1, 1, 1)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+                    over "Cardbox_B1" (active = false) {}
+                    over "Cardbox_B1_01" (active = false) {}
+                    over "Cardbox_B1_02" (active = false) {}
+                    over "Cardbox_B1_03" (active = false) {}
+                    over "Cardbox_B1_04" (active = false) {}
+                    over "Cardbox_B1_05" (active = false) {}
+                    over "Cardbox_B1_06" (active = false) {}
+                    over "Cardbox_B1_07" (active = false) {}
+                    over "Cardbox_B1_08" (active = false) {}
+                    over "Cardbox_B1_09" (active = false) {}
+                    over "Cardbox_B1_10" (active = false) {}
+                    over "Cardbox_B1_11" (active = false) {}
+                    over "Cardbox_B1_12" (active = false) {}
+                    over "Cardbox_B1_13" (active = false) {}
+                    over "Cardbox_B1_14" (active = false) {}
+                    over "Cardbox_B1_15" (active = false) {}
+                    over "Cardbox_B1_16" (active = false) {}
+                    over "Cardbox_B1_17" (active = false) {}
+                }
+            }
         }
         def Scope "Missions"
         {
@@ -418,6 +473,18 @@ over "World"
                 custom token warehouse:role = "trolley"
                 custom rel warehouse:source = </World/Fleet/Ports/SORTING_OUT>
                 custom rel warehouse:destination = </World/Fleet/Ports/TROLLEY_STAGING>
+            }
+            def Scope "TrolleyToDispatch"
+            {
+                custom token warehouse:role = "trolley"
+                custom rel warehouse:source = </World/Fleet/Ports/TROLLEY_STAGING>
+                custom rel warehouse:destination = </World/Fleet/Ports/TROLLEY_DISPATCH>
+            }
+            def Scope "TrolleyReturn"
+            {
+                custom token warehouse:role = "trolley"
+                custom rel warehouse:source = </World/Fleet/Ports/TROLLEY_DISPATCH>
+                custom rel warehouse:destination = </World/Fleet/Ports/SORTING_OUT>
             }
         }
     }

@@ -75,7 +75,7 @@ def template_rows(stage: Usd.Stage) -> list[tuple[str, str, str, str, str]]:
 
 
 TEMPLATE_TITLES = {"sku_pallet": "SKU pallet", "open_carton": "Open carton", "closed_carton": "Closed carton",
-                   "carried_trolley": "Carried trolley"}
+                   "carried_trolley": "Carried trolley", "empty_trolley": "Empty trolley"}
 
 
 def template_cards(stage: Usd.Stage) -> list[tuple[str, str, str, str]]:

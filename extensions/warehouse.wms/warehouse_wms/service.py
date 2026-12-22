@@ -34,12 +34,15 @@ class Warehouse:
             self.sync.commit(order["code"])  # ConflictError when the customer's cancel came first: the load stays
         return self.ledger.slot_departure(port, load_id, vehicle, epoch)
 
-    def accept_transport(self, code: str, location: str):
+    def transport_departure(self, code: str):
         """A trolley leaves only after the shop has committed every order on it (all or none), so a customer's cancel cannot slip in."""
         transport = next((t for t in self.ledger.transports() if t["id"] == str(code).strip().upper()), None)
-        if transport is not None and transport["kind"] == "trolley" and transport["state"] == "requested":
+        if transport is not None and transport["state"] == "requested" and transport["source"] == "SORTING_OUT":
             for order_code in transport["orderIds"]:
                 self.sync.commit(order_code)  # ConflictError if a cancel came first: the trolley stays requested
+
+    def accept_transport(self, code: str, location: str):
+        self.transport_departure(code)  # already done at the pick-up, unless an operator accepts a trolley no vehicle carried
         return self.ledger.accept_transport(code, location)
 
     def step(self, now: float) -> dict:

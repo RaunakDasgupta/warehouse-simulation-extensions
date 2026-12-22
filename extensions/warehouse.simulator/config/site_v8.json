@@ -73,7 +73,8 @@
      "note": "Stand-in (owner, 2026-12-21): the scene has no Unbox sorter at Z11, so the pallet-processing sorter (Z03) plays it."},
     {"id": "TROLLEY_BUFFER", "zone": "Z14", "anchor": [210, 24], "robotClass": "trolley_amr", "loadClass": "trolley", "roles": ["pickup", "delivery"],
      "capacity": 30, "unit": "trolleys (18 full + 12 empty)", "scenePorts": ["TROLLEY_STAGING"]},
-    {"id": "DOCK_D5", "zone": "D5", "anchor": [210, -8], "robotClass": "trolley_amr", "loadClass": "trolley", "roles": ["delivery", "pickup"]}
+    {"id": "DOCK_D5", "zone": "D5", "anchor": [210, -8], "robotClass": "trolley_amr", "loadClass": "trolley", "roles": ["delivery", "pickup"],
+     "scenePorts": ["TROLLEY_DISPATCH"], "note": "The scene has no dock door here: the port is a place on the open floor, 4.6 m inside the anchor."}
   ],
   "holding": [
     {"id": "H1", "zone": "H1", "anchor": [162, 84], "positions": 3, "robotClass": "carton_amr"},

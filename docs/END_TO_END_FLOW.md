@@ -30,7 +30,9 @@ Unbox carton-to-trolley sorting (slides 3, 125).
 | `BulkToOutbound` | pallet | `ASRS_OUT` → `OUTBOUND_PALLET` | Bulk, one pallet per mission | 7 |
 | `InboundToStingray` | pallet | `INBOUND_OUT` → `STINGRAY_IN` | Replenishment (new stock) | 8 |
 | `AsrsToStingray` | pallet | `ASRS_OUT` → `STINGRAY_IN` | Replenishment (relocated stock) | 8 |
-| `TrolleyToStaging` | trolley | `SORTING_OUT` → `TROLLEY_STAGING` | Prepared trolley | 9 |
+| `TrolleyToStaging` | trolley | `SORTING_OUT` → `TROLLEY_STAGING` | Prepared trolley to the buffer | 9 |
+| `TrolleyToDispatch` | trolley | `TROLLEY_STAGING` → `TROLLEY_DISPATCH` | The same trolley to truck dock D5 | 9 (V8 09) |
+| `TrolleyReturn` | trolley | `TROLLEY_DISPATCH` → `SORTING_OUT` | An empty trolley back to the sorter | V8 09 |
 
 Ports (`/World/Fleet/Ports`, `extensions/warehouse.simulator/config/fleet_missions.usda`): 10 total. Only `AUTOSTORE_OUT`, `ASRS_OUT`,
 `INBOUND_OUT`, `SORTING_OUT` may create a new load (`warehouse:allowsNewLoad`, slide 101). `PACKING_OUT` hands off the existing
@@ -226,8 +228,10 @@ Every journey uses E6 → E7 → E8 → E9 → E10 → E8 → E9 → E11 → E12
 ### Prepared trolley (trolley AMR, slide 9)
 1. WMS commits the order-to-trolley mapping (cancellation closes) → trolley at `SORTING_OUT`.
 2. `TrolleyToStaging`: reserve `TROLLEY_STAGING` → AMR lifts and carries → placement.
-3. **Success:** trolley footprint and clearance applied while loaded; placement and full AMR departure confirmed; trolley waits for
-   an explicit simulated dispatch.
+3. The trolley waits for the simulated dispatch (`dispatchSeconds`) → `TrolleyToDispatch`, the same trolley ID, to dock D5.
+4. The truck takes it (`dispatchSeconds` again) and leaves an empty trolley → `TrolleyReturn` to `SORTING_OUT`.
+5. **Success:** trolley footprint and clearance applied while loaded; placement and full AMR departure confirmed; one trolley in the
+   loop at a time.
 
 ---
 

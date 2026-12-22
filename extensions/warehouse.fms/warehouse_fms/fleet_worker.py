@@ -191,8 +191,8 @@ def validate_test_motion(request):
     return value
 
 
-def vehicle_controllers(module):
-    """A pure module of warehouse.vehicles' controllers/, loaded without its Kit extension package (the worker runs in the ROS Python)."""
+def vehicles_module(module):
+    """A pure module of warehouse.vehicles, loaded without its Kit extension package (the worker runs in the ROS Python)."""
     import importlib
     import types
 
@@ -201,7 +201,11 @@ def vehicle_controllers(module):
         package = types.ModuleType(name)
         package.__path__ = [str(Path(__file__).resolve().parents[2] / "warehouse.vehicles" / "forklift_nav2")]
         sys.modules[name] = package
-    return importlib.import_module(f"{name}.controllers.{module}")
+    return importlib.import_module(f"{name}.{module}")
+
+
+def vehicle_controllers(module):
+    return vehicles_module(f"controllers.{module}")
 
 
 def guided_controller():
@@ -259,6 +263,7 @@ class Navigation:
         self.clients = {action: ActionClient(node, action, name) for action, name in (
             (ComputePathToPose, "compute_path_to_pose"), (FollowPath, "follow_path"))}
         self.active = set()  # Nav2 servers seen ACTIVE; they stay so for the stack's life
+        self.speed_limit = None
 
     def spin(self, seconds):
         import rclpy
@@ -532,6 +537,18 @@ class Navigation:
                 break
         return type(path)(header=path.header, poses=min(found)[3]) if found else path
 
+    def limit_speed(self, loaded):
+        """An AMR's cruise for this leg (V8 slide 16): its loaded speed as a share of the unloaded one, or no limit when empty."""
+        from nav2_msgs.msg import SpeedLimit
+
+        if self.speed_limit is None:
+            self.speed_limit = self.node.create_publisher(SpeedLimit, "speed_limit", 10)
+        self.wait(self.speed_limit.get_subscription_count, DISCOVERY_SECONDS, "controller_server speed_limit")
+        baseline = vehicles_module("baseline")
+        role = VEHICLE_ROLES[self.ns.upper()]
+        share = baseline.values()[f"motion.{baseline.robot_class(role)}.speed_loaded"] / baseline.motion(role)["speed"]
+        self.speed_limit.publish(SpeedLimit(percentage=True, speed_limit=100.0 * share if loaded else 0.0))
+
     def authored(self, route, goal):
         """Follow the FMS's authored route instead of asking Nav2 to plan one. Same checks as a planned path."""
         from geometry_msgs.msg import PoseStamped
@@ -751,6 +768,8 @@ def mission(nav, goals, commands, emit, routes=None, guided=False, test=False):
             path, points = nav.authored(routes[index], goal) if routes else nav.plan(goal)
             if offer(points):
                 break
+        if not test:
+            nav.limit_speed(loaded=index == 1)
         nav.follow(path, goal, None if routes else offer)
         commands.check()
         emit(event="arrived", index=index)
