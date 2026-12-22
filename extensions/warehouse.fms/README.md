@@ -50,11 +50,14 @@ request; opening this window does not consume WMS orders.
    does not spawn a load, move a belt, or complete an order by reaching a pose.
 4. Each grant reserves the full swept corridor (0.5 m grid, loaded radius plus
    0.6 m tracking allowance, conservatively rounded) and capacity-one zones
-   it crosses. Overlapping paths and occupied junctions wait upstream; blocked
+   it crosses. With obstacle detection on, the path is granted stretch by stretch: the vehicle holds about 25 m
+   ahead of itself, gets the next stretch while it drives and gives the floor behind it back. It waits only outside
+   junctions and port approaches. A stretch is granted only if everyone can still finish the job and drive home
+   afterwards, one after another (`stretches.py`). Without detection the whole path is granted at once.
+   Overlapping paths and occupied junctions wait upstream; blocked
    offers request up to three new Nav2 plans with backoff. **Replan** requests
    another before movement. Local collision checks remain enabled. This policy
-   can wait indefinitely for a parked vehicle to move; it is not deadlock-free
-   or a global route optimizer. A worker waits up to 15 minutes per path offer.
+   can wait indefinitely for a parked vehicle to move that cannot step aside; it is not a global route optimizer. A worker waits up to 15 minutes per path offer.
 5. **Cancel** addresses the selected job only. An unexpected exit, lost live
    telemetry, an uncertain goal, or a fault during movement interlocks the
    fleet rather than freeing the corridor. Stop the timeline, verify every
@@ -128,11 +131,11 @@ set, or the FMS shows "The warehouse ledger is not set up"):
   dock D5 under the same ID, waits there again, and an empty trolley returns to the sorter. One trolley is in the loop at a time.
 - Simulated dispatch: `exts."warehouse.fms".dispatchSeconds` (default 10) simulated seconds after its receipt, a load leaves `SHIPPING_IN`,
   `OUTBOUND_PALLET` or `OUTBOUND_PALLET_2` under the pseudo-vehicle `DISPATCH`. The slot is then free and the load's object is taken out of the scene.
-- A vehicle with no job that sits in another vehicle's waiting path is asked to step aside after 8 s (a one-goal job to a free place on the
+- A vehicle with no job that sits in another vehicle's waiting path is asked to clear it after 8 s: it goes home when its way there is free, else it steps aside (a one-goal job to a free place on the
   Nav2 map, one vehicle at a time, 60 s cooldown) as long as its own stack is running.
-- Two waiting vehicles that each stand on the other's path: after 8 s one gives its job back and steps aside as soon as it is idle
+- Standing vehicles that wait for each other in a circle, two or more: after 8 s one gives its job back and steps aside as soon as it is idle
   (its load is held from dispatch for at least 15 s and until the vehicle it gave way for has its grant, at most 60 s). It is the one whose turn
-  comes later, unless that one already carries its load; then the other gives way.
+  comes last among those without a load and without a grant. If there is none, the FMS reports the deadlock and the operator decides.
 - Pause, Stop, RecoveryHold, an unticked box, or a stopped timeline hold all of it. The manual buttons keep working as overrides.
 
 ## PPT route preflight (read-only, inside Kit)

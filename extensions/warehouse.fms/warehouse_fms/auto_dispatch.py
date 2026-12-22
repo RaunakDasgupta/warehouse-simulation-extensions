@@ -6,6 +6,7 @@ import math
 from dataclasses import dataclass
 
 PACK_SECONDS = 6.0
+OVERFLOW_POINTS, STARVED_POINTS = 4.0, 2.0  # priority points; less than the most a long wait can add (Policy.aging_cap)
 DISPATCH_SECONDS = 10.0  # how long a received load stands at its port before the truck takes it
 DISPATCH = "DISPATCH"  # the slot ledger's name for the truck, like PACKING_STATION
 PACKING_STATION = "PACKING"  # the slot ledger's name for the emulated packing step (it is not a vehicle)
@@ -46,6 +47,18 @@ def trolley_turn(transports) -> str | None:
 def in_buffer_or_dock(transport) -> bool:
     """A full trolley set down where it only waits: its journey is not over."""
     return transport.get("kind") == "trolley" and transport.get("state") == "accepted" and transport.get("destination") in TROLLEY_STOPS
+
+
+def urgency(source, destination, slots):
+    """(points, why) a request gains now for what it does to the packing step (V8 slide 15: threatened overflow, station starvation).
+    An order's dispatch cutoff is not ranked: the shop's orders carry none. Waiting time counts through the scheduler's aging."""
+    state = {row.get("port"): row.get("state") for row in slots or []}
+    put, out = state.get("PACKING_IN"), state.get("PACKING_OUT")
+    if source == "PACKING_OUT" and put == "occupied" and out == "occupied":
+        return OVERFLOW_POINTS, "packing is full on both sides"
+    if destination == "PACKING_IN" and put == "empty" and out == "empty":
+        return STARVED_POINTS, "packing has nothing to pack"
+    return 0.0, ""
 
 
 def plan_actions(loads, slots, busy, now: float, timers: dict, transports=(),

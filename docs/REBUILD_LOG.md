@@ -184,3 +184,31 @@ Known limits: the real PhysX ray cast has not run yet, as the Mac has only a sta
 seen. A box in the middle of a 4 m lane leaves no room to pass, so the AMR waits until it is gone; another approved route is RB.9. The Collision
 Monitor serves the AMRs only; the pallet AGVs do not run Nav2. Its package still has to be installed on the workstation (`WINDOWS_TEST.md`).
 Open: that installation; the Isaac check (`WINDOWS_TEST.md`, level 5).
+
+## RB.7 Mixed-fleet coordination: all types together (2026-12-22, code done; Isaac run open)
+| Area | Before | Now |
+|---|---|---|
+| Grants (arch 100, 107; TR-06 to TR-10) | A vehicle got its whole route or waited; one vehicle drove alone 68% of a three-vehicle run | Stretch by stretch (`stretches.py`): about 25 m ahead, extended while it drives, so a vehicle follows another one. It waits only outside junctions and port approaches. AGVs (`guided.py`, `fleet_worker.py`) and AMRs stop at the ungranted boundary with the means they stop for an obstacle; without obstacle detection the whole route is granted as before |
+| Preventing gridlock (V8 15, arch 32, 100) | A route was granted when it was free | A stretch is granted only if afterwards everyone can still finish the whole job and drive home, one after another, while the others stand still. The remaining legs come from the lanes (`_onward`) |
+| Circular waits | Two waiting vehicles on each other's path | A wait-for graph with circles of any length (`wait_graph.py`). One without load and grant hands its job back; if there is none, the operator is told once and nothing is released |
+| Clearing the way | A free place nearby | Home, when its way there is free; else a place clear of everything the others still have to drive, not only of their current leg |
+| Ranking (V8 15) | Priority, waiting time, straight-line distance | Also: packing full on both sides (drain it first, +4) and packing empty (feed it, +2), judged at assignment; distance over the vehicle's own lanes; no permitted route = not eligible |
+| Decision history (TR-24, arch 25) | Job and route events only | Every assignment, grant, wait (each reason once), stop, release, hand-back and deadlock as `fms_...` in the load's ledger journey; kept while the ledger is away |
+
+Gazebo, test speeds, each on fresh state:
+
+| Run | Whole routes (before) | Stretches (now) |
+|---|---|---|
+| One of each type: a carton order, a pallet order, a trolley loop | 1,274 s; two or more driving 31% of the time | 851 s; 67% |
+| All five vehicles: three carton orders, two pallet orders, a trolley loop | not run | 1,529 s; 73%; all orders delivered, all home |
+
+In both new runs: no contact (smallest gap between two bodies 3.9 m, while parked at the docks), no interlock, never two loads at one place, no repeated
+ledger step, ledger check clean, no deadlock. In a traffic model with random jobs on the same lanes (no ROS) the new grants did about 67 jobs an hour
+against 41, and no seed locked up. Tests: fms 302 (ROS), vehicles 161 (+6 Windows-only), simulator 221, stations 20, wms 49; Kit load test 0 failures.
+
+Three earlier five- and three-vehicle runs were stopped and led to changes: a vehicle stepped aside onto another one's later route; one at its goal
+was counted with more floor than it holds there; and the only free place for the trolley AMR lay behind the vehicle it had to clear the way for.
+
+Known limits: orders carry no dispatch cutoff, so cutoff urgency is not ranked (waiting time is). Payload weight is not checked, only the vehicle type.
+Energy is the 30% floor until RB.8. A lane is two-way, so a vehicle still waits at a port while others use its only way out (AGV_01 waited minutes at
+the ASRS); alternative routes are RB.9. A vehicle that cleared the way may drive home and be asked again. Open: the Isaac run (`WINDOWS_TEST.md`, level 5).

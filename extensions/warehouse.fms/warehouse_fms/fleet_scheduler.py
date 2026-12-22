@@ -98,8 +98,10 @@ def ineligible_reason(vehicle: VehicleState, request: Request, policy: Policy) -
     return None
 
 
-def plan_assignments(requests, vehicles, now: float, policy: Policy, distance) -> Plan:
-    """Serve requests in priority order; each takes the nearest eligible vehicle and a vehicle takes one job."""
+def plan_assignments(requests, vehicles, now: float, policy: Policy, distance, travel=None) -> Plan:
+    """Serve requests in priority order; each takes the nearest eligible vehicle and a vehicle takes one job. `travel(vehicle, request)`,
+    where given, is the drive to the source in metres, and raises ValueError when the vehicle has no permitted route."""
+    travel = travel or (lambda vehicle, request: distance(vehicle.xy, request.source_xy))
     plan, taken = Plan(), set()
     for request in order_requests(requests, now, policy):
         candidates, reasons = [], []
@@ -108,11 +110,17 @@ def plan_assignments(requests, vehicles, now: float, policy: Policy, distance) -
                 reasons.append(f"{vehicle.id} was assigned to a higher-priority request")
                 continue
             reason = ineligible_reason(vehicle, request, policy)
-            (reasons if reason else candidates).append(reason or vehicle)
+            if reason is None:
+                try:
+                    candidates.append((travel(vehicle, request), vehicle.id))
+                    continue
+                except ValueError as error:
+                    reason = f"{vehicle.id}: {error}"
+            reasons.append(reason)
         if candidates:
-            best = min(candidates, key=lambda v: distance(v.xy, request.source_xy))
-            taken.add(best.id)
-            plan.assignments.append(Assignment(request, best.id))
+            best = min(candidates, key=lambda c: c[0])[1]
+            taken.add(best)
+            plan.assignments.append(Assignment(request, best))
         else:
             plan.waiting.append(request)
             plan.notes[request.id] = "; ".join(reasons) or "no vehicles"

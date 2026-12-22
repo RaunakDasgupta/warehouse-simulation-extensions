@@ -117,6 +117,11 @@ class GuidedController:
         """The points still to drive in the current direction (up to the next cusp)."""
         return self.pieces[self.current].points[self.index or 0:]
 
+    def left(self):
+        """Metres still to drive to the end of the whole path."""
+        piece = self.pieces[self.current]
+        return self.total - piece.offset - piece.s[self.index or 0]
+
     def _nearest(self, piece, x, y):
         if self.index is None:  # first look: the whole piece
             candidates = range(len(piece.points))

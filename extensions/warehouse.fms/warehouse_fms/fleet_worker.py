@@ -37,6 +37,7 @@ MOTION_ACTIONS = {"follow_path"}  # the actions whose goal moves the vehicle
 XY_TOLERANCE, YAW_TOLERANCE = 0.25, 0.35
 LINE_UP_METRES, SHORT_PIECE_METRES = 3.0, 2.0  # forklifts back straight out of a port and line up 3 m before the next one
 RUN_IN_METRES = (6.0, 5.0, 7.0, 4.0, 8.0)  # straight run into a port, best first: a forklift needs about three look-aheads to settle
+START_ROOM = 0.5  # m that must have been granted ahead before an AMR starts again
 CUSP_REPLANS = 5  # per leg: before a short piece, or after a stall, the rest is planned again from where the vehicle really is
 LONG_PIECE_METRES = 8.0  # a piece this long absorbs the error made at a cusp without a replan
 STUB_METRES = 0.5  # shorter pieces are the planner overshooting a pose by one step and coming back; they are not driven
@@ -52,6 +53,7 @@ class Commands:
         # A long-lived worker serves many jobs, so a cancel belongs to the job whose plan it follows, not to the process.
         self.plan_seq = self.job_seq = 0
         self.cancelled_seq = -1
+        self.offers, self.granted, self.extended = 0, {}, {}  # paths offered in this job, the last grant, and its newest extension
         self.scan = None  # the newest obstacle scan; not a command, so it never waits in the queue
 
     def stop(self, reason):
@@ -64,10 +66,13 @@ class Commands:
                 for line in stream:
                     command = json.loads(line)
                     if not isinstance(command, dict) or command.get("command") not in (
-                            "plan", "grant", "replan", "cancel", "scan"):
+                            "plan", "grant", "replan", "cancel", "scan", "extend"):
                         raise ValueError("invalid worker command")
                     if command["command"] == "scan":
                         self.scan = command
+                        continue
+                    if command["command"] == "extend":
+                        self.extended = command
                         continue
                     if command["command"] == "cancel":
                         self.cancelled_seq = self.plan_seq
@@ -83,6 +88,12 @@ class Commands:
 
     def begin_job(self, request):
         self.job_seq = request.get("_seq", self.plan_seq)
+        self.offers, self.granted, self.extended = 0, {}, {}
+
+    def short(self):
+        """Metres before the end of the path where the vehicle has to stand for now: the FMS grants a route stretch by stretch (TR-06)."""
+        newest = self.extended if self.extended.get("path") == self.offers else self.granted
+        return float(newest.get("short", 0.0))
 
     def check(self, *, allow_pending=False):
         if self.stopped.is_set():
@@ -218,6 +229,11 @@ def vehicle_controllers(module):
 
 def guided_controller():
     return vehicle_controllers("guided")
+
+
+def boundary_room(controller, short, obstacle=None):
+    """room() for drive_guided: up to the ungranted boundary, or to an obstacle before it."""
+    return lambda points, pose: min(controller.left() - short() if short() else math.inf, obstacle(points, pose) if obstacle else math.inf)
 
 
 def drive_guided(controller, read_pose, publish, now, check, spin, wall=time.monotonic, pose_timeout=CALL_SECONDS, on_stop=None,
@@ -708,7 +724,7 @@ class Navigation:
 
         print(f"guided {sum(piece_lengths(points)):.1f} m, {'loaded' if loaded else 'empty'}", file=sys.stderr, flush=True)
         drive_guided(controller, read_pose, publish, lambda: clock.now().nanoseconds * 1e-9, self.commands.check,
-                     lambda: self.spin(0.02), on_stop=on_stop, room=watch and (lambda ahead, pose: self.room(watch, ahead, pose)))
+                     lambda: self.spin(0.02), on_stop=on_stop, room=watch and boundary_room(controller, self.commands.short, lambda ahead, pose: self.room(watch, ahead, pose)))
         measured = self.wait(self.standstill(), DISCOVERY_SECONDS, "post-result standstill")
         q = goal["orientation"]
         if not near_pose(measured, (*goal["position"], 2 * math.atan2(q[2], q[3])), XY_TOLERANCE, YAW_TOLERANCE):
@@ -725,6 +741,9 @@ class Navigation:
             self.commands.check()
             self.spin(0.1)
             if self.room(watch, xy(rest)) > 0.0:
+                if 0.0 < self.commands.short() > sum(piece_lengths(xy(rest))) - START_ROOM:
+                    retry = self.now() + watch.limits.blocked_timeout  # it waits for its next stretch, not for an obstacle
+                    continue
                 if not asked or around([list(p) for p in xy(rest)]):  # after a refused way round the FMS waits for a path to grant
                     return rest
             elif around and self.now() >= retry:
@@ -780,6 +799,9 @@ class Navigation:
             print(f"drive {sum(piece_lengths(xy(request.path))):.1f} m ({ax:.1f}, {ay:.1f}) -> ({bx:.1f}, {by:.1f}), "
                   f"{len(pieces) - 1} more after it, {replans} replans left", file=sys.stderr, flush=True)
             overrun, piece, passed = overrun_watch(self.pose, sum(piece_lengths(xy(request.path)))), xy(request.path), 0
+            behind = [0.0]  # metres of the whole path driven at each point of it
+            for a, b in zip(xy(path), xy(path)[1:]):
+                behind.append(behind[-1] + math.dist(a, b))
 
             def look():
                 nonlocal passed
@@ -791,6 +813,10 @@ class Navigation:
                 room = self.room(watch, piece[passed:], at)
                 if room <= 0.0:
                     raise Blocked(watch.blocked)
+                if short := self.commands.short():
+                    room = min(room, behind[-1] - behind[first + passed] - short)
+                    if room <= 0.0:
+                        raise Blocked("its next stretch")
                 self.slow(room < watch.limits.slowdown_distance - watch.limits.stop_distance, watch.limits.slowdown_speed)
 
             try:
@@ -878,8 +904,11 @@ def mission(nav, goals, commands, emit, routes=None, guided=False, test=False, w
         def offer(points):
             commands.check()
             offered_at = time.monotonic()
+            commands.offers += 1
             emit(event="path", index=index, points=points)
-            return commands.receive(("grant", "replan"), GRANT_TIMEOUT, offered_at=offered_at, spin=nav.spin)["command"] == "grant"
+            answer = commands.receive(("grant", "replan"), GRANT_TIMEOUT, offered_at=offered_at, spin=nav.spin)
+            commands.granted = answer
+            return answer["command"] == "grant"
 
         if guided:  # a pallet AGV drives its leg exactly as the FMS laid it out (RB.4); index 1 carries the load
             guided_leg(nav, f"{commands.job_seq}-{index}", emit, offer, [tuple(p) for p in routes[index]], goal, index == 1, test, watch)

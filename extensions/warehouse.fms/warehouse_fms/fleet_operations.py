@@ -5,14 +5,13 @@ import math
 from queue import Empty
 import time
 
-from .authored_route import direction_pieces
-from .fleet_traffic import TRACKING_MARGIN, DirectionConflict, FleetTraffic, corridor, leaves, started_in
+from . import stretches
+from .fleet_traffic import CREEP_MARGIN, TRACKING_MARGIN, DirectionConflict, FleetTraffic, corridor, leaves, started_in
 
 # The worker refuses a grant whose path starts further than this from the robot (fleet_worker XY_TOLERANCE), and that refusal
 # interlocks the fleet. A waiting vehicle that slid further (parked Carters slide, dry runs 11, 12 and after WS.5) is planned again.
 GRANT_START_TOLERANCE = 0.25
 TRIM_METRES = 3.0  # how far a vehicle drives between cutting its grant down to what lies ahead
-TRIM_WINDOW = 400  # path points searched ahead of the last position for the vehicle's progress (Nav2 paths: about 5 cm apart)
 
 
 @dataclass
@@ -26,9 +25,10 @@ class Movement:
     state: str = "Planning"
     detail: str = ""
     points: list | None = None
-    proposal: tuple | None = None
+    proposal: tuple | None = None  # the cells and junctions it asks for and does not have: the whole path, or its next stretch
     granted: list | None = None  # the path the current grant was given for; a path planned again on the way replaces `points` first
     passed: int = 0  # how far along `granted` the vehicle has come (an index, never back)
+    seen_at: tuple | None = None  # where the vehicle was at the last poll
     trimmed_at: tuple | None = None  # where the grant was last cut down to what lies ahead
     released: bool = False
     placed: bool = False  # the ledger accepted the placement at the destination
@@ -37,6 +37,12 @@ class Movement:
     since: float = 0  # when this leg was asked for: the longest wait is served first
     command: dict | None = None  # the vehicle command's last lifecycle report (id, kind, state, reason, final), pallet AGVs
     transfer: object = None  # transfers.JobTransfer, the slide 14 handshake; None for a movement without a load
+    stretch: object = None  # stretches.Stretch: the path in slices, while the vehicle gets it stretch by stretch
+    yields: set = dataclass_field(default_factory=set)  # vehicles it lets through first, because its next stretch would lead into a deadlock
+    until: int = 0  # slices of it granted so far
+    offers: int = 0  # paths the worker has offered for this job; an extension names the one it is for
+    blocked_by: str | None = None  # what the vehicle stands still for on its granted path (its obstacle watch)
+    waits_for: set = dataclass_field(default_factory=set)  # the reasons to wait recorded since its last grant to start
     trail: list = dataclass_field(default_factory=list)  # the worker's last "drive ..." lines: which piece, how far, replans left
 
 
@@ -57,6 +63,11 @@ class FleetOperations:
         self.traffic = FleetTraffic()
         self.jobs = {}
         self.workers = {}  # vehicle -> its long-lived worker (idle between jobs)
+        self.onward = None  # (vehicle, places) -> the lanes from places[0] through the others and home, as tuples of points
+        self.tours, self.tours_for, self.radii = {}, None, {}  # those lanes as Stretches, and the junctions they were made with
+        self.needs = {}  # vehicle -> the vehicles it waits for, at this poll
+        self.keep_clear = ()  # [(points, half width)]: the ports' approaches, where nobody waits for a grant (TR-13)
+        self.record = None  # record(job, event, **detail): the decision history (TR-24)
         self.detection = False  # vehicles watch for obstacles (warehouse.vehicles obstacleDetection)
         self.sensing = set()  # the vehicles that get an obstacle scan now
 
@@ -125,6 +136,7 @@ class FleetOperations:
             worker.close()
             raise
         job = self.jobs[vehicle] = Movement(vehicle, load, plan, radius, worker, since=self.clock())
+        self.note(job, "assigned", route=str(plan.get("route", "")).rsplit("/", 1)[-1])
         return job
 
     def release_source(self, vehicle):
@@ -138,7 +150,7 @@ class FleetOperations:
         if not j or j.state != "Waiting":
             raise ValueError("Replanning is available only before a path is granted")
         j.worker.send("replan")
-        j.points = j.proposal = None
+        j.points = j.proposal = j.stretch = None
         j.state, j.detail = "Planning", "Requested a new path from the robot"
         j.attempts += 1
 
@@ -157,6 +169,11 @@ class FleetOperations:
                 message += f"; cancel not confirmed: {exc}"
         j.state, j.detail = "Interlocked", message
         self.tell(j, message, "error")
+        self.note(j, "interlocked", reason=message)
+
+    def note(self, j, event, **detail):
+        if self.record is not None:
+            self.record(j, event, **detail)
 
     def tell(self, j, text, level=None):
         if self.report is not None:
@@ -170,6 +187,7 @@ class FleetOperations:
         if not j or j.worker or j.state != "Interlocked":
             raise ValueError("Wait for the worker to exit before clearing an inspected fault")
         self.traffic.release(vehicle)
+        self.note(j, "released", reason="operator cleared the interlock")
         j.state, j.detail = "Cleared", "Operator verified Nav2 idle and physical standstill"
 
     def _event(self, j, e, field, zones):
@@ -180,6 +198,8 @@ class FleetOperations:
         if kind in ("blocked", "clear"):  # the vehicle's own obstacle watch (TR-16); its grant and its job stay as they are
             if j.state == "Moving":
                 j.detail = self._following(j)
+                j.blocked_by = e.get("by") if kind == "blocked" else None
+                self.note(j, "stopped", by=j.blocked_by) if j.blocked_by else self.note(j, "resumed")
                 if kind == "blocked":
                     j.detail = f"Stopped for {e.get('by')}; drives on when the way is clear"
                     self.tell(j, j.detail, "warning")
@@ -220,9 +240,13 @@ class FleetOperations:
             points = e["points"]
             if math.dist(points[-1], j.plan["goals"][j.index]["position"][:2]) > 0.3:
                 raise ValueError("Planner endpoint does not match the commissioned port")
-            j.points, j.state = points, "Waiting"
+            j.points, j.state, j.stretch, j.offers = points, "Waiting", None, j.offers + 1
             try:
-                j.proposal = self.traffic.proposal(points, j.radius, zones)
+                if self.detection:  # it stops at an ungranted boundary with the same means as for an obstacle
+                    j.stretch, j.until = stretches.Stretch(points, j.radius, zones, self.keep_clear), 0
+                    j.proposal = j.stretch.span(0, j.stretch.count)
+                else:
+                    j.proposal = self.traffic.proposal(points, j.radius, zones)
             except DirectionConflict as error:
                 j.proposal, j.detail = None, str(error)
             j.retry_at = self.clock() + 10 * min(6, j.attempts+1)
@@ -230,9 +254,10 @@ class FleetOperations:
             if not field or math.dist(field[j.vehicle][0], j.plan["goals"][j.index]["position"][:2]) > 0.35:
                 raise ValueError("Nav2 arrival disagrees with the live PhysX chassis position")
             self.traffic.release(j.vehicle)
+            self.note(j, "released", reason="arrived", leg=j.index)
             j.index += 1
-            j.attempts, j.since = 0, self.clock()
-            j.points = j.proposal = None
+            j.attempts, j.since, j.blocked_by, j.waits_for = 0, self.clock(), None, set()
+            j.points = j.proposal = j.stretch = None
             more = j.index < len(j.plan["goals"])  # a one-goal job (a vehicle stepping aside) ends at its only goal
             j.state = "Planning" if more else "At destination"
             j.detail = "Confirm source handoff before departure" if more else "Navigation only"
@@ -245,20 +270,30 @@ class FleetOperations:
     def _following(j):
         return "Following granted path to " + ("source" if j.index == 0 else "destination")
 
+    @staticmethod
+    def _progress(j, xy):
+        """How far along its granted path the vehicle has come, on every poll: the nearest point ahead, no further ahead than it drove since
+        the last poll and a little more. A path that comes back alongside itself has closer points before and after (e2e-23, soak 2026-12-22)."""
+        reach = math.dist(xy, j.seen_at or xy) * 1.5 + 1.0
+        j.seen_at, best, along = xy, (math.dist(j.granted[j.passed], xy), j.passed), 0.0
+        for i in range(j.passed + 1, len(j.granted)):
+            along += math.dist(j.granted[i - 1], j.granted[i])
+            if along > reach:
+                break
+            best = min(best, (math.dist(j.granted[i], xy), i))
+        j.passed = best[1]
+
     def _trim(self, j, field, zones):
         """Give back the corridor the vehicle has already driven: every TRIM_METRES its grant is cut down to the cells of the granted path
         still ahead plus its own body, and the zones those touch. A grant only shrinks. A whole trip used to stay reserved until arrival
         (Mac fleet runs 2026-12-17: 604 vehicle-seconds of 584 s spent waiting for another vehicle's corridor)."""
         xy = field[j.vehicle][0]
-        if j.trimmed_at is not None and math.dist(xy, j.trimmed_at) < TRIM_METRES:
+        if j.trimmed_at is not None and math.dist(xy, j.trimmed_at) < (stretches.STOP_SHORT if j.stretch else TRIM_METRES):
             return
-        # forward only, and not past the next cusp: a path that comes back alongside itself has closer points after it (e2e-23)
-        cusp = j.passed + direction_pieces(j.granted[j.passed:])[0][1]
-        window = j.granted[j.passed:min(j.passed + TRIM_WINDOW, cusp + 1)]
-        j.passed += min(range(len(window)), key=lambda i: math.dist(window[i], xy))
         j.trimmed_at = xy
         try:
-            ahead, touched = self.traffic.proposal(j.granted[j.passed:], j.radius, zones)
+            ahead, touched = (j.stretch.span(j.stretch.slice_of(j.passed), j.until) if j.stretch
+                              else self.traffic.proposal(j.granted[j.passed:], j.radius, zones))
         except (DirectionConflict, ValueError):
             return  # keep the grant as it is
         granted, held = self.traffic.grants[j.vehicle]
@@ -270,23 +305,175 @@ class FleetOperations:
         cells, touched = j.proposal
         return self.traffic.standing_on(j.vehicle, cells, field, [z for z in zones if z.name in touched], j.points)
 
+    def waits(self, field, zones):
+        """{vehicle: the vehicles it cannot drive on without}: whoever stands in, or holds, the path it waits for, and what it stopped for
+        on its way. That another one has waited longer is only an order, never a reason of its own."""
+        found = {}
+        for j in self.active:
+            if j.vehicle not in field:
+                continue
+            others = set()
+            if j.proposal and j.state in ("Waiting", "Moving"):
+                others = set(self._in_the_way(j, field, zones)) | {
+                    v for v, grant in self.traffic.grants.items() if v != j.vehicle and self.traffic.conflict(j.proposal, grant)}
+            if j.state == "Moving" and j.blocked_by in field:
+                others.add(j.blocked_by)
+            if others:
+                found[j.vehicle] = others
+        return found
+
     def _turns(self, field, zones):
         """The order in which jobs get their path: first those already on their way, then the longest wait. A vehicle standing in another
         one's way goes just before it. So a job only ever waits for one earlier in this order, and they cannot wait for each other."""
         active, order = {j.vehicle: j for j in self.active}, {}
+        waits = self.waits(field, zones) if field and self.detection else {}
+        self.needs = {v: waits.get(v, set()) | j.yields for v, j in active.items()}
 
         def add(j, asked=()):
             if j.vehicle in order or j.vehicle in asked:
                 return
-            if j.state == "Waiting" and j.proposal and field and j.vehicle in field:
-                for other in self._in_the_way(j, field, zones):
+            if j.state in ("Waiting", "Moving") and j.proposal and field and j.vehicle in field:
+                for other in sorted(self.needs[j.vehicle] if j.stretch else self._in_the_way(j, field, zones)):
                     if other in active:
                         add(active[other], (*asked, j.vehicle))
             order[j.vehicle] = j
 
-        for j in sorted(active.values(), key=lambda job: (job.vehicle not in self.traffic.grants, job.since)):
+        # with whole-route grants the ones on their way come first; stretch by stretch everyone is on the way, so the longest wait does
+        for j in sorted(active.values(), key=lambda job: (not self.detection and job.vehicle not in self.traffic.grants, job.since)):
             add(j)
         return list(order.values())
+
+    @staticmethod
+    def standing(j):
+        """It cannot drive any further: no path granted yet, stopped for something in its way, or (nearly) at the end of its last stretch."""
+        return j.state == "Waiting" or j.state == "Moving" and bool(
+            j.blocked_by or j.stretch and j.stretch.ends[j.until - 1] - j.stretch.travelled[j.passed] < stretches.SLICE)
+
+    def gives_back(self, j):
+        """It is still on its way to a source and has no grant, so its job can go back to the dispatcher."""
+        return j.state == "Waiting" and j.index == 0 and j.vehicle not in self.traffic.grants
+
+    def standstill(self, field, zones):
+        """`waits` of the vehicles that cannot drive on, and whom they let through first: one of those may itself be what the others wait
+        for (soak and run e2e_five, 2026-12-22). A circle of these is broken by a vehicle that gives its job back."""
+        waits = self.waits(field, zones)
+        return {j.vehicle: waits.get(j.vehicle, set()) | j.yields
+                for j in self.active if j.vehicle in field and self.standing(j)}
+
+    def _waits_for(self, vehicle, other):
+        """Whether `vehicle` waits for `other`, directly or through others: then `other` does not queue behind it."""
+        seen, todo = set(), [vehicle]
+        while todo:
+            for v in self.needs.get(todo.pop(), ()):
+                if v == other:
+                    return True
+                if v not in seen:
+                    seen.add(v)
+                    todo.append(v)
+        return False
+
+    def _onward(self, vehicle, places, zones):
+        """The lanes from places[0] through the others and home, as a tour's [(Stretch, 0)]; empty when nobody knows them."""
+        if self.tours_for is not zones:
+            self.tours, self.tours_for = {}, zones
+        size, result = self.radii[vehicle], []
+        for points in self.onward(vehicle, places) if self.onward else ():
+            if (points, size) not in self.tours:
+                try:
+                    self.tours[points, size] = stretches.Stretch(points, size, zones)
+                except DirectionConflict:
+                    self.tours[points, size] = None
+            if self.tours[points, size]:
+                result.append((self.tours[points, size], 0))
+        return tuple(result)
+
+    def _standing(self, vehicle, field, zones, whole=False):
+        """Where the vehicle waits once it has driven all it was granted, and what it still has to drive then (stretches.Standing). `whole`: with
+        the job of one that is not on its way yet."""
+        (xy, size), j = field[vehicle], next((k for k in self.active if k.vehicle == vehicle), None)
+        goals = [tuple(goal["position"][:2]) for goal in j.plan["goals"][j.index:]] if j else []
+        if j and j.stretch and j.until and j.state == "Moving":
+            return j.stretch.standing(j.until, self._onward(vehicle, goals, zones))
+        grant = self.traffic.grants.get(vehicle)
+        if j and j.index == 0 and not grant and not whole:
+            goals = []  # not on its way yet: it may still hand the job back, so it counts as going home
+        tour = ((j.stretch, 0), *self._onward(vehicle, goals, zones)) if goals and j.stretch else self._onward(vehicle, [tuple(xy), *goals], zones)
+        if grant:
+            return stretches.Standing(tour, xy, *grant)
+        return stretches.Standing(tour, xy, corridor([xy], size + CREEP_MARGIN), {z.name for z in zones if z.intersects(xy, xy, size)}, size)
+
+    def way_home_past(self, vehicle, other, field, zones):
+        """Whether the vehicle can drive home while the other one waits where its grant ends."""
+        self.radii = {v: size for v, (_, size) in field.items()}
+        return self.onward is not None and not self._standing(vehicle, field, zones).needs(self._standing(other, field, zones))
+
+    def clear_of_all(self, vehicle, field, zones):
+        """(x, y) -> whether the vehicle, parked there, is in nobody's way: not on what the others still have to drive of their jobs, nor on
+        their way home."""
+        self.radii = {v: size for v, (_, size) in field.items()}
+        size = field[vehicle][1]
+        others = [self._standing(j.vehicle, field, zones, whole=True) for j in self.active if j.vehicle != vehicle and j.vehicle in field]
+
+        def clear(x, y):
+            there = stretches.Standing((), (x, y), corridor([(x, y)], size + CREEP_MARGIN),
+                                       {z.name for z in zones if z.intersects((x, y), (x, y), size)}, size)
+            return not any(other.needs(there) for other in others)
+
+        return clear
+
+    def _next_stretch(self, j, field, zones, ahead):
+        """Grant the vehicle as much of the next HORIZON as is free and leads into no deadlock. Returns why it did not get all of it."""
+        path = j.stretch
+        done = path.slice_of(j.passed) if j.state == "Moving" else 0
+        reach = done + math.ceil(stretches.HORIZON / stretches.SLICE)
+        gain = 1 if j.until == 0 else math.ceil(stretches.MIN_GAIN / stretches.SLICE)
+        j.proposal = None
+        if j.until >= min(reach, path.count):
+            return ""
+        want = next(h for h in path.holds if h >= min(max(reach, j.until + gain), path.count))
+        free, reason = path.blocked(j.until, want, j.vehicle, field, zones, self.traffic, [
+            (k.vehicle, k.proposal) for k in ahead if not self._waits_for(k.vehicle, j.vehicle)])
+        j.yields = set()
+        self.radii = {v: size for v, (_, size) in field.items()}
+        places, already, known, onward = {}, None, {}, ()
+        for hold in reversed(path.holds):
+            if hold > free or hold < min(j.until + gain, path.count):
+                continue
+            if len(field) > 1:
+                if already is None:
+                    places = {v: self._standing(v, field, zones) for v in field
+                              if self.onward or any(k.vehicle == v and k.stretch for k in self.active)}
+                    onward = self._onward(j.vehicle, [tuple(goal["position"][:2]) for goal in j.plan["goals"][j.index:]], zones)
+                    already = stretches.stuck(places, known)
+                worse = stretches.stuck({**places, j.vehicle: path.standing(hold, onward)}, known, j.vehicle) - already
+                if worse:
+                    j.yields = (worse | already) - {j.vehicle}
+                    reason = f"Waiting for {', '.join(sorted(j.yields))} to come through first"
+                    continue
+            cells, touched = path.span(j.until, hold)
+            old, held = self.traffic.grants.get(j.vehicle, (set(), set())) if j.until else (set(), set())
+            self.traffic.grants[j.vehicle] = old | cells, held | touched
+            j.until, j.yields = hold, set()
+            self.note(j, "granted", leg=j.index, junctions=sorted(touched), metres=round(path.ends[hold - 1], 1), of=round(path.length, 1))
+            break
+        if j.until < want:
+            j.proposal = path.span(j.until, want)
+            return reason or "Waiting for room behind the next junction"
+        return ""
+
+    def _drive_on(self, j, field, zones, ahead):
+        """A vehicle on its way gets its next stretch while it still drives on the last one."""
+        before = j.until
+        reason = self._next_stretch(j, field, zones, ahead)
+        if j.until > before:
+            j.worker.send("extend", path=j.offers, short=j.stretch.short(j.until))
+        if j.blocked_by is None:
+            j.detail = self._following(j) + (f"; {reason[0].lower()}{reason[1:]}" if reason else "")
+        if reason and self.standing(j) and reason not in j.waits_for:
+            j.waits_for.add(reason)
+            self.note(j, "waits", reason=reason, leg=j.index)
+        if j.proposal and not j.yields and all(any(k.vehicle == other for k in self.active) for other in self._in_the_way(j, field, zones)):
+            ahead.append(j)
 
     def poll(self, field, zones, unavailable="Fleet telemetry unavailable"):
         self._drain_idle()
@@ -307,7 +494,10 @@ class FleetOperations:
                 if not j.worker or not field:
                     continue
                 if j.vehicle in self.traffic.grants and j.state == "Moving" and j.granted:
+                    self._progress(j, field[j.vehicle][0])
                     self._trim(j, field, zones)
+                    if j.stretch and not any(k.state == "Interlocked" for k in self.jobs.values()):
+                        self._drive_on(j, field, zones, ahead)
                 if j.vehicle in self.traffic.grants and j.state in ("Planning", "Waiting", "Moving"):
                     occupied = corridor([field[j.vehicle][0]], j.radius)
                     granted, held = self.traffic.grants[j.vehicle]
@@ -331,19 +521,32 @@ class FleetOperations:
                     # again from where it stands rather than interlock the fleet; one that creeps into a reserved corridor still interlocks.
                     self.replan(j.vehicle)
                 elif j.state == "Waiting" and not any(k.state == "Interlocked" for k in self.jobs.values()):
-                    if j.proposal is not None:
+                    if j.stretch is not None:
+                        j.until = 0
+                        j.detail = self._next_stretch(j, field, zones, ahead)
+                        if j.until:
+                            j.granted, j.passed, j.seen_at, j.trimmed_at = j.points, 0, tuple(j.points[0]), tuple(j.points[0])
+                            j.state, j.blocked_by, j.waits_for = "Moving", None, set()
+                            j.detail = self._following(j)
+                            j.worker.send("grant", short=j.stretch.short(j.until))
+                            continue
+                    elif j.proposal is not None:
                         first = next((k for k in ahead if self.traffic.conflict(k.proposal, j.proposal)), None)
                         j.detail = (f"Waiting for {first.vehicle}, which has waited longer" if first
                                     else self.traffic.reserve(j.vehicle, j.points, field, zones, j.proposal))
-                    if j.proposal is not None and not j.detail:
+                    if j.stretch is None and j.proposal is not None and not j.detail:
                         j.worker.send("grant")
-                        j.granted, j.passed, j.trimmed_at = j.points, 0, tuple(j.points[0])  # first trim after TRIM_METRES
-                        j.state = "Moving"
+                        j.granted, j.passed, j.seen_at, j.trimmed_at = j.points, 0, tuple(j.points[0]), tuple(j.points[0])  # first trim after TRIM_METRES
+                        j.state, j.blocked_by, j.waits_for = "Moving", None, set()
                         j.detail = self._following(j)
+                        self.note(j, "granted", leg=j.index, junctions=sorted(j.proposal[1]))
                     elif j.attempts < 3 and self.clock() >= j.retry_at:
                         self.replan(j.vehicle)
+                    if j.state == "Waiting" and j.detail.startswith("Waiting for") and j.detail not in j.waits_for:
+                        j.waits_for.add(j.detail)
+                        self.note(j, "waits", reason=j.detail, leg=j.index)
                     # a parked vehicle without a job may never move: a job blocked by one holds up nobody else
-                    if j.state == "Waiting" and j.proposal and all(
+                    if j.state == "Waiting" and j.proposal and not j.yields and all(
                             any(k.vehicle == other for k in self.active) for other in self._in_the_way(j, field, zones)):
                         ahead.append(j)
             except (KeyError, TypeError, ValueError, OSError, RuntimeError) as exc:

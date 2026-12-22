@@ -123,7 +123,7 @@ stock, slots, loads and transports (owner, 2026-12-11).
 | Claim versus allocation: only an active grant permits entry | Built | `fleet_traffic.py` whole-path grants |
 | Exclusive passage plus exit space; one resource both ways | Built | capacity-one cells and junction zones |
 | Queue fairness: bounded aging, FIFO ties | Built | `fleet_scheduler.py` |
-| Deadlock: circular wait detected, recovery keeps occupied resources | Partly built | interlock and step-aside (`yield_spot.py`); no general wait-for-graph cycle check |
+| Deadlock: circular wait detected, recovery keeps occupied resources | Built | no grant that would leave somebody unable to finish and drive home (`stretches.py`); wait-for graph over circles of any length (`wait_graph.py`): an unloaded vehicle hands its job back and steps aside, otherwise the operator is told; nothing occupied is released |
 | Confirmed release; a timeout never proves clearance | Built | TR-21 |
 | Loads appear only at approved sources; destinations stay empty until delivery | Built | `portRole` / `allowsNewLoad`, `load_spawn.py`; new pallets take turns between ASRS conveyors 05 and 11 |
 | Retries reuse request and load IDs; an occupied source waits | Built | ledger `slot_spawn`, `auto_dispatch.py` |
@@ -147,10 +147,10 @@ stock, slots, loads and transports (owner, 2026-12-11).
 |---|---|---|
 | TR-01 Validated configuration | Partly built | route validation gates activation; unresolved sheet references do not yet block Initialize |
 | TR-02 Direction, TR-06 Entry permission, TR-07 Zone capacity, TR-08 Exit space, TR-09 Two-way access | Built | `fleet_traffic.py`, `route_network.py` |
-| TR-03 Compatibility | Partly built | role per mission and lane; no payload or footprint check before assignment |
+| TR-03 Compatibility | Partly built | role per mission and lane, and a permitted route on the vehicle's own lanes before assignment; no payload weight check |
 | TR-04 Closures | Not built | |
 | TR-05 Movement limits | Partly built | role speed caps; a route's maximum loaded speed is validated, not enforced |
-| TR-10 Separation | Partly built | no overtaking within a grant; following distance is the cell margin |
+| TR-10 Separation | Built | a vehicle follows another one stretch by stretch and never overtakes; the distance is the grant's margin around both |
 | TR-11 Active grants, TR-12 Fair queues, TR-13 Holding positions, TR-14 Full clearance, TR-17 Receiving capacity, TR-18 Transfer evidence, TR-21 Uncertain state | Built | FMS and ledger |
 | TR-15 Mixed fleet | Built | one traffic authority; AMRs on permitted lanes, forklifts plan freely inside their grants |
 | TR-16 Obstacles | Partly built | AGVs stop and wait; AMRs also go round inside their own lanes with a new grant. Nav2's Collision Monitor is the AMRs' extra stop layer. Missing: an approved alternative route for a lasting obstacle (RB.9) |
@@ -158,4 +158,4 @@ stock, slots, loads and transports (owner, 2026-12-11).
 | TR-20 Energy | Partly built | 30% dispatch floor; no charger reservation |
 | TR-22 Reversing | Built | reversing allowed per vehicle (owner, 2026-12-11) |
 | TR-23 Pause and restart | Partly built | ledger survives; FMS queue and grants are not durable |
-| TR-24 Decision history | Partly built | ledger journey events and route events; grants and waits are not all recorded |
+| TR-24 Decision history | Built | ledger journey and route events; every assignment, grant, wait, stop, release, hand-back and deadlock as `fms_…` in the load's journey |

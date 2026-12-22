@@ -23,7 +23,7 @@ Detail in `ACCEPTANCE_MATRIX.md`, sections "Storefront API and checkout" and "FM
 - **Station state (98):** readiness (Ready / Disabled / Faulted / Recovery hold) and operation phase (Idle … Unresolved, with elapsed time
   and blocking reason) are missing; only occupancy and reservation exist.
 - **Station profiles (99):** packing has a timer but no blocked-output handling; charger connection is not confirmed before charging.
-- **Scheduler policies (100):** claims versus allocations, exclusive passage and fairness exist; deadlock handling is step-aside only.
+- **Scheduler policies (100):** claims versus allocations, exclusive passage and fairness exist; since RB.7 (2026-12-22) also stretch-by-stretch grants that cannot lead into a deadlock and a wait-for graph.
 
 ## 2 Operational rules (101–110)
 | Slides | Topic | Verdict |
@@ -32,7 +32,7 @@ Detail in `ACCEPTANCE_MATRIX.md`, sections "Storefront API and checkout" and "FM
 | 102 | Reservations and release | Mostly reflected; pickup and delivery docking areas are not separate FMS resources |
 | 103 | Docking and transfer handshake | Partly: approach pose and placement marker are separate; dock pose per vehicle profile, mount pose, departure pose and docked confirmation are missing |
 | 104–106 | Cancellation, returns, bulk abort | Partly: ledger cutoffs, returns, quarantine and replenishment abort exist; `CANCELLATION_CUTOFF_REACHED`, `RecoveryInProgress`, return slot roles and AGV redirect are missing |
-| 107–108 | TR-01 to TR-24 | 14 reflected, 9 partly (TR-16 obstacles since 2026-12-22), 1 missing (TR-04 closures); TR-01 does not block Initialize |
+| 107–108 | TR-01 to TR-24 | 16 reflected (TR-10 and TR-24 since RB.7), 7 partly, 1 missing (TR-04 closures); TR-01 does not block Initialize |
 | 109–110 | Editable parameters | Not reflected. 17 parameter groups (scenario identity, vehicle compatibility, route availability and geometry, movement limits, shared-space capacity, separation, admission, dispatch, queue fairness, route selection, station access, docking, battery, faults, scenario events, results) have no profile store. Today they are constants such as `CELL`, `TRACKING_MARGIN`, `PACK_SECONDS`, `DISPATCH_SECONDS`, the 30% battery floor and three docking retries |
 
 ## 3 Asset contracts (111–119)
@@ -66,7 +66,7 @@ the exact paths as a diagram; they become the route graph in the 118 schema.
 | DC.2 Asset contract and validator | 111, 112, 114, 116, 119, 117 gate 1, TR-01 | Config layers migrated to the deck's names (station, access point, robot, load, environment); one validator report; Initialize blocked on any failure | Large |
 | DC.3 Profiles and editable parameters | 109, 110 | Profile store in the ledger (defaults, overrides per level, units and ranges); code reads every limit from it; Setup → Traffic profiles shows effective value and source; each run records its profile revision | Large |
 | DC.4 Station state and completion contracts | 97, 98, 102, 103, 117, 122 | Four station dimensions; navigate / dock / transfer / depart as confirmed actions with profile tolerances; departure pose; charger connection | Medium |
-| DC.5 Traffic policies | 100, TR-04, TR-05, TR-10, TR-24 | Wait-for-graph deadlock detection; closures; lowest applicable speed limit; following distance; every grant, wait and release recorded | Medium |
+| DC.5 Traffic policies | 100, TR-04, TR-05, TR-10, TR-24 | Done in RB.7: wait-for-graph deadlock detection, following distance, every grant, wait and release recorded. Open: closures; lowest applicable speed limit | Medium |
 | DC.6 Checkout and order contract | 93–96, 104–106 | Contract fields, Reserved state, cutoff code, state revision, RecoveryInProgress, alternate destination, removal from service | Medium |
 | DC.7 Evidence gates | 113, 117, 120–123 | Evidence record per gate and asset revision, filled by tests and runs, exported with each run | Medium |
 

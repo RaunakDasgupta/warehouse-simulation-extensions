@@ -1,6 +1,8 @@
 """Kit operator console. ROS action clients run outside Kit, one per active unit."""
 
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+import dataclasses
 import math
 from pathlib import Path
 import time
@@ -12,7 +14,7 @@ import omni.ext
 from . import fleet_console
 from . import fleet_scheduler as sch
 from . import route_network as rn
-from . import auto_dispatch, fleet_status, load_carry, route_activation, transfers, yield_spot
+from . import auto_dispatch, fleet_status, load_carry, route_activation, transfers, wait_graph, yield_spot
 from .battery import BatteryBank
 from .fleet_operations import FleetOperations
 from .fleet_scene import RouteMap, chassis_heading, chassis_position, live_field, traffic_zones
@@ -35,6 +37,7 @@ HOME = "HOME_"  # the load ID of an empty vehicle going back to its holding posi
 HOME_AFTER_SECONDS = 15.0  # simulation seconds without a job before it goes: longer than the packing step, so it can take the next leg
 HOME_NEAR = 1.5  # m: this close to its dock node a vehicle is on its holding position (the forklifts stand 0.8 m from theirs)
 ON_MAP = 0.2  # m from an occupied map cell within which a solid thing counts as part of the building
+APPROACH_ROOM = {"pallet": 2.9, "trolley": 2.5, "carton": 1.9}  # m: loaded radius (V8 slide 16) and both margins of a grant
 YIELD_AFTER_SECONDS = 8.0  # how long a path must stay blocked by a parked vehicle before that vehicle is asked to step aside
 YIELD_COOLDOWN_SECONDS = 60.0
 HAND_BACK_HOLD_SECONDS = 15.0  # a handed-back load waits at least this long (W1.15; was 60 s), and until the vehicle it gave way for
@@ -72,6 +75,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
             self._report = None
         self.ops = FleetOperations(_spawn, report=self._report)
         self.ops.detection = self._vehicles_flag("obstacleDetection")
+        self.decisions = deque(maxlen=2000)  # recorded, not yet in the ledger
+        self.ops.record = self._record
         self.sensed_at, self._raycast = None, None  # the last obstacle scan (simulation time), and the PhysX ray cast it uses
         self.stage = self.map = self.mission_stage = None
         self.clearance = None  # map clearance for pallet legs, built on first use
@@ -273,6 +278,22 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.assign_at = 0.0
         self.status.text = f"Queued {request.load} ({request.route}, priority {request.priority:g})."
 
+    def _record(self, job, event, **detail):
+        """The decision history (TR-24): in the ledger's journey of the load, beside what happened to it."""
+        run = getattr(self, "run_state", None) or {}
+        self.decisions.append((job.load, "fms_" + event, {"vehicle": job.vehicle, "t": round(self.timeline.get_current_time(), 1),
+                                                          "run": run.get("runId"), "routes": (self.revision or {}).get("number"), **detail}))
+
+    def _write_decisions(self):
+        # Worker thread. What the ledger does not take now stays for the next time.
+        while self.decisions:
+            code, event, detail = self.decisions[0]
+            try:
+                self.wms.note(code, event, **detail)
+            except RuntimeError:
+                return
+            self.decisions.popleft()
+
     def _remote_call(self):
         # Worker thread: the run (for the epoch), the active route revision and history, and the ledger rows the automatic operation reads.
         data = {"run": self.wms.current_run(), "route": self.wms.active_route(), "history": self.wms.route_history()}
@@ -282,6 +303,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
             except RuntimeError as error:
                 data[name] = []
                 data.setdefault("ledger_error", str(error))
+        self._write_decisions()
         return data
 
     def _reread(self):
@@ -318,8 +340,30 @@ class WarehouseFmsExtension(omni.ext.IExt):
             return  # not switched through the activation gates here: picked up once the fleet is idle
         self.revision = revision
         self.network = rn.Network.from_dict(revision["network"]) if revision else None
+        self.ops.keep_clear = self._approaches()
+        self.ops.onward, self.lanes = self._onward if self.network else None, {}
         if self.stage:
             self.zones = self._zones(self.stage)
+
+    def _onward(self, vehicle, places):
+        """The lanes from the first place through the others and to the vehicle's own dock: what it still has to drive (stretches.stuck)."""
+        role = VEHICLE_ROLES[vehicle]
+        nodes = [rn.nearest_node(self.network, xy, HOME_NEAR, role) for xy in places] + [f"DOCK_{vehicle}"]
+        result = []
+        for start, goal in zip(nodes, nodes[1:]):
+            if (role, start, goal) not in self.lanes:
+                found = rn.route(self.network, start, goal, role, rn.DEFAULT_MAX_TURN[role]) if start and start != goal else None
+                self.lanes[role, start, goal] = tuple(map(tuple, found.points)) if found else None
+            if self.lanes[role, start, goal]:
+                result.append(self.lanes[role, start, goal])
+        return result
+
+    def _approaches(self):
+        """The lanes that end at a port or parking place, with the room a vehicle on them needs: nobody waits for a grant there (TR-13)."""
+        if self.network is None:
+            return []
+        ends = {n.id for n in self.network.nodes.values() if n.kind in ("port", "dock")}
+        return [(e.points, max(APPROACH_ROOM[role] for role in e.roles)) for e in self.network.edges.values() if {e.a, e.b} & ends and e.roles]
 
     def _slot_call(self, kind, port, load, vehicle, epoch, transport=False):
         # Worker thread: confirm a handoff in the slot ledger. A replenishment or trolley run has no load row: its delivery is accepted instead.
@@ -395,7 +439,10 @@ class WarehouseFmsExtension(omni.ext.IExt):
         users = {r.id: self._pickup_user(r, field) for r in ready}
         self.queue_notes.update({r.id: f"waiting for {users[r.id]} to leave {r.source}" for r in ready if users[r.id]})
         ready = [r for r in ready if r.role not in starting and not users[r.id]]
-        outcome = sch.plan_assignments(ready, states, now, self.policy, math.dist)
+        # ranked by what the stations need now, not when the request came in (V8 slide 15)
+        slots = self.remote_data.get("slots")
+        ranked = [dataclasses.replace(r, priority=r.priority + auto_dispatch.urgency(r.source, r.destination, slots)[0]) for r in ready]
+        outcome = sch.plan_assignments(ranked, states, now, self.policy, math.dist, lambda v, r: self._travel(v, r, field))
         self.queue_notes.update(outcome.notes)
         if not outcome.assignments:
             return
@@ -502,6 +549,13 @@ class WarehouseFmsExtension(omni.ext.IExt):
             return bool(carb.settings.get_settings().get_as_bool(f"/exts/warehouse.vehicles/{name}"))
         except AttributeError:  # no settings service (unit tests)
             return False
+
+    def _travel(self, vehicle, request, field):
+        """Metres the vehicle drives to the request's source over its own lanes; ValueError when it has no permitted route for the job."""
+        routes = self._legs(self._plan(request.route), vehicle.id, field)
+        if not routes:
+            return math.dist(vehicle.xy, request.source_xy)
+        return sum(math.dist(a[:2], b[:2]) for a, b in zip(routes[0], routes[0][1:]))
 
     def _legs(self, plan, vehicle, field):
         """The job's two legs: guided legs on the route graph for a pallet AGV (it never free-plans), the authored lanes for an AMR."""
@@ -871,8 +925,9 @@ class WarehouseFmsExtension(omni.ext.IExt):
         # not read from job.detail: that names one reason, and passing traffic would hide the parked vehicle (and restart its timer) for good
         busy = {j.vehicle for j in self._open_jobs()}
         waiting = {(job.vehicle, other): job for job in self.ops.active
-                   if field and job.state == "Waiting" and job.proposal and (job.released or job.index != 1)
-                   for other in self.ops._in_the_way(job, field, self.zones) if other not in busy}  # its cells and the areas it crosses
+                   if field and job.proposal and (job.state == "Moving" or job.state == "Waiting" and (job.released or job.index != 1))
+                   for other in {*self.ops._in_the_way(job, field, self.zones), *job.yields} if other not in busy}  # its cells and the areas it
+        # crosses, and an idle one that has to go first (stretches.stuck) but has no reason to
         self.blocked_since = {key: self.blocked_since.get(key, now) for key in waiting}
         # a vehicle that just gave its job back already blocked long enough: it steps aside as soon as it is idle, whatever its step-aside
         # cooldown, or its load comes back to it where it stands (Mac fleet run e2e-29: handed back twice, then held 39 s)
@@ -904,6 +959,15 @@ class WarehouseFmsExtension(omni.ext.IExt):
                                                                        and blocker not in giving)):
                 continue
             self._hold(("yield", blocker), now, YIELD_COOLDOWN_SECONDS)
+            # home is in nobody's way, and the grants keep the way there open (stretches.stuck); a place nearby may lie behind the very
+            # vehicle it steps aside for (run e2e_five, 2026-12-22)
+            if self.ops.way_home_past(blocker, job.vehicle, field, self.zones):
+                try:
+                    if self._send_home(blocker, field):
+                        self.auto_note = f"{blocker} goes home to clear the way for {job.vehicle}"
+                        return
+                except ValueError:
+                    pass  # no way home from here: a place nearby then
             space = self._free_space_map()
             if space is None:
                 self.auto_note = f"{blocker} blocks {job.vehicle} but the scene has no Nav2 map to find a place to step aside"
@@ -913,10 +977,12 @@ class WarehouseFmsExtension(omni.ext.IExt):
             others = [(position, size) for vehicle, (position, size) in field.items() if vehicle != blocker]
             role = VEHICLE_ROLES.get(blocker)
 
+            off_all = self.ops.clear_of_all(blocker, field, self.zones)
+
             def clear(x, y):
-                """The traffic rules' own answer: from this place it stands in no open job's way."""
+                """The traffic rules' own answer: from this place it stands in no open job's way, now or later on."""
                 there = {**field, blocker: ((x, y), radius)}
-                return not any(blocker in self.ops._in_the_way(j, there, self.zones) for j in self.ops.active if j.proposal and j.vehicle in field)
+                return off_all(x, y) and not any(blocker in self.ops._in_the_way(j, there, self.zones) for j in self.ops.active if j.proposal and j.vehicle in field)
 
             if self.network and role != "pallet":  # its Nav2 plans only inside the corridor
                 lanes = {end for e in self.network.edges.values() if role in e.roles for end in (e.a, e.b)}
@@ -959,24 +1025,31 @@ class WarehouseFmsExtension(omni.ext.IExt):
         wanted = {request.role for request in self.queue}
         controls, held = commissioned_fleet_ids(self.stage), self._stacks_not_ready(now)
         standby = {v for v, state in self._stack_status().items() if state == "standby"}
-        for vehicle, home in self.homes.items():
+        for vehicle in self.homes:
             if (vehicle not in field or vehicle in busy or vehicle not in controls or vehicle in held or vehicle in standby
                     or VEHICLE_ROLES[vehicle] in wanted or self.cooldown.get(("home", vehicle), 0) > now
                     or sim_now - self.idle_since[vehicle] < HOME_AFTER_SECONDS):
                 continue
-            xy, radius = field[vehicle]
-            if math.dist(xy, home[:2]) <= HOME_NEAR or any(math.dist(other, home[:2]) < radius + size
-                                                           for v, (other, size) in field.items() if v != vehicle):
-                continue
-            self._hold(("home", vehicle), now, YIELD_COOLDOWN_SECONDS)
             try:
-                spot, routes = self._home_leg(vehicle, home, field)
-                self.ops.start(vehicle, HOME + vehicle, self._yield_plan(vehicle, spot), field, routes, self._vehicles_flag("testMotion"))
+                if not self._send_home(vehicle, field):
+                    continue
+                self._hold(("home", vehicle), now, YIELD_COOLDOWN_SECONDS)
             except ValueError as error:
+                self._hold(("home", vehicle), now, YIELD_COOLDOWN_SECONDS)
                 self.auto_note = f"{vehicle} cannot return to its holding position: {error}"
                 continue
             self.auto_note = f"{vehicle} returns to its holding position"
             return
+
+    def _send_home(self, vehicle, field):
+        """Start the drive to its holding position; False when it is there, has none, or another vehicle stands on it."""
+        (xy, radius), home = field[vehicle], self.homes.get(vehicle)
+        if self.network is None or home is None or math.dist(xy, home[:2]) <= HOME_NEAR or any(
+                math.dist(other, home[:2]) < radius + size for v, (other, size) in field.items() if v != vehicle):
+            return False
+        spot, routes = self._home_leg(vehicle, home, field)
+        self.ops.start(vehicle, HOME + vehicle, self._yield_plan(vehicle, spot), field, routes, self._vehicles_flag("testMotion"))
+        return True
 
     def _home_leg(self, vehicle, home, field):
         """(pose, [route]) back to the holding position. An AGV cannot turn on the spot, so it may park facing either way: it takes the
@@ -1028,36 +1101,39 @@ class WarehouseFmsExtension(omni.ext.IExt):
         return 2 * math.atan2(q[2], q[3])
 
     def _hand_back(self, now, field):
-        """Two waiting vehicles, each parked on the other's path, would wait for each other for good (dry run 2026-12-16): the one whose
-        turn comes later gives its job back while it is still on the way to its source with no grant, so it is idle and steps aside; the
-        dispatcher sends the load again once the vehicle it gave way for has its grant (HAND_BACK_HOLD_SECONDS at least). A step-aside
-        caught like that is called off and chosen again."""
-        if not field or not self._auto_live() or sum(j.state == "Waiting" and bool(j.proposal) for j in self.ops.active) < 2:
+        """Vehicles that wait for each other in a circle, two or more, would wait for good (dry run 2026-12-16; architecture slide 100). The
+        one whose turn comes last, of those still on their way to a source with no grant, gives its job back, so it is idle and steps
+        aside; the dispatcher sends the load again once the vehicle it gave way for has its grant (HAND_BACK_HOLD_SECONDS at least). A
+        step-aside caught like that is called off and chosen again."""
+        if not field or not self._auto_live() or len(self.ops.active) < 2:
             self.hand_back_since = {}
             return
+        circles = {frozenset(circle): circle for circle in wait_graph.circles(self.ops.standstill(field, self.zones))}
+        self.hand_back_since = {key: self.hand_back_since.get(key, now) for key in circles}
         order = self.ops._turns(field, self.zones)
-        jobs = {j.vehicle: j for j in order}
-        pairs = {}  # (first, later): the job that gives back, the later one unless it already carries its load (e2e-24: 330 s stuck)
-        can_give_back = lambda j: j.index == 0 and j.vehicle not in self.ops.traffic.grants
-        for rank, job in enumerate(order):
-            if job.state != "Waiting" or not job.proposal:
+        for key, circle in circles.items():
+            if self.hand_back_since[key] is None or now - self.hand_back_since[key] < YIELD_AFTER_SECONDS:
                 continue
-            for blocker in self.ops._in_the_way(job, field, self.zones):
-                other = jobs.get(blocker)
-                if (other is not None and order.index(other) > rank and other.state == "Waiting" and other.proposal
-                        and job.vehicle in self.ops._in_the_way(other, field, self.zones)):
-                    giver = other if can_give_back(other) else job if can_give_back(job) else None
-                    if giver is not None:
-                        pairs[(job.vehicle, blocker)] = giver
-        self.hand_back_since = {key: self.hand_back_since.get(key, now) for key in pairs}
-        for (first, blocker), other in pairs.items():
-            if now - self.hand_back_since[(first, blocker)] >= YIELD_AFTER_SECONDS:
-                for kind in ("dispatch", "dispatch_transport"):
-                    self._hold((kind, other.load), now, HAND_BACK_HOLD_SECONDS)
-                self.gave_back[other.vehicle] = (now, blocker if other.vehicle == first else first, other.load)
-                self.ops.cancel(other.vehicle)  # a step-aside has nothing to give back: it is only called off, and chosen again later
-                self.auto_note = f"{other.vehicle} gives {other.load} back to step aside for {blocker if other.vehicle == first else first}"
-                return
+            givers = [j for j in order if j.vehicle in key and self.ops.gives_back(j)]
+            waits = self.ops.waits(field, self.zones)
+            if not givers and not all(circle[(i + 1) % len(circle)] in waits.get(v, ()) for i, v in enumerate(circle)):
+                continue  # somebody only lets another one through, which still drives
+            if not givers:  # loaded, or stopped on a granted path: no validated retreat, so the operator decides (slide 32)
+                self.hand_back_since[key] = None  # told once
+                text = ", ".join(f"{v} waits for {circle[(i + 1) % len(circle)]}" for i, v in enumerate(circle))
+                self.auto_note = f"Deadlock: {text}. Operator action needed"
+                self.ops.tell(self.ops.jobs[circle[0]], self.auto_note, "error")
+                self.ops.note(self.ops.jobs[circle[0]], "deadlock", vehicles=circle)
+                continue
+            other = givers[-1]  # the one whose turn comes last gives way, to the one that waits for it
+            first = circle[circle.index(other.vehicle) - 1]
+            for kind in ("dispatch", "dispatch_transport"):
+                self._hold((kind, other.load), now, HAND_BACK_HOLD_SECONDS)
+            self.gave_back[other.vehicle] = (now, first, other.load)
+            self.ops.note(other, "gives_way", to=first, vehicles=circle)
+            self.ops.cancel(other.vehicle)  # a step-aside has nothing to give back: it is only called off, and chosen again later
+            self.auto_note = f"{other.vehicle} gives {other.load} back to step aside for {first}"
+            return
 
     def _carry_loads(self):
         """Every frame a picked-up load rides on its vehicle; the ledger and the scene object keep the same load ID."""
