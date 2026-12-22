@@ -166,6 +166,14 @@ Measure the Isaac forklift's tightest turn and its braking. The guided controlle
 60 degrees and brakes at the slide's 0.3 m/s2 (test speeds: 1 m/s2). The AMR stacks need the MPPI controller: if a stack log says
 `nav2_mppi_controller` is missing, run `pixi add ros-jazzy-nav2-mppi-controller` in `C:\IsaacSim-ros_workspaces\jazzy_ws`.
 
+Since 2026-12-22 the AMR stacks also use Nav2's Collision Monitor, an extra stop layer. Install it once, in the same folder, with Isaac closed:
+
+```powershell
+pixi add ros-jazzy-nav2-collision-monitor
+```
+
+Without it the AMRs still drive and still stop for obstacles, and the stack log says "nav2_collision_monitor is not installed".
+
 ## Level 4: dry run, orders to dispatch with vehicles (about 50 min)
 
 The extensions run the whole warehouse on their own: the warehouse ledger lives in a scratch PostgreSQL database, the orders come from a
@@ -392,6 +400,7 @@ If it fails:
 |---|---|
 | A vehicle stays *starting* | Check terminal A is still running. It is restarted once after about 4 minutes, then marked failed |
 | `nav2_mppi_controller` missing in a stack log | `pixi add ros-jazzy-nav2-mppi-controller` in `C:\IsaacSim-ros_workspaces\jazzy_ws`, then restart Isaac |
+| `nav2_collision_monitor is not installed` in a stack log | `pixi add ros-jazzy-nav2-collision-monitor` in the same folder, then restart Isaac. Optional: the AMRs drive without this extra layer |
 | `Interlocked` | Press **Stop**, check the vehicle stands still, tick the confirmation in the FMS tab, **Clear selected interlock** |
 | `RecoveryHold` | **Reset**, then Initialize Run and Start again |
 | 401 or 503 in the Logs tab | The token differs or is empty: redo step 4 in a new terminal |

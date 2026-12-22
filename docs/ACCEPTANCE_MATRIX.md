@@ -153,7 +153,7 @@ stock, slots, loads and transports (owner, 2026-12-11).
 | TR-10 Separation | Partly built | no overtaking within a grant; following distance is the cell margin |
 | TR-11 Active grants, TR-12 Fair queues, TR-13 Holding positions, TR-14 Full clearance, TR-17 Receiving capacity, TR-18 Transfer evidence, TR-21 Uncertain state | Built | FMS and ledger |
 | TR-15 Mixed fleet | Built | one traffic authority; AMRs on permitted lanes, forklifts plan freely inside their grants |
-| TR-16 Obstacles | Partly built | AGVs stop and wait; AMRs also go round inside their own lanes with a new grant. Missing: an approved alternative route for a lasting obstacle (RB.9), Nav2's Collision Monitor as extra stop layer (package not installed) |
+| TR-16 Obstacles | Partly built | AGVs stop and wait; AMRs also go round inside their own lanes with a new grant. Nav2's Collision Monitor is the AMRs' extra stop layer. Missing: an approved alternative route for a lasting obstacle (RB.9) |
 | TR-19 Load ownership | Partly built | kept through faults and retries; a carried load is not continued after a restart (L.2, L.3) |
 | TR-20 Energy | Partly built | 30% dispatch floor; no charger reservation |
 | TR-22 Reversing | Built | reversing allowed per vehicle (owner, 2026-12-11) |

@@ -110,6 +110,8 @@ class FleetStacks:
             arguments += ["--speed", str(spec["speed"])]
         if "accel" in spec:
             arguments += ["--accel", str(spec["accel"])]
+        if spec.get("monitor"):
+            arguments += ["--monitor"]
         return self._spawn(str(SCRIPT), arguments)
 
     def start(self, specs):

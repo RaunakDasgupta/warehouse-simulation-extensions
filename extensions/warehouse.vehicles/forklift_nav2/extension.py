@@ -85,6 +85,7 @@ class WarehouseVehiclesExtension(omni.ext.IExt):
         test = settings.get_as_bool("/exts/warehouse.vehicles/testMotion")
         for spec in specs:
             spec["corridor"] = (corridors or {}).get(spec["vehicle"])
+            spec["monitor"] = settings.get_as_bool("/exts/warehouse.vehicles/obstacleDetection")  # it stops a vehicle that gets no scan
             spec.update(motion_for(spec["role"], cruise, forklift, test))
         self._stacks_stage = stage
         self._fleet_stacks.start(specs)

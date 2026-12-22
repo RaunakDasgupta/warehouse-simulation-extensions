@@ -13,7 +13,7 @@ import time
 
 NAV2_SERVERS = frozenset({
     "map_server", "planner_server", "controller_server", "behavior_server",
-    "bt_navigator", "lifecycle_manager",
+    "bt_navigator", "lifecycle_manager", "collision_monitor",
 })
 # The FMS calls only compute_path_to_pose and follow_path, so the behavior server and BT navigator are not started (plan W1.2: fewer
 # processes and ROS nodes per vehicle on a loaded machine). NAV2_SERVERS keeps their names so a leftover full stack still counts as a clash.
@@ -22,6 +22,7 @@ SERVERS = (
     ("nav2_planner", "planner_server"),
     ("nav2_controller", "controller_server"),
 )
+MONITOR = ("nav2_collision_monitor", "collision_monitor")
 VEHICLE = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
 ROS = ".ros__parameters."
 
@@ -55,9 +56,23 @@ def map_resolution(map_yaml):
     return float(yaml.safe_load(Path(map_yaml).read_text(encoding="utf-8"))["resolution"])
 
 
-def nav2_servers(drive):
+def nav2_servers(drive, monitor=False):
     """The Nav2 servers a stack runs: none for a pallet AGV on the guided controller (RB.4), which needs only the map -> odom transform."""
-    return () if drive == "guided" else SERVERS
+    return () if drive == "guided" else SERVERS + ((MONITOR,) if monitor else ())
+
+
+def controller_remappings(monitor):
+    """With the Collision Monitor (architecture slide 57's extra stop layer) the controller's command passes through it to cmd_vel."""
+    return [("cmd_vel", "cmd_vel_raw")] if monitor else []
+
+
+def monitor_installed():
+    from ament_index_python.packages import PackageNotFoundError, get_package_prefix
+
+    try:
+        return bool(get_package_prefix(MONITOR[0]))
+    except PackageNotFoundError:
+        return False
 
 
 REVERSE_SPEED = 0.5  # m/s; nobody looks behind a reversing vehicle, so it backs up slowly
@@ -77,6 +92,9 @@ def parameter_rewrites(vehicle, map_yaml, radius, speed=1.5, accel=None):
         "global_costmap.global_costmap" + ROS + "resolution": str(map_resolution(map_yaml)),
         # absolute: inside a costmap a relative topic would belong to the costmap's own namespace
         **{f"{costmap}.{costmap}{ROS}obstacle_layer.scan.topic": f"/{vehicle}/scan" for costmap in ("local_costmap", "global_costmap")},
+        f"collision_monitor{ROS}base_frame_id": base,
+        f"collision_monitor{ROS}odom_frame_id": odom,
+        f"collision_monitor{ROS}Body.radius": str(radius),
         f"controller_server{ROS}FollowPath.vx_max": str(speed),
         f"controller_server{ROS}FollowPath.vx_min": str(-min(speed, REVERSE_SPEED)),
         # acceleration from the parameter baseline (V8 slide 16); braking (ax_min) is not on the slide and stays as configured
@@ -84,10 +102,10 @@ def parameter_rewrites(vehicle, map_yaml, radius, speed=1.5, accel=None):
     }
 
 
-def lifecycle_parameters():
+def lifecycle_parameters(servers=SERVERS):
     """Bond off (timeout 0): on the loaded workstation a 4 s stall missed the heartbeat and the manager took the whole stack down mid-job
     (dry run 6). Instead any server that exits shuts the whole launch down (on_exit), which FleetStacks reports as a failed stack."""
-    return {"use_sim_time": True, "autostart": True, "bond_timeout": 0.0, "node_names": [name for _, name in SERVERS]}
+    return {"use_sim_time": True, "autostart": True, "bond_timeout": 0.0, "node_names": [name for _, name in servers]}
 
 
 def readiness(states):
@@ -96,7 +114,7 @@ def readiness(states):
     return not waiting, ", ".join(f"{name}={state}" for name, state in sorted(waiting.items()))
 
 
-def watch_active(vehicle):
+def watch_active(vehicle, servers=SERVERS):
     """Print {"event": "active"} once every Nav2 server of this stack is in the lifecycle ACTIVE state. The costmaps wait for the map
     transform, so this is only true once the simulator is publishing it; the lifecycle manager's own is_active answer comes too early.
     Every 30 s until then, print which servers are not active, so a stack stuck in "starting" says why."""
@@ -111,7 +129,7 @@ def watch_active(vehicle):
     node = rclpy.create_node("warehouse_fleet_ready", namespace="/" + vehicle, context=context)
     executor = SingleThreadedExecutor(context=context)
     executor.add_node(node)
-    clients = {name: node.create_client(GetState, f"{name}/get_state") for _, name in SERVERS}
+    clients = {name: node.create_client(GetState, f"{name}/get_state") for _, name in servers}
     reported = time.monotonic()
     while True:
         states = dict.fromkeys(clients)
@@ -146,6 +164,7 @@ def main():
     parser.add_argument("--accel", type=float, help="MPPI ax_max in m/s2, from the parameter baseline (V8 slide 16)")
     parser.add_argument("--drive", choices=("guided", "diff"), required=True,
                         help="diff: a differential-drive AMR on Nav2; guided: a pallet AGV, driven by its FMS worker")
+    parser.add_argument("--monitor", action="store_true", help="run Nav2's Collision Monitor; it stops the vehicle when no obstacle scan comes in")
     args = parser.parse_args()
     if not VEHICLE.fullmatch(args.vehicle):
         parser.error("--vehicle must be a lowercase ROS namespace such as agv_01")
@@ -178,7 +197,11 @@ def main():
         service = LaunchService()
         service.include_launch_description(LaunchDescription([map_to_odom]))
         raise SystemExit(service.run())
-    threading.Thread(target=watch_active, args=(args.vehicle,), daemon=True).start()
+    monitor = args.monitor and monitor_installed()
+    if args.monitor and not monitor:
+        print(f"[WARN] [{args.vehicle}] nav2_collision_monitor is not installed: driving without the extra stop layer", flush=True)
+    servers = nav2_servers(args.drive, monitor)
+    threading.Thread(target=watch_active, args=(args.vehicle, servers), daemon=True).start()
     from nav2_common.launch import RewrittenYaml
 
     params = RewrittenYaml(
@@ -189,13 +212,15 @@ def main():
     )
     nodes = [
         Node(package=package, executable=name, name=name, namespace=args.vehicle,
-             parameters=[params], output="screen", remappings=remappings, on_exit=Shutdown(reason=f"{name} exited"))
-        for package, name in SERVERS
+             parameters=[params], output="screen",
+             remappings=remappings + (controller_remappings(monitor) if name == "controller_server" else []),
+             on_exit=Shutdown(reason=f"{name} exited"))
+        for package, name in servers
     ]
     nodes.append(Node(
         package="nav2_lifecycle_manager", executable="lifecycle_manager", name="lifecycle_manager",
         namespace=args.vehicle, output="screen",
-        parameters=[lifecycle_parameters()],
+        parameters=[lifecycle_parameters(servers)],
         on_exit=Shutdown(reason="lifecycle_manager exited"),
     ))
     nodes.append(map_to_odom)

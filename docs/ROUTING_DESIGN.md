@@ -110,7 +110,8 @@ Two layers:
   First idea, not built: until the lidar works, publish every other vehicle's live footprint (from the FMS live field) as a
   `PointCloud2` per stack and add an obstacle layer that reads it. When the lidar works, add the scan as a second source.
 - Trolley AMR: footprint polygon of the trolley (not `robot_radius`), Smac Lattice control set if a free-plan fallback is needed.
-- Collision Monitor: `slowdown` and `stop` polygons on the fleet-pose source and, later, the scan.
+- Collision Monitor: built on 2026-12-22 with one `approach` circle of the loaded vehicle's size on `scan` (AMRs only). First idea: `slowdown` and
+  `stop` polygons; a stop polygon would also hold a vehicle that drives away from what it stands beside.
 
 **Success criteria (AMR)**
 - Route choice: in a scripted congestion test (one junction held), the AMR takes the alternative when its ETA is lower, and

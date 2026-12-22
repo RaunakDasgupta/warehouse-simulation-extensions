@@ -155,3 +155,32 @@ global_costmap:
         plugin: nav2_costmap_2d::InflationLayer
         inflation_radius: 0.0
         cost_scaling_factor: 3.0
+
+collision_monitor:  # extra stop layer behind the FMS worker's own obstacle watch (architecture slide 57); passes the controller's command on
+  ros__parameters:
+    use_sim_time: true
+    enable_stamped_cmd_vel: false
+    base_frame_id: base_link
+    odom_frame_id: odom
+    cmd_vel_in_topic: cmd_vel_raw
+    cmd_vel_out_topic: cmd_vel
+    state_topic: collision_monitor_state
+    transform_tolerance: 0.5
+    source_timeout: 1.0  # sim s, as obstacles.scan_timeout: no scan, no driving
+    base_shift_correction: false  # it waits for a newer TF on every command, for at most 0.15 m of drift between two scans
+    stop_pub_timeout: 2.0
+    polygons: [Body]
+    Body:  # brakes so that the vehicle's own size is never less than this time from an obstacle it moves towards
+      type: circle
+      action_type: approach
+      radius: 0.0
+      time_before_collision: 1.2  # s; at the slow-down speed the worker's watch has stopped it by then
+      simulation_time_step: 0.1
+      min_points: 4  # one beam of the scan
+      visualize: false
+      enabled: true
+    observation_sources: [scan]
+    scan:
+      type: scan
+      topic: scan
+      enabled: true

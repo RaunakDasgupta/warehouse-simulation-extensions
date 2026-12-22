@@ -157,6 +157,7 @@ slides 36 (wait with a clear reason; one-way rules hold), 57 (scan at 10 Hz, obs
 | Carton and trolley AMR | The same | Slows to 0.5 m/s from 4 m, stands at 1 m. After 10 s it plans a way round: inside its own lanes, at most 3 m from the granted path, and only with a new grant. Otherwise it waits |
 | Nav2 costmaps | Map and inflation only | Also an obstacle layer on `/<vehicle>/scan`, local and global |
 | No scan for 1 s | – | The vehicle stops ("no obstacle scan") |
+| Extra stop layer (AMRs) | – | Nav2's Collision Monitor between the controller and the wheels: brakes when the vehicle's own size would touch something within 1.2 s, and stops it when the scan is over 1 s old. A stack without the package logs a warning and drives without this layer |
 | Another vehicle in a reserved corridor | The whole fleet was interlocked | The vehicle that sees it stops; the others go on. Without a scan the old interlock still applies. Leaving one's own corridor is still an interlock |
 | Operator | – | The job says "Stopped for AMR_03; drives on when the way is clear", and the Logs tab keeps it |
 | Settings | – | `obstacles.*` in `parameters_v8.json` (all marked as assumptions to validate); on/off: `exts."warehouse.vehicles".obstacleDetection` |
@@ -171,10 +172,15 @@ Checked in Gazebo, not in Isaac: one carton and one pallet order with five obsta
 | AMR_03 in the lane, 25 s | AGV_02 | Stopped, went on | 1.15 m |
 | Box beside the middle of the lane, for good | AMR_02 | Stopped 10 s, went round | 0.50 m |
 
+Repeated with the Collision Monitor (917 s, no fault, both delivered, all home): the same stops; passing the box beside the lane left 0.37 m. The
+monitor never had to step in, as the vehicles' own watch acts first. On its own, with made-up scans, the real node passed a clear road and a box
+1.3 m to the side, halved the speed 0.6 m from a box, stopped at 0.05 m, let the vehicle reverse away, and stopped it without a scan. Something already
+inside the vehicle's own circle holds it in every direction. Tests: vehicles 161 (+6 Windows-only), the others unchanged; Kit load test 0 failures.
+
 Earlier runs led to two changes: Nav2's `failure_tolerance` was 0, so its first cycle without a free path ended the drive and interlocked the fleet
 (now 5 s); and a "way round" was once a 174 m loop back along the lane (now at most 3 m from the path).
 
 Known limits: the real PhysX ray cast has not run yet, as the Mac has only a stand-in. Loads standing on the floor have no collision shape and are not
-seen. A box in the middle of a 4 m lane leaves no room to pass, so the AMR waits until it is gone; another approved route is RB.9. Nav2's Collision
-Monitor (slide 57's extra stop layer) needs a package that is not installed on the Mac or, as far as known, the workstation.
-Open: the owner's word on installing that package; the Isaac check (`WINDOWS_TEST.md`, level 5).
+seen. A box in the middle of a 4 m lane leaves no room to pass, so the AMR waits until it is gone; another approved route is RB.9. The Collision
+Monitor serves the AMRs only; the pallet AGVs do not run Nav2. Its package still has to be installed on the workstation (`WINDOWS_TEST.md`).
+Open: that installation; the Isaac check (`WINDOWS_TEST.md`, level 5).
