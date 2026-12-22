@@ -93,6 +93,7 @@ class Spec:
     hold_min: float = 3.0
     turn_radius: dict = field(default_factory=lambda: dict(DEFAULT_TURN_RADIUS))
     max_speed: dict = field(default_factory=lambda: dict(DEFAULT_MAX_SPEED))
+    poses: dict = field(default_factory=dict)  # port -> (x, y, yaw) of its docked vehicle, for the drive check of the guided AGVs
 
 
 def _xy(value):
@@ -215,11 +216,22 @@ def _smooth_nodes(points, node_indices, limit_deg, reach=2.5):
     return points
 
 
+DRAWN_COST = 0.1  # a metre on a lane the operator drew for this journey counts as this much, so it wins over a shorter shared way
+
+
+def drawn_lanes(network: Network, start: str, goal: str, role: str) -> frozenset:
+    """The lanes a named route owns for the drive from access point `start` to `goal` (Setup > Routes)."""
+    return frozenset(e for r in network.routes.values() if r.role == role and (
+        (r.source, r.destination) == (start, goal) or not r.one_way and (r.destination, r.source) == (start, goal)) for e in r.edges)
+
+
 def route(network: Network, start: str, goal: str, role: str, max_turn: float | None = None) -> Route | None:
-    """Shortest directed route for `role`, or None. With `max_turn`, corners inside nodes are rounded to that angle."""
+    """Shortest directed route for `role` (a named route's own lanes come first), or None. With `max_turn`, corners inside nodes are
+    rounded to that angle."""
     if start not in network.nodes or goal not in network.nodes:
         return None
     graph = network._arcs(role)
+    drawn = drawn_lanes(network, start, goal, role)
     best, queue, previous = {start: 0.0}, [(0.0, start)], {}
     while queue:
         cost, node = heapq.heappop(queue)
@@ -228,7 +240,7 @@ def route(network: Network, start: str, goal: str, role: str, max_turn: float | 
         if cost > best.get(node, math.inf):
             continue
         for neighbour, edge, forward in graph.get(node, ()):
-            step = cost + sum(math.dist(p, q) for p, q in zip(edge.points, edge.points[1:]))
+            step = cost + sum(math.dist(p, q) for p, q in zip(edge.points, edge.points[1:])) * (DRAWN_COST if edge.id in drawn else 1.0)
             if step < best.get(neighbour, math.inf):
                 best[neighbour], previous[neighbour] = step, (node, edge, forward)
                 heapq.heappush(queue, (step, neighbour))
@@ -256,9 +268,10 @@ def route(network: Network, start: str, goal: str, role: str, max_turn: float | 
         note(network.junction_resource(network.nodes[node_id]))
         note(edge.resource)
     note(network.junction_resource(network.nodes[goal]))
+    metres = sum(math.dist(p, q) for p, q in zip(points, points[1:]))
     if max_turn is not None:
         points = _smooth_nodes(points, node_indices, max_turn)
-    return Route(nodes, [e.id for e in edges], points, best[goal], resources)
+    return Route(nodes, [e.id for e in edges], points, metres, resources)
 
 
 def _inside(bounds, x: float, y: float) -> bool:

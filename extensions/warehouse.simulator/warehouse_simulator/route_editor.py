@@ -18,6 +18,14 @@ def _modules():
     return route_generator, route_network, route_network_usd, route_scene
 
 
+def _agv_legs():
+    try:
+        from warehouse_fms.router import agv_legs
+    except ImportError:  # tests register it under its plain name
+        import agv_legs
+    return agv_legs
+
+
 @dataclass(frozen=True)
 class Draft:
     network: dict
@@ -87,10 +95,27 @@ def prepare(stage) -> Prepared:
 def run(draft: Draft, prepared: Prepared) -> Outcome:
     """Worker thread: check the draft against the prepared scene data and the real occupancy map."""
     gen, rn, _, _ = _modules()
-    prepared.spec.clearance = gen.Clearance(_grid(prepared.map_path))
-    issues = [{"code": i.code, "subject": i.subject, "message": i.message}
-              for i in rn.validate(rn.Network.from_dict(draft.network), prepared.spec)]
+    spec, network = prepared.spec, rn.Network.from_dict(draft.network)
+    spec.clearance = gen.Clearance(_grid(prepared.map_path))
+    issues = [{"code": i.code, "subject": i.subject, "message": i.message, "at": i.at} for i in rn.validate(network, spec)]
+    if not issues:  # connected and wide enough: can the guided AGVs steer it, loaded and empty?
+        legs = _agv_legs()
+        journeys = [(a, b) for _, role, a, b in spec.journeys if role == "pallet"]
+        journeys += [(r.source, r.destination) for r in network.routes.values() if r.role == "pallet"]
+        issues = [{"code": "turns", "subject": a, "message": f"An AGV cannot drive {a} to {b}: {why}", "at": spec.poses[a][:2]}
+                  for a, b, why in legs.undrivable(network, spec.poses, journeys, legs.clearance_check(spec.clearance, spec.radii["pallet"]))]
     return Outcome(not issues, issues, draft.hash)
+
+
+def floor(map_path: str):
+    """Worker thread: the free floor behind the route map (route_generator.Grid)."""
+    return _grid(map_path)
+
+
+def room(grid, points, role: str) -> tuple[float, float]:
+    """(free space beside a lane, what the loaded vehicle needs), in metres: the verdict while a lane is being shaped."""
+    gen, _, _, scene = _modules()
+    return gen.Clearance(grid)(points), scene.ILLUSTRATIVE_RADII[role]
 
 
 def validate(draft: Draft, stage) -> Outcome:

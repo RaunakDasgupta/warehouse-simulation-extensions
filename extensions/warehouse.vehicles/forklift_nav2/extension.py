@@ -118,6 +118,8 @@ class WarehouseVehiclesExtension(omni.ext.IExt):
             raise ValueError("Stop the timeline before commissioning vehicles.")
         panel = self._fleet_panel
         panel.refresh(stage)
+        if panel.handle is not None:
+            panel._release(stage)  # the previous run's controls: a new run installs its own
         rows = roster(stage)
         ids = [row.name for row in rows if row.eligible]
         waiting = [f"{row.name} ({row.physical})" for row in rows if not row.eligible and not row.control]

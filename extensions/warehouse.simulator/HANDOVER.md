@@ -11,7 +11,7 @@ Nothing below is a sign-off.
    One database, the store's: set `WAREHOUSE_LEDGER_URL` where Isaac starts to the backend's `DATABASE_URL`; the warehouse ledger keeps its tables in the schema `warehouse` there (`docs/WINDOWS_TEST.md` level 5).
 3. ROS: from `C:\IsaacSim-ros_workspaces\jazzy_ws`, `pixi run zenoh` (router) and `pixi run sim` (Isaac Sim with the ROS 2 bridge).
 4. Enable the extensions in this folder: Simulator, WMS, FMS, Stations, Vehicles. Open `Final_Assembly.usd`.
-5. Simulator window (the only window; WMS, FMS and Vehicles are its tabs): Discover & validate, Initialize run, then Start. Initialize Run commissions the
+5. Simulator window (the only window; WMS, FMS and Vehicles are its tabs): press Start simulation: it does every open step (lanes, run, controls, Play, activation). It commissions the
    fleet in simulation when no flag was set by hand; for real commissioning a vehicle is approved (`warehouse:dispatchReady`) after verification.
 
 The full operating guide (who does what, the WMS and FMS usage, settings and troubleshooting) is in the

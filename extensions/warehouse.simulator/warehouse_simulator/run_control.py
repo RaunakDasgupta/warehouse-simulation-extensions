@@ -26,17 +26,17 @@ class Chip:
     ok: bool
 
 
-def controls(run: dict[str, Any] | None, setup_ready: bool) -> Controls:
+def controls(run: dict[str, Any] | None, setup_ready: bool, starting: bool = False) -> Controls:
     state = run["state"] if run else "stopped"
     open_run = state != "stopped"
     return Controls(
         discover=True,
         initialize=not open_run and setup_ready,
-        start=state in ("ready", "paused"),
+        start=starting or state in ("ready", "paused") or not open_run and setup_ready,
         pause=state == "running",
         stop=open_run,
         reset=open_run,
-        start_label="Resume" if state == "paused" else "Start",
+        start_label="Cancel start" if starting else "Resume" if state == "paused" else "Start simulation",
     )
 
 
@@ -49,7 +49,7 @@ def run_chip(run: dict[str, Any] | None, error: str | None) -> Chip:
     if run["state"] == "recovery_hold":
         waiting = len(run.get("inFlightMissions", []))
         noun = "mission" if waiting == 1 else "missions"
-        return Chip(f"{head} in RecoveryHold (epoch {run['epoch']}): reconcile {waiting} in-flight {noun} before motion, or press Reset to close it and Initialize Run again", False)
+        return Chip(f"{head} in RecoveryHold (epoch {run['epoch']}): reconcile {waiting} in-flight {noun} before motion, or press Stop to close it, then Start simulation", False)
     return Chip(f"{head} {run['state']} (epoch {run['epoch']})", True)
 
 
@@ -79,6 +79,60 @@ def discover_notice(vehicles: int, ports: int, checks: list[tuple[str, bool]]) -
     if failing:
         return Chip(f"{head}; not ready: {', '.join(failing)}", False)
     return Chip(f"{head}; setup ready", True)
+
+
+@dataclass(frozen=True)
+class Step:
+    name: str  # what Start does next: an action, "wait", "done", or "stop" when only the operator can go on
+    text: str = ""
+
+
+def next_step(run, *, error, setup_ready, synced, active, saved, has_draft, passed, activation, stopped) -> Step:
+    """What still stands between this state and a running simulation (deck slides 74-86: author, validate, save, activate). The Simulator
+    carries the steps out one by one after a single press of Start. active / saved: the active revision's number and that of a saved,
+    validated one; passed: the draft's validation (None: not validated); stopped: the timeline is stopped. The graph is activated after
+    Play, because its gates read where the vehicles really stand."""
+    state = run["state"] if run else "stopped"
+    if error:
+        return Step("stop", error)
+    if state == "recovery_hold":
+        return Step("stop", run_chip(run, None).label)
+    if not setup_ready:
+        return Step("stop", "the scene has no vehicles or access points (Setup > Assets & points > Open prepared scene)")
+    if not synced:
+        return Step("wait", "reading the warehouse ledger")
+    if active is None and saved is None:
+        if not has_draft:
+            return Step("load", "loading the authored lanes")
+        if passed is None:
+            return Step("validate", "validating the lanes")
+        if not passed:
+            return Step("stop", "the lanes did not pass validation: fix them in Setup > Routes")
+        return Step("save", "saving the lanes")
+    if state == "stopped":
+        return Step("initialize", "initializing the run")
+    if state == "ready" and not stopped:
+        return Step("rewind", "stopping the timeline of the previous run")
+    if state in ("ready", "paused"):
+        return Step("start", "starting the fleet")
+    if active is not None:
+        return Step("done", f"running on route graph r{active}")
+    if activation is None:
+        return Step("activate", f"activating route graph r{saved}")
+    if activation.get("state") == "active":
+        return Step("done", f"running on route graph r{activation['number']}")
+    area, vehicle = activation.get("waiting") or (None, None)
+    return Step("wait", f"route graph r{activation['number']} waits for {area}" + (f": {vehicle} is there" if vehicle else "") if area
+                else f"route graph r{activation['number']}: checking clearance")
+
+
+def checklist(run, *, error, vehicles: int, ports: int, setup_ready: bool, active) -> list[tuple[str, bool]]:
+    """Setup > Overview: what Start needs, and what it still has to do itself."""
+    state = run["state"] if run else "stopped"
+    return [("Warehouse ledger and shop connected" if not error else str(error), not error),
+            (f"Scene: {vehicles} vehicles, {ports} access points", setup_ready),
+            (f"Route graph r{active} active" if active is not None else "No active route graph: Start sets up the authored lanes", active is not None),
+            (f"Run {state}" if state != "stopped" else "No run: Start opens one", state == "running")]
 
 
 def _sha256(path: Path) -> str:

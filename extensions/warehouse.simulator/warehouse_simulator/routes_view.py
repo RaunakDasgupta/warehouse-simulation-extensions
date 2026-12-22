@@ -3,6 +3,7 @@ R03 rules, R04/R04B issues and the fix, R05 validation passed, R06 saved, R07 ac
 The logic lives in route_workspace (authoring, checks, status line), route_editor (validation run), the ledger (revisions, events)
 and the FMS (activation gates, guided test); this file lays it out and wires the buttons. Never imported by tests."""
 from pathlib import Path
+from types import SimpleNamespace
 
 import omni.ui as ui
 
@@ -10,6 +11,11 @@ from warehouse_ui import widgets as w
 
 STEPS = (("endpoints", "Endpoints"), ("holding", "Holding point"), ("geometry", "Geometry"), ("rules", "Rules"), ("validate", "Validation"))
 GUIDES = "/World/Fleet/RouteGuides"
+MAP_W, MAP_H = 900, 520
+TOOLS = (("move", "Move / select"), ("bend", "Add bend"), ("draw", "Draw lane"))
+HINTS = {"move": "Click a point or lane to choose it; drag a point to move it. Drag with the right button to pan.",
+         "bend": "Press on a lane where it should bend and drag the new bend into place.",
+         "draw": "Click the point to start from, then where the lane goes: another point, or free floor for a holding point."}
 
 
 def _ws(sim):
@@ -43,9 +49,9 @@ def _act(sim, action, *args):
 def _inputs(sim):
     if getattr(sim, "_route_inputs", None) is None:
         sim._route_inputs = {"name": ui.SimpleStringModel("Inbound to Stingray"), "x": ui.SimpleFloatModel(0.0),
-                             "y": ui.SimpleFloatModel(0.0), "dx": ui.SimpleFloatModel(-0.8), "dy": ui.SimpleFloatModel(0.0),
+                             "y": ui.SimpleFloatModel(0.0), "px": ui.SimpleFloatModel(0.0), "py": ui.SimpleFloatModel(0.0),
                              "speed": ui.SimpleFloatModel(1.0), "path": ui.SimpleStringModel(str(Path.home() / "warehouse_routes.json")),
-                             "source": 0, "destination": 0, "role": 0, "direction": 0, "resource": 0, "from": 0, "to": 0, "move": 0}
+                             "source": 0, "destination": 0, "role": 0, "direction": 0, "resource": 0}
     return sim._route_inputs
 
 
@@ -82,41 +88,53 @@ def _button(text, icon, fn, primary=False, enabled=True):
 # ---- the candidate network: every edit makes a new candidate and redraws its guides --------------------------------------------
 
 def set_candidate(sim, net, message=""):
+    _map(sim).undo = [*_map(sim).undo[-49:], sim._draft.network]
     sim._draft = sim._route_editor.draft_of(net)
     draw_guides(sim)
     _say(sim, message)
 
 
 def draw_guides(sim):
-    """Non-colliding guide curves of the candidate's routes in the session layer (never the scene file); excluded from the Nav2 map,
-    so the FMS still requires reservations."""
+    """Non-colliding guides of the AGV lanes in the session layer (never the scene file): green one-way, blue two-way, amber controlled
+    areas (slide 20). Excluded from the Nav2 map, so the FMS still requires reservations."""
     stage, net = sim._stage, _net(sim)
     if stage is None or net is None:
         return
-    from pxr import Gf, Sdf, Usd, UsdGeom, Vt
+    from pxr import Gf, Usd, UsdGeom, Vt
 
+    owned = {e for named in net.get("routes", []) for e in named["edges"]}
+    lanes = [e for e in net["edges"] if "pallet" in e["roles"] or e["id"] in owned]
+    boxes = [r["bounds"] for r in net["resources"] if r["kind"] == "junction"]
     with Usd.EditContext(stage, stage.GetSessionLayer()):
         if stage.GetPrimAtPath(GUIDES):
             stage.RemovePrim(GUIDES)
-        lanes = {e["id"]: e for e in net["edges"]}
-        for index, named in enumerate(net.get("routes", [])):
-            owned = [lanes[e]["points"] for e in named["edges"] if e in lanes]
-            if not owned:
+        for name, colour, width, curves in (
+                ("OneWay", (0.46, 0.73, 0.0), 0.12, [e["points"] for e in lanes if e["one_way"]]),
+                ("TwoWay", (0.2, 0.5, 1.0), 0.12, [e["points"] for e in lanes if not e["one_way"]]),
+                ("ControlledAreas", (0.95, 0.6, 0.1), 0.06, [[(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)] for x0, y0, x1, y1 in boxes])):
+            if not curves:
                 continue
-            curve = UsdGeom.BasisCurves.Define(stage, f"{GUIDES}/Route_{index:02d}")
+            curve = UsdGeom.BasisCurves.Define(stage, f"{GUIDES}/{name}")
             curve.CreateTypeAttr(UsdGeom.Tokens.linear)
-            curve.CreatePointsAttr(Vt.Vec3fArray([Gf.Vec3f(x, y, 0.05) for points in owned for x, y in points]))
-            curve.CreateCurveVertexCountsAttr(Vt.IntArray([len(points) for points in owned]))
-            curve.CreateWidthsAttr(Vt.FloatArray([0.12]))
-            curve.CreateDisplayColorAttr(Vt.Vec3fArray([Gf.Vec3f(0.46, 0.73, 0.0)]))
-            curve.GetPrim().CreateAttribute("warehouse:routeName", Sdf.ValueTypeNames.String).Set(named["name"])
+            curve.CreatePointsAttr(Vt.Vec3fArray([Gf.Vec3f(x, y, 0.05) for points in curves for x, y in points]))
+            curve.CreateCurveVertexCountsAttr(Vt.IntArray([len(points) for points in curves]))
+            curve.CreateWidthsAttr(Vt.FloatArray([width]))
+            curve.SetWidthsInterpolation(UsdGeom.Tokens.constant)
+            curve.CreateDisplayColorAttr(Vt.Vec3fArray([Gf.Vec3f(*colour)]))
 
 
 # ---- actions ------------------------------------------------------------------------------------------------------------------
 
 def _open(sim, step, name=None):
+    if name != sim._route_name:  # another route: frame it anew
+        _map(sim).view = _map(sim).selected = _map(sim).start = None
     sim._route_step, sim._route_name = step, name
     _say(sim, "")
+
+
+def _edit_lanes(sim):
+    """The forklift lanes as they are, without naming a route first."""
+    _open(sim, "geometry")
 
 
 def _new(sim):
@@ -143,11 +161,8 @@ def _delete(sim, name):
 
 
 def _from_missions(sim):
-    net = _net(sim)
-    for mission, role, source, destination in sim._route_editor.prepare(sim._stage).spec.journeys:
-        if source in {n["id"] for n in net["nodes"]} and destination in {n["id"] for n in net["nodes"]}:
-            net = _ws(sim).new_route(net, mission, source, destination, role)
-    set_candidate(sim, net, "One route per scene mission, over the existing lanes")
+    journeys = sim._route_editor.prepare(sim._stage).spec.journeys
+    set_candidate(sim, _ws(sim).from_missions(_net(sim), journeys), "One route per scene mission, over the existing lanes")
 
 
 def _export(sim):
@@ -184,17 +199,6 @@ def _confirm_holding(sim):
     net, node_id = _ws(sim).place_holding(_net(sim), sim._route_name, (inputs["x"].as_float, inputs["y"].as_float))
     set_candidate(sim, net, f"{node_id} placed: draw the lanes through it")
     sim._route_step = "geometry"
-
-
-def _add_lane(sim, a, b):
-    set_candidate(sim, _ws(sim).add_lane(_net(sim), sim._route_name, a, b), f"Lane {a} to {b} added")
-
-
-def _move(sim, node_id):
-    inputs = _inputs(sim)
-    dx, dy = inputs["dx"].as_float, inputs["dy"].as_float
-    set_candidate(sim, _ws(sim).move_node(_net(sim), node_id, dx, dy), f"Candidate changed: {node_id} moved ({dx:+.1f}, {dy:+.1f}) m. Revalidate.")
-    sim._route_step = "validate"
 
 
 def _apply_rules(sim, resources, validate=False):
@@ -236,6 +240,227 @@ def _guided_test(sim, number, named):
     _say(sim, f"Guided route test of {named['name']}: {', '.join(started)} driving it empty")
 
 
+# ---- the lane map: what the mouse does on it -----------------------------------------------------------------------------------
+
+def _map(sim):
+    if getattr(sim, "_route_map", None) is None:
+        sim._route_map = SimpleNamespace(view=None, tool="move", selected=None, start=None, drag=None, undo=[], floor=None, loading=None,
+                                         provider=None, widget=None)
+    return sim._route_map
+
+
+def _role(sim):
+    return _ws(sim).route(_net(sim), sim._route_name)["role"] if sim._route_name else "pallet"
+
+
+def _floor(sim):
+    """The occupancy map behind the lanes, read off the Kit thread; None until it is there. Without it the lanes can still be edited: the
+    validation names a missing map."""
+    state = _map(sim)
+    try:
+        if state.floor is None and state.loading is None and sim._stage is not None:
+            state.loading = sim._executor.submit(sim._route_editor.floor, sim._route_editor.prepare(sim._stage).map_path)
+        if state.floor is None and state.loading is not None and state.loading.done():
+            state.floor = state.loading.result()
+    except (ValueError, OSError):
+        pass
+    return state.floor
+
+
+def _paint(sim, net=None):
+    import numpy as np
+
+    state, issue = _map(sim), _issue(sim)
+    image = sim._route_schematic.render(net or _net(sim), sim._route_name, issue_at=issue and tuple(issue["at"]), width=MAP_W, height=MAP_H,
+                                        view=state.view, role=_role(sim), selected=state.selected, floor=state.floor)
+    if state.provider is None:
+        state.provider = ui.ByteImageProvider()
+    state.provider.set_bytes_data(list(np.ascontiguousarray(image).tobytes()), [MAP_W, MAP_H])
+
+
+def _shaped(sim, x, y):
+    """The candidate with what is being dragged dropped at map pixel (x, y), and what is chosen then."""
+    state, ws, net = _map(sim), _ws(sim), _net(sim)
+    at = state.view.world(x, y)
+    if state.drag[0] == "bend":
+        net, index = ws.add_point(net, state.drag[3], at)
+        return net, ("point", state.drag[3], index)
+    return _placed(ws, net, state.selected, at), state.selected
+
+
+def _placed(ws, net, chosen, at):
+    if chosen[0] == "point":
+        return ws.move_point(net, chosen[1], chosen[2], at)
+    node = ws.node(net, chosen[1])
+    return ws.move_node(net, chosen[1], at[0] - node["x"], at[1] - node["y"])
+
+
+def _press(sim, x, y, button):
+    state, net = _map(sim), _net(sim)
+    if button == 1:
+        state.drag = ("pan", x, y, state.view)
+        return
+    if button != 0:
+        return
+    at = state.view.world(x, y)
+    hit = _ws(sim).pick(net, at, 9 / state.view.scale, _role(sim))
+    if state.tool == "draw":
+        _act(sim, _draw, hit[1] if hit and hit[0] == "node" else None, at)
+    elif state.tool == "bend":
+        if hit and hit[0] in ("lane", "point"):
+            state.drag = ("bend", x, y, hit[1])
+    else:
+        state.selected = hit
+        state.drag = ("item", x, y) if hit and hit[0] != "lane" else ("choose", x, y)
+        _paint(sim)
+
+
+def _drag(sim, x, y):
+    state = _map(sim)
+    if state.drag is None:
+        return
+    if state.drag[0] == "pan":
+        state.view = state.drag[3].pan(x - state.drag[1], y - state.drag[2])
+        _paint(sim)
+    elif state.drag[0] in ("item", "bend"):
+        try:
+            _paint(sim, _shaped(sim, x, y)[0])
+        except ValueError:
+            pass  # a port stays where it is; the release says why
+
+
+def _release(sim, x, y):
+    """Dropping makes the new candidate; the page is only rebuilt now, never under a pressed mouse."""
+    state = _map(sim)
+    drag = state.drag
+    if drag is None:
+        return
+    moved = max(abs(x - drag[1]), abs(y - drag[2])) > 3
+    if drag[0] == "bend" or drag[0] == "item" and moved:
+        _act(sim, _drop, x, y)
+    state.drag = None
+    _fill_place(sim)
+    sim._setup_frame.rebuild()
+
+
+def _drop(sim, x, y):
+    net, chosen = _shaped(sim, x, y)
+    _map(sim).selected = chosen
+    set_candidate(sim, net, _verdict(sim, net, chosen))
+
+
+def _draw(sim, node_id, at):
+    state = _map(sim)
+    if state.start is None:
+        if node_id is None:
+            raise ValueError("Start the lane at a point: a port, a junction or a holding point")
+        state.start, state.selected = node_id, ("node", node_id)
+        return _say(sim, f"From {node_id}: click where the lane goes")
+    begin = state.start
+    net, reached = _ws(sim).draw_lane(_net(sim), sim._route_name, begin, node_id or at)
+    state.start = None if _ws(sim).node(net, reached)["kind"] in ("port", "junction") else reached
+    state.selected = ("lane", f"L_{begin}_{reached}")
+    set_candidate(sim, net, _verdict(sim, net, state.selected))
+
+
+def _verdict(sim, net, chosen):
+    """What the edit did to the room beside the lanes it touched, at once; the validation checks everything."""
+    grid, role = _floor(sim), _role(sim)
+    lanes = [e for e in net["edges"] if chosen[1] in (e["id"], e["a"], e["b"]) and role in e["roles"]]
+    text = f"Candidate changed: {chosen[1]}. Revalidate before saving."
+    if grid is None or not lanes:
+        return text
+    free, needs = min(sim._route_editor.room(grid, e["points"], role) for e in lanes)
+    return f"{text} {free:.2f} m free beside the lane, the loaded vehicle needs {needs:.2f} m" + ("" if free >= needs else ": TOO NARROW")
+
+
+def _place(sim):
+    inputs, state = _inputs(sim), _map(sim)
+    net = _placed(_ws(sim), _net(sim), state.selected, (inputs["px"].as_float, inputs["py"].as_float))
+    set_candidate(sim, net, _verdict(sim, net, state.selected))
+
+
+def _spot(sim):
+    """Where the chosen point is, or None."""
+    chosen, net = _map(sim).selected, _net(sim)
+    if chosen and chosen[0] == "node":
+        found = next((n for n in net["nodes"] if n["id"] == chosen[1]), None)
+        return found and (found["x"], found["y"])
+    if chosen and chosen[0] == "point":
+        edge = next((e for e in net["edges"] if e["id"] == chosen[1]), None)
+        return tuple(edge["points"][chosen[2]]) if edge and chosen[2] < len(edge["points"]) - 1 else None
+    return None
+
+
+def _fill_place(sim):
+    spot = _spot(sim)
+    if spot:
+        _inputs(sim)["px"].set_value(round(spot[0], 2))
+        _inputs(sim)["py"].set_value(round(spot[1], 2))
+
+
+def _remove(sim):
+    state, ws = _map(sim), _ws(sim)
+    kind, name, *index = state.selected
+    net = ws.remove_point(_net(sim), name, index[0]) if kind == "point" else ws.delete_lane(_net(sim), name)
+    state.selected, state.start = None, None
+    set_candidate(sim, net, f"Bend removed from {name}" if index else f"Deleted {name}. Validation tells whether every journey still has a way.")
+
+
+def _direction(sim, direction):
+    name = _map(sim).selected[1]
+    set_candidate(sim, _ws(sim).set_lane(_net(sim), name, direction=direction), f"{name}: direction changed. Revalidate before saving.")
+
+
+def _take_off(sim):
+    name = _map(sim).selected[1]
+    net = _ws(sim).set_lane(_net(sim), name, role=_role(sim), allowed=False)
+    _map(sim).selected = None
+    set_candidate(sim, net, f"{name} is closed to this vehicle type; the others keep it")
+
+
+def _undo(sim):
+    state = _map(sim)
+    if state.undo:
+        state.selected = state.start = None
+        sim._draft = sim._route_editor.draft_of(state.undo.pop())
+        draw_guides(sim)
+        _say(sim, "Undone")
+
+
+def _tool(sim, tool):
+    _map(sim).tool, _map(sim).start = tool, None
+    _say(sim, "")
+
+
+def _zoom(sim, factor):
+    state = _map(sim)
+    state.view = state.view.zoom(factor, _spot(sim)) if factor else None  # None: fit again
+    sim._setup_frame.rebuild()
+
+
+def _issue(sim):
+    outcome = sim._route_outcome
+    if outcome is None or outcome.passed or outcome.hash != sim._draft.hash:
+        return None
+    return next((i for i in outcome.issues if i.get("at")), None)
+
+
+def _fix(sim, issue):
+    """R04 > R04B: the map, at the place that failed."""
+    _open(sim, "geometry", sim._route_name)
+    if issue and issue.get("at"):
+        state, at = _map(sim), tuple(issue["at"])
+        state.selected = _ws(sim).pick(_net(sim), at, 2.0, _role(sim))
+        state.view = sim._route_schematic.fit(_net(sim), sim._route_name, MAP_W, MAP_H, _role(sim)).zoom(4, at)
+        _fill_place(sim)
+
+
+def _check_lanes(sim):
+    _open(sim, "validate", sim._route_name)
+    sim._validate_route()
+
+
 # ---- pages --------------------------------------------------------------------------------------------------------------------
 
 def page(sim, stage):
@@ -268,7 +493,9 @@ def library(sim, net):
     selected = min(getattr(sim, "_route_selected", 0) or 0, max(len(rows) - 1, 0))
     with w.panel("Routes", height=w.table_height(max(len(rows), 1), 32, 150), subtitle="graph revisions: draft, saved, active"):
         with ui.HStack(height=34, spacing=8):
-            _button("New route", "pin", lambda: _act(sim, _new), primary=True)
+            _button("Edit AGV lanes", "gear", lambda: _act(sim, _edit_lanes), primary=True)
+            _button("New route", "pin", lambda: _act(sim, _new))
+            _button("Load authored lanes", "file", sim._load_route_draft)  # after an update that changed them
             _button("Import", "folder", lambda: _act(sim, _import))
             _button("Export", "doc", lambda: _act(sim, _export))
             _field(_inputs(sim)["path"])
@@ -291,9 +518,10 @@ def library(sim, net):
 
 
 def _stepper(sim):
-    order = [key for key, _ in STEPS]
+    steps = STEPS if sim._route_name or sim._route_step == "endpoints" else [s for s in STEPS if s[0] in ("geometry", "validate")]
+    order = [key for key, _ in steps]
     current = order.index(sim._route_step) if sim._route_step in order else len(order)
-    w.stepper([(title, "done" if i < current else "current" if i == current else "pending") for i, (_, title) in enumerate(STEPS)])
+    w.stepper([(title, "done" if i < current else "current" if i == current else "pending") for i, (_, title) in enumerate(steps)])
 
 
 def _schematic(sim, net, issue_at=None):
@@ -301,31 +529,35 @@ def _schematic(sim, net, issue_at=None):
 
     key = (sim._draft.hash, sim._route_name, issue_at)
     if getattr(sim, "_schematic_key", None) != key:
-        image = sim._route_schematic.render(net, sim._route_name, issue_at=issue_at, width=520, height=300)
+        image = sim._route_schematic.render(net, sim._route_name, issue_at=issue_at, width=520, height=300, role=_role(sim), floor=_floor(sim))
         if getattr(sim, "_schematic_provider", None) is None:
             sim._schematic_provider = ui.ByteImageProvider()
         sim._schematic_provider.set_bytes_data(list(np.ascontiguousarray(image).tobytes()), [520, 300])
         sim._schematic_key = key
-    with w.panel("Schematic", height=380, subtitle="green: this route · amber: holding · blue: conflict resource"):
+    with w.panel("Schematic", height=380, subtitle="green one-way, blue two-way, amber controlled areas"):
         ui.ImageWithProvider(sim._schematic_provider, height=300, fill_policy=ui.IwpFillPolicy.IWP_PRESERVE_ASPECT_FIT)
 
 
 def editor(sim, stage, net):
     with ui.HStack(height=34, spacing=8):
         _button("Routes", "reset", lambda: _open(sim, None))
-        w.label(sim._route_name or "New route", "section", height=34)
+        w.label(sim._route_name or ("New route" if sim._route_step == "endpoints" else "Forklift AGV lanes"), "section", height=34)
     if sim._route_step == "revision":
         revision(sim, net)
         return
     _stepper(sim)
+    if sim._route_step == "geometry":
+        geometry(sim, net)
+        w.info_line(status(sim)[0], "doc", "#FFFFFF")
+        return
     outcome = sim._route_outcome if sim._route_outcome is not None and sim._route_outcome.hash == sim._draft.hash else None
-    issue_at = next((tuple(i["at"]) for i in outcome.issues if i.get("at")), None) if outcome and not outcome.passed else None
+    issue = _issue(sim)
     with ui.HStack(spacing=12, height=0):
         with ui.VStack(spacing=10, height=0):
-            {"endpoints": endpoints, "holding": holding, "geometry": geometry, "rules": rules, "validate": validation}[sim._route_step](
+            {"endpoints": endpoints, "holding": holding, "rules": rules, "validate": validation}[sim._route_step](
                 sim, stage, net, outcome)
         with ui.VStack(width=ui.Pixel(560), height=0):
-            _schematic(sim, net, issue_at)
+            _schematic(sim, net, issue and tuple(issue["at"]))
     w.info_line(status(sim)[0], "doc", "#FFFFFF")
 
 
@@ -383,31 +615,76 @@ def holding(sim, stage, net, outcome):
             _button("No holding point", "play", lambda: _open(sim, "geometry", sim._route_name))
 
 
-def geometry(sim, stage, net, outcome):
-    """R02: draw the route's own lanes (source, holding point, junction) and join the existing trunk; R04B moves a node."""
-    named = _ws(sim).route(net, sim._route_name)
-    nodes = sorted(n["id"] for n in net["nodes"] if n["kind"] in ("port", "holding", "junction", "via"))
-    with w.panel("Draw route geometry", height=420):
-        with ui.HStack(height=34, spacing=8):
-            w.label("Lane from", "muted", width=ui.Pixel(80), height=34)
-            a = _combo(sim, "from", nodes)
-            w.label("to", "muted", width=ui.Pixel(24), height=34)
-            b = _combo(sim, "to", nodes)
-            _button("Add lane", "pin", lambda: _act(sim, _add_lane, a, b))
-        w.label("Lanes of this route: " + (", ".join(named["edges"]) or "none yet (it runs over shared lanes)"), "small", word_wrap=True,
-                height=0)
-        w.label("Legend: green one-way lane of this route · grey two-way trunk · blue controlled zone", "small", height=22)
-        w.info_line("Guides in the scene are non-colliding and excluded from occupancy; the FMS still requires reservations.")
-        w.rule()
-        with ui.HStack(height=34, spacing=8):
-            w.label("Move", "muted", width=ui.Pixel(80), height=34)
-            moving = _combo(sim, "move", nodes)
-            w.label("dx", "muted", width=ui.Pixel(24), height=34)
-            _field(_inputs(sim)["dx"], "float", width=ui.Pixel(70))
-            w.label("dy", "muted", width=ui.Pixel(24), height=34)
-            _field(_inputs(sim)["dy"], "float", width=ui.Pixel(70))
-            _button("Move", "target", lambda: _act(sim, _move, moving))
-        _button("Configure rules", "gear", lambda: _open(sim, "rules", sim._route_name), primary=True)
+def geometry(sim, net):
+    """R02 and R04B: the lanes on the map of the floor, edited with the mouse; exact positions are typed below it."""
+    state = _map(sim)
+    _floor(sim)
+    if state.view is None:
+        state.view = sim._route_schematic.fit(net, sim._route_name, MAP_W, MAP_H, _role(sim))
+    if state.drag is None:
+        _paint(sim)
+    with ui.HStack(height=34, spacing=8):
+        for tool, text in TOOLS:
+            _button(text, None, lambda t=tool: _tool(sim, t), primary=state.tool == tool)
+        _button("Undo", "reset", lambda: _act(sim, _undo), enabled=bool(state.undo))
+        ui.Spacer(width=16)
+        _button("Zoom in", None, lambda: _zoom(sim, 1.6))
+        _button("Zoom out", None, lambda: _zoom(sim, 1 / 1.6))
+        _button("Fit", None, lambda: _zoom(sim, None))
+    w.label(HINTS[state.tool] + (f" Drawing from {state.start}." if state.start else ""), "small", height=20)
+    with ui.HStack(height=MAP_H):
+        with ui.ZStack(width=ui.Pixel(MAP_W), height=MAP_H):
+            ui.ImageWithProvider(state.provider, width=ui.Pixel(MAP_W), height=MAP_H, fill_policy=ui.IwpFillPolicy.IWP_STRETCH)
+            state.widget = ui.Rectangle(style={"background_color": 0x00000000})
+            state.widget.set_mouse_pressed_fn(lambda x, y, button, *_: _press(sim, *_pixel(state.widget, x, y), button))
+            state.widget.set_mouse_moved_fn(lambda x, y, *_: _drag(sim, *_pixel(state.widget, x, y)))
+            state.widget.set_mouse_released_fn(lambda x, y, *_: _release(sim, *_pixel(state.widget, x, y)))
+        ui.Spacer()
+    w.label("Green one-way, blue two-way, grey other vehicles only; amber controlled areas; yellow holding points, white junctions, violet ports",
+            "small", height=20)
+    _chosen(sim, net)
+    with ui.HStack(height=34, spacing=8):
+        if sim._route_name:
+            _button("Configure rules", "gear", lambda: _open(sim, "rules", sim._route_name))
+        _button("Validate lanes", "play", lambda: _check_lanes(sim), primary=True, enabled=sim._route_future is None)
+        w.info_line("The draft changes nothing on the floor: the AGVs use it once it is validated, saved and activated.")
+
+
+def _pixel(widget, x, y):
+    """Mouse callbacks report screen positions: the pixel of the map under the pointer."""
+    scale = MAP_W / (widget.computed_width or MAP_W)
+    return (x - widget.screen_position_x) * scale, (y - widget.screen_position_y) * scale
+
+
+def _chosen(sim, net):
+    """The point or lane chosen on the map, and what can be done with it."""
+    state = _map(sim)
+    kind, name = (state.selected or (None, None))[:2]
+    edge = next((e for e in net["edges"] if e["id"] == name), None)
+    node = next((n for n in net["nodes"] if n["id"] == name), None)
+    with w.panel("Chosen on the map", height=96):
+        if kind == "node" and node and node["kind"] in ("port", "dock"):
+            w.label(f"{name}: a {node['kind']}, fixed to its docking pose in the scene", "", height=34)
+        elif kind in ("node", "point") and _spot(sim):
+            with ui.HStack(height=34, spacing=8):
+                w.label(f"{name} ({node['kind']})" if kind == "node" else f"Bend {state.selected[2]} of {name}", "", height=34)
+                for axis in ("px", "py"):
+                    w.label("x (m)" if axis == "px" else "y (m)", "muted", width=ui.Pixel(44), height=34)
+                    _field(_inputs(sim)[axis], "float", width=ui.Pixel(90))
+                _button("Place", "target", lambda: _act(sim, _place))
+                if kind == "point":
+                    _button("Remove bend", "stop", lambda: _act(sim, _remove))
+        elif kind == "lane" and edge:
+            with ui.HStack(height=34, spacing=8):
+                w.label(f"{name}: {edge['a']} to {edge['b']}", "", height=34)
+                _button("Two-way", None, lambda: _act(sim, _direction, "two-way"), primary=not edge["one_way"])
+                _button(f"Only to {edge['b']}", None, lambda: _act(sim, _direction, "forward"), primary=edge["one_way"])
+                _button(f"Only to {edge['a']}", None, lambda: _act(sim, _direction, "backward"))
+                if len(edge["roles"]) > 1:
+                    _button("Close to this vehicle", None, lambda: _act(sim, _take_off))
+                _button("Delete lane", "stop", lambda: _act(sim, _remove))
+        else:
+            w.label("Nothing chosen yet", "muted", height=34)
 
 
 def rules(sim, stage, net, outcome):
@@ -452,13 +729,8 @@ def validation(sim, stage, net, outcome):
             w.info_line("An edit after validation clears the passed status. Return to validation before saving or activation.")
             _button("Save revision", "doc", lambda: _act(sim, _save), primary=True, enabled=not busy)
         else:
-            located = next((i for i in outcome.issues if i.get("at")), None)
-            if located:
-                nodes = sorted(n["id"] for n in net["nodes"] if n["kind"] in ("port", "holding", "junction", "via"))
-                if located["subject"] in nodes:
-                    _inputs(sim)["move"] = nodes.index(located["subject"])
             w.info_line("Save / activate remains blocked for this invalid candidate. Fix the issue and revalidate.", "bad_circle", "#F0AA28")
-            _button("Fix in editor", "gear", lambda: _open(sim, "geometry", sim._route_name), primary=True)
+            _button("Fix in editor", "gear", lambda: _act(sim, _fix, _issue(sim)), primary=True)
 
 
 def revision(sim, net):

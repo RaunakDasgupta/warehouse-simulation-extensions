@@ -274,15 +274,17 @@ def agv_route(network, start, goal, radius, role="pallet", free_zone=FREE_ZONE):
     (the leg's fillet and clearance checks decide). None if there is no such route."""
     if start not in network.nodes or goal not in network.nodes:
         return None
-    arcs = network._arcs(role)
+    arcs, drawn = network._arcs(role), rn.drawn_lanes(network, start, goal, role)
     target = network.nodes[goal]
     seen, queue, previous, tie = {}, [(0.0, 0, start, None)], {}, 0
+    driven = {}  # metres from the start: the cost of a drawn lane is less than its length
     while queue:
         cost, _, node, arrived = heapq.heappop(queue)
         if node == goal:
             break
         if seen.get((node, arrived), math.inf) < cost:
             continue
+        so_far = driven.get((node, arrived), 0.0)
         for neighbour, edge, forward in arcs.get(node, ()):
             gear, extra, cusp = "forward", 0.0, False
             if arrived is not None:
@@ -293,7 +295,7 @@ def agv_route(network, start, goal, radius, role="pallet", free_zone=FREE_ZONE):
                 _, (in_heading, in_run) = _ends(in_edge, in_forward)
                 turn = math.remainder(out_heading - in_heading, math.tau)
                 here = network.nodes[node]
-                near_end = cost <= free_zone or math.dist((here.x, here.y), (target.x, target.y)) <= free_zone
+                near_end = so_far <= free_zone or math.dist((here.x, here.y), (target.x, target.y)) <= free_zone
                 gear = in_gear
                 if from_start or near_end or neighbour == goal or roundable(turn, in_run, out_run, radius):
                     pass
@@ -302,9 +304,10 @@ def agv_route(network, start, goal, radius, role="pallet", free_zone=FREE_ZONE):
                 else:
                     continue
             state = (edge, forward, gear, node == start, cusp)
-            step = cost + extra + length(edge.points)
+            step = cost + extra + length(edge.points) * (rn.DRAWN_COST if edge.id in drawn else 1.0)
             if step < seen.get((neighbour, state), math.inf):
                 seen[(neighbour, state)] = step
+                driven[(neighbour, state)] = so_far + extra + length(edge.points)
                 previous[(neighbour, state)] = (node, arrived)
                 tie += 1
                 heapq.heappush(queue, (step, tie, neighbour, state))
@@ -443,6 +446,20 @@ def job_legs(network, start, goals, clear=None, radius=rn.DEFAULT_TURN_RADIUS["p
     first = first_leg(network, start, poses[0], names[0], clear, radius)
     second = agv_leg(network, poses[0], names[0], poses[1], names[1], radius, clear)
     return [first, second]
+
+
+def undrivable(network, poses, journeys, clear, radius=rn.DEFAULT_TURN_RADIUS["pallet"]):
+    """The loaded legs of the pallet journeys (source port, destination port), and the empty legs from every destination to every source,
+    that the guided controller could not drive on these lanes: [(from, to, reason)]. `poses`: port -> its docked pose."""
+    journeys = [(a, b) for a, b in journeys if a in poses and b in poses]
+    empty = [(b, a) for a in sorted({a for a, _ in journeys}) for b in sorted({b for _, b in journeys})]
+    problems = []
+    for a, b in dict.fromkeys(journeys + empty):
+        try:
+            agv_leg(network, poses[a], a, poses[b], b, radius, clear)
+        except ValueError as error:
+            problems.append((a, b, str(error)))
+    return problems
 
 
 def aside_leg(start, spot, radius=rn.DEFAULT_TURN_RADIUS["pallet"], clear=None):

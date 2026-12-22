@@ -75,16 +75,16 @@ def build(sim, title, tabs):
     """Create the window and every named widget the extension updates later."""
     sim._window = ui.Window(title, width=1180, height=860, visible=True)
     w.apply_style(sim._window)
-    sim._discover_button = w.IconButton("Discover & Validate", "play", sim._discover, primary=True)
+    sim._discover_button = w.IconButton("Discover & Validate", "check", sim._discover)
     sim._initialize_button = w.IconButton("Initialize Run", "gear", lambda: sim._run_action("initialize"))
-    sim._start_button = w.IconButton("Start", "play", lambda: sim._run_action("start"))
+    sim._start_button = w.IconButton("Start simulation", "play", sim._start_pressed, primary=True)
     sim._pause_run_button = w.IconButton("Pause", "pause", lambda: sim._run_action("pause"))
     sim._stop_button = w.IconButton("Stop", "stop", lambda: sim._run_action("stop"))
     sim._reset_run_button = w.IconButton("Reset", "reset", lambda: sim._run_action("reset"))
     sim._run_button = w.IconButton("Run real mission", "play", sim._run_from_ui, primary=True)
     sim._pause_button = w.IconButton("Pause / resume", "pause", sim._toggle_pause)
     sim._reset_button = w.IconButton("Reset", "reset", sim._reset)
-    fleet_buttons = (sim._discover_button, sim._initialize_button, sim._start_button, sim._pause_run_button, sim._stop_button, sim._reset_run_button)
+    fleet_buttons = (sim._start_button, sim._pause_run_button, sim._stop_button)  # the single steps are under Run & results
     legacy_buttons = (sim._run_button, sim._pause_button, sim._reset_button)
     for button in (*fleet_buttons, *legacy_buttons):
         button.visible = False  # the mode is known once the stage is read (see set_mode)
@@ -116,7 +116,7 @@ def build(sim, title, tabs):
 
 def set_mode(sim, fleet):
     """Show the fleet controls and tabs for a fleet scene, or the single-mission controls for the legacy scene."""
-    for button in (sim._discover_button, sim._initialize_button, sim._start_button, sim._pause_run_button, sim._stop_button, sim._reset_run_button):
+    for button in (sim._start_button, sim._pause_run_button, sim._stop_button):
         button.visible = fleet
     for button in (sim._run_button, sim._pause_button, sim._reset_button):
         button.visible = not fleet
@@ -202,6 +202,12 @@ def overview_page(sim, stage):
         w.chip(f"Setup {setup['number']:02d} " + ("restored" if restored else "saved") if setup else "No saved setup", "ok" if restored else "warn")
         w.chip(f"Graph r{active['number']} active" if active else "No active graph", "ok" if active else "warn")
         w.chip(f"{len(rows)} vehicles", "ok" if rows else "warn")
+    counts = sim._setup_view.summary(stage)
+    checks = sim._run_control.checklist(sim._run, error=sim._start_error(), vehicles=counts["vehicles"], ports=counts["access_points"],
+                                        setup_ready=sim._setup_ready(), active=(active or {}).get("number"))
+    with w.panel("Start checklist", height=150, subtitle="Start simulation (top right) carries out every open step, in this order"):
+        for text, ok in checks:
+            w.check_chip(text, ok)
     with w.panel("Warehouse overview", height=w.table_height(len(rows) or 1, 32, 48)):
         w.table([("Vehicle", 150), ("Role", 230), ("State", 0)],
                 [[name, ROLE_LABELS.get(role, role), states.get(name, "FMS not running")] for name, role, _, _ in rows]
@@ -354,8 +360,11 @@ def overview_tab(sim, stage):
         w.tile("cube", counts["load_templates"], "load templates", 210)
         w.tile("doc", len(sim._loads), "loads in the ledger", 230)
         w.tile("target", f"{len(held)}/{len(sim._slots)}", "station slots in use", 230)
-    with w.panel("Run", height=90):
+    with w.panel("Run", height=134, subtitle="single steps, for diagnosis: Start simulation does them all"):
         w.info_line(chip.label, "ok_circle" if chip.ok else "bad_circle", "#FFFFFF")
+        with ui.HStack(height=34, spacing=8):
+            for button in (sim._discover_button, sim._initialize_button, sim._reset_run_button):
+                button.build()
     with w.panel("Loads by state", height=w.table_height(len(by_state) or 1, 32)):
         w.table([("State", 260), ("Loads", 0)], [[("chip", str(state), None), str(count)] for state, count in sorted(by_state.items(), key=str)]
                 or [["none reported", ""]], row_height=32)

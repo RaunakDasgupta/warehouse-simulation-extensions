@@ -56,7 +56,7 @@ run. The per-extension READMEs cover the details; the last-run status and what i
 | Part | Owns | Does not |
 |---|---|---|
 | Storefront API (the WMS) | Orders, stock, loads, the slot ledger, missions, the run and its epoch, route revisions, returns | Move a vehicle or edit the scene |
-| **Simulator** window | Run buttons (Discover & Validate, Initialize Run, Start, Pause, Stop, Reset), scene effects (creates a load at its source port), commissioning flags (session layer only), starting the Nav2 stacks | Decide which vehicle drives where |
+| **Simulator** window | Run buttons (Start simulation, Pause, Stop; the single steps under Run & results), scene effects (creates a load at its source port), commissioning flags (session layer only), starting the Nav2 stacks | Decide which vehicle drives where |
 | **Vehicles** | Scoped wheel controls per vehicle, one namespaced Nav2 stack per vehicle (started 6 s apart; a stack is *running* only when every Nav2 server is lifecycle-active) | Take goals itself |
 | **FMS** tab | Queue and scheduler, destination reservation, Nav2 path planning, traffic grants, one long-lived ROS worker per vehicle, pickup and placement confirmation, packing emulation, shipping receipt, step-aside for an idle vehicle that blocks a path | Create orders |
 | **WMS** tab | A read view of orders, stock, loads, slots, transports; return decisions | Claim or update missions (the FMS does that through the same client) |
@@ -80,10 +80,15 @@ run. The per-extension READMEs cover the details; the last-run status and what i
 
 ### Running a run
 
+**Start simulation** does all of steps 1–3 with one press, and before them sets up the lanes when no route graph is active (load the authored
+network, validate, save; activated right after Play, because the gates read where the vehicles stand). It tries each step once and stops with the
+reason at the first one that fails; press it again after correcting that. **Setup → Overview** shows the checklist. The single steps stay under
+**Run & results**, for diagnosis:
+
 1. **Discover & Validate** rereads the ports, missions and vehicles from the stage. It needs no storefront connection.
 2. **Initialize Run** creates the run in the storefront. If no vehicle flag was set by hand it also commissions all five vehicles in
    simulation (estimated loaded radii 1.94 m pallet, 0.8 m carton, 1.4 m trolley; ports marked docking-validated; session layer only).
-   The line above the buttons must read `ready`. A leftover `RecoveryHold` (after an API restart) is closed with **Reset**, then initialize again.
+   The line above the buttons must read `ready`. A leftover `RecoveryHold` (after an API restart) is closed with **Stop**, then start again.
 3. **Start** installs the scoped wheel controls, puts the five Nav2 stacks on *standby* and plays the timeline. The FMS starts a vehicle's
    stack only when it picks that vehicle for a job, or when a parked vehicle must step aside; the stack then stays up until Stop.
    **Vehicles → Start Nav2 stacks** still starts all five. Watch **Vehicles → Nav2 stacks**: a vehicle
@@ -123,7 +128,7 @@ run. The per-extension READMEs cover the details; the last-run status and what i
 | You see | Likely cause | Do |
 |---|---|---|
 | SSL error or no response from the API | Wrong port (8000 is another program) | Use 8001; check `apiUrl` |
-| Discover & Validate or Initialize Run shows nothing, or `RecoveryHold` | API restarted, token mismatch or API down | Check the notice under the buttons; **Reset**, then initialize |
+| Discover & Validate or Initialize Run shows nothing, or `RecoveryHold` | API restarted, token mismatch or API down | Check the notice under the buttons; **Stop**, then **Start simulation** |
 | A vehicle stays *starting* in Nav2 stacks | Nav2 servers not active yet, or ROS discovery is slow | Wait; confirm `pixi run zenoh` is running; after about 4 minutes the stack is restarted once, then marked failed |
 | Job waits on "Waiting for X to clear the path" | A parked vehicle is in the path | The FMS asks that vehicle to step aside after 8 s, if its stack is running |
 | `Interlocked` | A worker exit, lost telemetry, a corridor breach or a controls fault | Stop the timeline, confirm the robot stopped and no goal is active, then **Clear selected interlock** |
@@ -190,6 +195,14 @@ footprint to clear, reservations to release and state to reconcile; **R08** show
 switch and runs the guided route test. Pure logic: `route_workspace.py`, `route_schematic.py`;
 layout: `routes_view.py`.
 
+**Edit AGV lanes** (and the geometry step of a route) shows the forklift lanes on the occupancy map: green one-way, blue two-way, amber
+controlled areas, grey lanes of other vehicles. Drag a point or bend, **Add bend**, **Draw lane** (a click on free floor makes a holding point),
+make a lane one-way, close it to the AGVs or delete it, **Undo**; the right button pans. Ports and docks are fixed to the scene, and a junction
+takes its controlled area along. Each edit shows the free space beside the lane at once. Validation also has the guided AGV's own path planner
+(`router/agv_legs.py`) try every loaded and empty trip, so lanes it cannot steer are refused before they are saved. Lanes drawn for a named route
+are taken for that journey even when a shared way is shorter. New lanes join at ports, existing junctions and holding points; a new junction in
+the middle of a lane still has to be authored in `fleet_routes.usda`.
+
 ### Station slots and load creation
 
 The Setup tab reads the composed scene and the warehouse ledger's slots. Each port in
@@ -226,9 +239,9 @@ The tabs appear in the fleet scene. Stations has no UI.
 
 ### Run controls
 
-In the fleet scene the Simulator window shows a run row: **Discover & Validate**,
-**Initialize Run**, **Start/Resume**, **Pause**, **Stop** and **Reset** (Reset
-stops the open run so a new one can be initialized). Each button is enabled only
+In the fleet scene the Simulator window shows **Start simulation** (**Resume** when paused, **Cancel start** while it works through its
+steps), **Pause** and **Stop**; **Discover & Validate**, **Initialize Run** and **Reset** (closes the open run, as Stop does) are under Run &
+results. A new Start after Stop stops the timeline and replaces the old run's wheel controls itself. Each button is enabled only
 when the warehouse ledger allows that transition, and the line above them shows the
 actual run state read from the ledger's current run. Initialize Run binds the new
 run to SHA-256 fingerprints of `Final_Assembly.usd` and the two fleet config layers.

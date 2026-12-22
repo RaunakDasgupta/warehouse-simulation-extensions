@@ -203,7 +203,7 @@ inbound → Stingray) and 1 trolley with the two retail orders (AMR_03: sorting 
 2. Writes `scenario.json` in the evidence folder: `--retail` carton orders (`ORD_9001`...) and `--bulk` pallet orders (`ORD_9101`...), all at
    simulated second 0, and the bay stock they need (`R-1` in AutoStore, `B-1` in ASRS and Inbound).
 3. Starts Isaac through your pixi workspace with the warehouse extensions, the order source set to `scenario`, and the dry-run driver,
-   which presses Initialize Run and Start and then only watches.
+   which presses **Start simulation** and then only watches.
 4. Every 2 s the order sync reads the scenario into the ledger: each order gets its load (and a picking mission for a carton) and is
    accepted. The FMS then runs the journeys: it claims missions, has the loads created at their source ports, reserves destinations,
    plans and grants paths, and confirms pickups, placements and receipts in the ledger. A load leaves its source only after its order is
@@ -317,13 +317,18 @@ pixi run sim --ext-folder C:\warehouse-simulation-extensions\extensions --enable
 
 The **Warehouse Simulator** window opens and loads the warehouse by itself. Wait until its tabs show.
 
-**5. Route lanes** (once per database, before the run). **Setup** → **Routes**: with no active graph yet, **Load authored network**,
-then **Create routes from the scene missions** → **Validate and save the draft** → **Validate route** (all five checks must pass) →
-**Save revision** → **Request activation**. The page waits until the affected areas are clear (with nothing driving, at once) and then
-shows **Graph rN active**. All vehicles then keep to their lanes. **After pulling new
-code that changes the lanes**, repeat this step from **Load authored network**: the Simulator keeps the last active graph until you do.
+**5. Route lanes.** Nothing to do for a new database: **Start simulation** sets up the authored lanes itself. Two cases need the page
+**Setup** → **Routes**:
+- **After pulling new code that changes the lanes** (the Simulator keeps the last active graph until you do this): **Load authored lanes** →
+  **Validate and save the draft** → **Validate route** → **Save revision** → **Request activation**. It waits until the affected areas are
+  clear and then shows **Graph rN active**.
+- **To change where the AGVs drive:** **Edit AGV lanes**. Drag a point or bend; **Add bend** and **Draw lane** add to the lanes; a chosen lane
+  can be made one-way or deleted, a chosen point placed by its x and y. Then **Validate lanes** → **Save revision** → **Request activation**.
+  Check on the PC that the map follows the mouse exactly (it could not be tried outside Isaac): the point must stay under the pointer. If it does
+  not, photograph it and use the x and y fields.
 
-**6. Run.** At the top of the window: **Discover & Validate** ("Placement markers validated" may stay off) → **Initialize Run** → **Start**.
+**6. Run.** Press **Start simulation** (top right). It sets up what is missing, one step after the other: lanes, run, controls, Play, activation.
+The line under the title names the step, and the reason if one fails; correct that and press it again. **Setup** → **Overview** lists what is done.
 **Vehicles** tab, Nav2 stacks: all five must go from *starting* to *running*; allow a few minutes. The FMS then hands out the work by itself.
 A **fleet RViz** window opens with the stacks: the map (as soon as the first stack is up), every vehicle's frames, pose arrow and planned
 path, and the three Carter front cameras in their own panels. Photograph it next to the Isaac viewport. If it does not open, the
@@ -341,7 +346,7 @@ $py = "C:\warehouse-simulation-extensions\storefront\backend\venv\Scripts\python
 ```
 
 The trolley leaves only once the shop has committed both orders; if a customer cancelled one first, it is refused and AMR_03 keeps waiting. From staging it goes on to the truck dock by itself, and an
-empty trolley comes back to sorting. This needs the trolley lanes: Setup > Routes, **Load authored network**, then validate, save and activate.
+empty trolley comes back to sorting. This needs the trolley lanes: a database whose graph is older needs step 5, **Load authored lanes**.
 
 **8. What you should see**
 
@@ -371,8 +376,8 @@ a few seconds. More forklift work, in terminal D as set up in step 7:
 & $py -B ledger_cli.py replenish 1
 ```
 
-**11. If you stop halfway.** Finished orders stay finished. Start Isaac again, then **Discover & Validate**; if a run is still open press
-**Reset**; then **Initialize Run** → **Start**. The vehicles begin at their parking places and the open orders continue. Only a load that was
+**11. If you stop halfway.** Finished orders stay finished. Start Isaac again; if the line under the title still shows an open run press
+**Stop**; then **Start simulation**. The vehicles begin at their parking places and the open orders continue. Only a load that was
 *on* a vehicle (`in_transit` in the WMS tab) does not continue by itself yet. Tell the ledger it was put down at its destination,
 which is `PACKING_IN` or `SHIPPING_IN` for a carton and `OUTBOUND_PALLET` for a pallet (the port the WMS tab shows reserved for it).
 In terminal D as set up in step 7:
@@ -402,7 +407,7 @@ If it fails:
 | `nav2_mppi_controller` missing in a stack log | `pixi add ros-jazzy-nav2-mppi-controller` in `C:\IsaacSim-ros_workspaces\jazzy_ws`, then restart Isaac |
 | `nav2_collision_monitor is not installed` in a stack log | `pixi add ros-jazzy-nav2-collision-monitor` in the same folder, then restart Isaac. Optional: the AMRs drive without this extra layer |
 | `Interlocked` | Press **Stop**, check the vehicle stands still, tick the confirmation in the FMS tab, **Clear selected interlock** |
-| `RecoveryHold` | **Reset**, then Initialize Run and Start again |
+| `RecoveryHold` | **Stop**, then **Start simulation** |
 | 401 or 503 in the Logs tab | The token differs or is empty: redo step 4 in a new terminal |
 | "The warehouse ledger is not set up" | `WAREHOUSE_LEDGER_URL` was not set in terminal B: redo step 4 in a new terminal |
 | `password authentication failed` | The password in `DATABASE_URL` of `storefront\backend\.env` is wrong (terminal B reads it from there) |

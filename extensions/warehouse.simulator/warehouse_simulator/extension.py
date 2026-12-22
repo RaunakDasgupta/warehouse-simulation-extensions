@@ -180,6 +180,8 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         self._run_pending = "refresh"
         self._run_notice = None
         self._run_elapsed = 99.0
+        self._starting: set[str] | None = None  # the steps this press of Start already tried; None when no start is under way
+        self._saved_revision: tuple[int, str] | None = None  # (number, network hash) of the newest save, until the ledger read shows it
         self._slots: list[dict[str, Any]] = []
         self._loads: list[dict[str, Any]] = []
         self._slots_synced = False
@@ -391,7 +393,81 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         kinds = {kind for kind, _, _ in self._records}
         return "Port" in kinds and len(kinds) > 1
 
+    def _fms_page(self):
+        from warehouse_ui import hub
+
+        return hub.get("FMS")
+
+    def _start_pressed(self) -> None:
+        """The Start button: Resume a paused run, cancel a start under way, else carry out every step that is still open."""
+        if self._starting is not None:
+            self._starting = None
+            self._run_notice = run_control.Chip("Start cancelled: the steps already done are kept", True)
+        elif (self._run or {}).get("state") == "paused":
+            self._run_action("start")
+        else:
+            self._starting = set()
+            self._run_error = self._station_error = None
+            self._station_elapsed = 99.0  # read the ledger now
+            self._discover()
+        self._render_run()
+
+    def _saved_lanes(self) -> int | None:
+        """The saved, validated revision to activate: the one on screen, or the newest when no draft is open."""
+        if self._draft is not None and self._saved_revision and self._saved_revision[1] == self._draft.hash:
+            return self._saved_revision[0]
+        return max((r["number"] for r in self._route_history if r["status"] == "draft" and (r.get("validation") or {}).get("passed")
+                    and (self._draft is None or r["networkHash"] == self._draft.hash)), default=None)
+
+    def _advance_start(self) -> None:
+        """One step of a start under way, each tried once: a step that comes round again has failed, and its own message says why."""
+        if self._starting is None or self._run_future is not None or self._route_future is not None:
+            return
+        fms, outcome = self._fms_page(), self._route_outcome
+        step = run_control.next_step(
+            self._run, error=self._start_error(), setup_ready=self._setup_ready(), synced=self._slots_synced,
+            active=(self._active_revision or {}).get("number"), saved=self._saved_lanes(), has_draft=self._draft is not None,
+            passed=outcome.passed if outcome is not None and self._draft is not None and outcome.hash == self._draft.hash else None,
+            activation=fms.activation_status() if fms is not None else None, stopped=self._timeline.is_stopped())
+        if step.name == "wait" or step.name == "rewind" and step.name in self._starting:
+            return self._say_start(step.text, True)
+        if step.name in ("done", "stop"):
+            self._starting = None
+            edited = self._draft is not None and self._active_revision and self._draft.hash != self._active_revision.get("networkHash")
+            return self._say_start(step.text + ("; the draft in Setup > Routes is not in use yet" if edited else ""), step.name == "done")
+        if step.name in self._starting:
+            self._starting = None
+            why = (self._run_notice.label if step.name in ("initialize", "start") else fms.status.text if step.name == "activate" and fms
+                   else self._route_message)
+            return self._say_start(f"{step.text} failed: {why}", False)
+        self._starting.add(step.name)
+        self._say_start(step.text, True)
+        try:
+            if step.name in ("initialize", "start"):
+                self._run_action(step.name)
+            elif step.name == "activate":
+                if fms is None:
+                    raise ValueError("the FMS extension is not enabled")
+                fms.request_activation(self._saved_lanes())
+            else:
+                {"load": self._load_route_draft, "validate": self._validate_route, "save": self._save_route,
+                 "rewind": self._timeline.stop}[step.name]()
+        except (ValueError, RuntimeError, OSError) as error:
+            self._starting = None
+            self._say_start(f"{step.text} failed: {error}", False)
+
+    def _say_start(self, text: str, ok: bool) -> None:
+        label = ("Started: " if ok and self._starting is None else "Starting: " if ok else "Not started: ") + text
+        if self._run_notice is None or self._run_notice.label != label:
+            self._run_notice = run_control.Chip(label, ok)
+            self._render_run()
+
+    def _start_error(self) -> str | None:
+        return (None if self._api_url() else "storefront API URL is not set") or self._run_error or self._station_error
+
     def _run_action(self, action: str) -> None:
+        if action in ("pause", "stop", "reset"):
+            self._starting = None
         if self._run_future is not None and self._run_pending == "refresh":
             self._run_pressed = action  # the background refresh is under way: _poll_run presses the button again when it is done
         elif self._run_future is None:
@@ -552,7 +628,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
     def _render_run(self) -> None:
         if not getattr(self, "_fleet_scene", False) or not hasattr(self, "_run_label"):
             return
-        enabled = run_control.controls(self._run, self._setup_ready())
+        enabled = run_control.controls(self._run, self._setup_ready(), self._starting is not None)
         self._initialize_button.enabled = enabled.initialize
         self._start_button.enabled = enabled.start
         self._start_button.text = enabled.start_label
@@ -597,6 +673,9 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         """The authored network layer as the candidate: used until a revision is active, and by Setup > Routes on request."""
         try:
             self._draft = route_editor.load_draft(self._config_dir() / route_editor.DRAFT_FILE)
+            if self._stage is not None:  # the library opens with a route per scene mission (R01)
+                journeys = route_editor.prepare(self._stage).spec.journeys
+                self._draft = route_editor.draft_of(route_workspace.from_missions(self._draft.network, journeys))
             self._route_message = (f"Loaded {self._draft.nodes} nodes, {self._draft.edges} lanes and "
                                    f"{self._draft.junctions} controlled junctions from {route_editor.DRAFT_FILE}")
         except Exception as error:
@@ -624,6 +703,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
     def _save_call(self, draft):
         revision = self._wms.save_route(draft.network, draft.hash)
         self._wms.validate_route(revision["number"], draft.hash, True, [])  # only a passed validation can be saved
+        self._saved_revision = (revision["number"], draft.hash)
         return revision
 
     def _save_route(self):
@@ -686,10 +766,13 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
                 self._slots_synced, self._station_error = True, None
                 if self._draft is None and self._active_revision:  # reload restores the active graph as the candidate
                     self._draft = route_editor.draft_of(self._active_revision["network"])
+                elif self._draft is None and self._saved_lanes() is None:  # nothing saved yet: the authored lanes, ready to edit
+                    self._load_route_draft()
             except Exception as error:
                 self._station_error = str(error)
                 self._log("error", f"Could not read stations and loads from the storefront: {error}")
-            self._setup_frame.rebuild()
+            if getattr(getattr(self, "_route_map", None), "drag", None) is None:  # never rebuild the page under a dragged lane
+                self._setup_frame.rebuild()
         elif self._station_elapsed >= 3.0 and self._api_url() and self._stage is not None:
             self._station_elapsed = 0.0
             ports = None if self._slots_synced else setup_view.ports_payload(self._stage)
@@ -916,6 +999,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
             self._refresh_logs(float((event.payload or {}).get("dt", 1.0 / 60.0)))
             self._poll_run(float((event.payload or {}).get("dt", 1.0 / 60.0)))
             self._poll_station(float((event.payload or {}).get("dt", 1.0 / 60.0)))
+            self._advance_start()
             return
         if not self._ready or self._update_failed:
             return

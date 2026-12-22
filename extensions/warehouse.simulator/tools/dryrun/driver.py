@@ -402,20 +402,6 @@ def stalled(shot, watch, now):
     return now - watch["since"]
 
 
-async def save_lanes(sim):
-    """Setup > Routes as an operator does it: the scratch database starts without lanes, and the AGVs drive only on an active route graph."""
-    idle = lambda: sim._route_future is None
-    await until(lambda: sim._slots_synced, 60, "the first ledger read")
-    sim._load_route_draft()
-    sim._validate_route()
-    await until(idle, 120, "the lane validation")
-    if not getattr(sim._route_outcome, "passed", False):
-        raise RuntimeError(f"the authored lanes are not valid: {sim._route_message} {getattr(sim._route_outcome, 'issues', [])[:3]}")
-    sim._save_route()
-    await until(idle, 60, "the lanes to be saved")
-    log("note", message=sim._route_message)
-
-
 async def main():
     from warehouse_ui import hub
 
@@ -475,32 +461,25 @@ async def main():
     await until(lambda: sim._run_future is None, 60, "the run poller")
     sim._discover()
     await frames(60)
-    await save_lanes(sim)
+    # The operator's one button: lanes (the scratch database has none), Initialize Run, Start, activation.
     for attempt in range(3):
-        sim._run_action("initialize")
-        try:
-            await until(lambda: (sim._run or {}).get("state") == "ready", 75, "a ready run")
-            break
-        except TimeoutError:
-            log("initialize_retry", attempt=attempt, state=(sim._run or {}).get("state"), error=str(getattr(sim, "_run_error", "")),
-                notice=getattr(sim._run_notice, "label", ""))
-            await until(lambda: sim._run_future is None, 60, "the run poller")
-    else:
-        raise TimeoutError("Initialize Run never reached ready")
-    log("initialized", run=sim._run.get("runId"), notice=getattr(sim._run_notice, "label", ""),
-        roster=[[r.name, r.ready, r.valid_binding, r.control, r.physical] for r in roster(sim._stage)])
-    sim._run_action("start")
-    wait_start = time.monotonic()
+        sim._start_pressed()
+        wait_start = time.monotonic()
 
-    def running():
-        if int(time.monotonic() - wait_start) % 30 == 0:
-            log("starting", state=(sim._run or {}).get("state"), notice=getattr(sim._run_notice, "label", ""),
-                message=getattr(sim, "_run_message", ""))
-        return (sim._run or {}).get("state") == "running"
-    await until(running, 600, "a running run")
-    await until(lambda: fms.route_drafts, 60, "the FMS to see the saved lanes")  # activation reads PhysX positions, so only after Play
-    fms._activate_draft()
-    await until(lambda: fms.revision, 120, "the lanes to become active")
+        def finished_starting():
+            if int(time.monotonic() - wait_start) % 30 == 0:
+                log("starting", state=(sim._run or {}).get("state"), notice=getattr(sim._run_notice, "label", ""),
+                    message=getattr(sim, "_run_message", ""))
+            return sim._starting is None
+        await until(finished_starting, 900, "Start simulation to finish")
+        if sim._run_notice.ok and (sim._run or {}).get("state") == "running":
+            break
+        log("start_retry", attempt=attempt, state=(sim._run or {}).get("state"), notice=sim._run_notice.label,
+            issues=getattr(sim._route_outcome, "issues", [])[:3])
+        await frames(300)  # a robot asset may still be loading
+    else:
+        raise RuntimeError(f"Start simulation did not reach a running fleet: {sim._run_notice.label}")
+    await until(lambda: fms.revision, 120, "the FMS to use the active lanes")
     log("note", message=f"lane revision {fms.revision['number']} is active")
     started_at = time.monotonic() - START
     timeline = omni.timeline.get_timeline_interface()

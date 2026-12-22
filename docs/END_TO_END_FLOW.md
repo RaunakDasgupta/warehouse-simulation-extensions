@@ -100,7 +100,7 @@ may run), and the current status. Status keys: ✅ done and tested · 🟡 built
 - **In:** SHA-256 fingerprints of the scene and the two config layers.
 - **Success:** the storefront returns a new run ID in state `ready`; a new run imports opening stock once; commissioning flags
   exist for every vehicle (simulation commissioning when none were set by hand); a leftover `RecoveryHold` is shown and must be
-  closed with Reset (S03-1, S03-4).
+  closed with Stop (S03-1, S03-4). **Start simulation** carries out E1–E4 in one press and stops with the reason at the first failure.
 - **Status:** 🟡 built and API-tested.
 
 ### E4. Start

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 
 try:  # inside Kit the FMS package is importable
     from warehouse_fms import route_network as rn
@@ -60,9 +61,19 @@ def new_route(net: dict, name: str, source: str, destination: str, role: str = "
     return canonical(data)
 
 
-def place_holding(net: dict, name: str, xy) -> tuple[dict, str]:
+def from_missions(net: dict, journeys) -> dict:
+    """The library's first routes: one per scene mission over the existing lanes, for those that have no route yet."""
+    known, ports = {r["name"] for r in net.get("routes", [])}, {n["id"] for n in net["nodes"] if n["kind"] == "port"}
+    for mission, role, source, destination in journeys:
+        if mission not in known and {source, destination} <= ports:
+            net = new_route(net, mission, source, destination, role)
+    return net
+
+
+def place_holding(net: dict, name: str | None, xy) -> tuple[dict, str]:
     """R02B: a holding point before a junction, where a loaded vehicle waits outside the controlled zone."""
-    route(net, name)
+    if name:
+        route(net, name)
     taken = {n["id"] for n in net["nodes"]}
     node_id = next(f"H{i:02d}" for i in range(1, 1000) if f"H{i:02d}" not in taken)
     data = _edit(net)
@@ -70,17 +81,116 @@ def place_holding(net: dict, name: str, xy) -> tuple[dict, str]:
     return canonical(data), node_id
 
 
-def add_lane(net: dict, name: str, a: str, b: str) -> dict:
-    """R02: a straight lane from a to b that this route owns; it carries the route's direction and vehicle/load profile."""
-    owner, start, end = route(net, name), node(net, a), node(net, b)
-    lane = f"L_{a}_{b}"
-    if any(e["id"] == lane for e in net["edges"]):
-        raise ValueError(f"Lane {lane} already exists")
+def add_lane(net: dict, name: str | None, a: str, b: str) -> dict:
+    """R02: a straight lane from a to b that this route owns; it carries the route's direction and vehicle/load profile. Without a route
+    it is a two-way lane for the forklift AGVs."""
+    owner, start, end = route(net, name) if name else {"one_way": False, "role": "pallet"}, node(net, a), node(net, b)
+    if a == b:
+        raise ValueError("A lane needs two different points")
+    lane_id = f"L_{a}_{b}"
+    if any(e["id"] == lane_id for e in net["edges"]):
+        raise ValueError(f"Lane {lane_id} already exists")
     data = _edit(net)
-    data["edges"].append({"id": lane, "a": a, "b": b, "points": [[start["x"], start["y"]], [end["x"], end["y"]]],
+    data["edges"].append({"id": lane_id, "a": a, "b": b, "points": [[start["x"], start["y"]], [end["x"], end["y"]]],
                           "one_way": owner["one_way"], "roles": [owner["role"]], "resource": None})
-    route(data, name)["edges"].append(lane)
+    if name:
+        route(data, name)["edges"].append(lane_id)
     return canonical(data)
+
+
+def draw_lane(net: dict, name: str | None, start: str, to) -> tuple[dict, str]:
+    """R02 on the map: a lane from node `start` to another node, or to a place on the floor, where it makes a holding point. Returns the
+    node reached, so the next click goes on from there."""
+    if not isinstance(to, str):
+        net, to = place_holding(net, name, to)
+    return add_lane(net, name, start, to), to
+
+
+def lane(net: dict, lane_id: str) -> dict:
+    found = next((e for e in net["edges"] if e["id"] == lane_id), None)
+    if found is None:
+        raise ValueError(f"No lane {lane_id} in the network")
+    return found
+
+
+def move_point(net: dict, lane_id: str, index: int, xy) -> dict:
+    """Reshape a lane: move one of its bends, or its end (a node: every lane that ends there follows)."""
+    edge = lane(net, lane_id)
+    if index in (0, len(edge["points"]) - 1):
+        end = node(net, edge["a"] if index == 0 else edge["b"])
+        return move_node(net, end["id"], xy[0] - end["x"], xy[1] - end["y"])
+    data = _edit(net)
+    lane(data, lane_id)["points"][index] = [float(xy[0]), float(xy[1])]
+    return canonical(data)
+
+
+def _nearest_on(points, xy) -> tuple[float, int]:
+    """(distance from xy to a polyline, index of its nearest segment)."""
+    best = (math.inf, 0)
+    for i, (p, q) in enumerate(zip(points, points[1:])):
+        dx, dy = q[0] - p[0], q[1] - p[1]
+        t = max(0.0, min(1.0, ((xy[0] - p[0]) * dx + (xy[1] - p[1]) * dy) / ((dx * dx + dy * dy) or 1.0)))
+        best = min(best, (math.dist(xy, (p[0] + t * dx, p[1] + t * dy)), i))
+    return best
+
+
+def add_point(net: dict, lane_id: str, xy) -> tuple[dict, int]:
+    """A new bend in a lane, between the two points it lies nearest to; returns its index."""
+    index = _nearest_on(lane(net, lane_id)["points"], xy)[1] + 1
+    data = _edit(net)
+    lane(data, lane_id)["points"].insert(index, [float(xy[0]), float(xy[1])])
+    return canonical(data), index
+
+
+def remove_point(net: dict, lane_id: str, index: int) -> dict:
+    if not 0 < index < len(lane(net, lane_id)["points"]) - 1:
+        raise ValueError("That is the end of the lane: move it, or delete the lane")
+    data = _edit(net)
+    del lane(data, lane_id)["points"][index]
+    return canonical(data)
+
+
+def set_lane(net: dict, lane_id: str, direction: str | None = None, role: str | None = None, allowed: bool = True) -> dict:
+    """Who may use a lane, and which way: "two-way", "forward" (as drawn) or "backward" (the lane is turned round)."""
+    data = _edit(net)
+    edge = lane(data, lane_id)
+    if direction == "backward":
+        edge["a"], edge["b"], edge["points"] = edge["b"], edge["a"], edge["points"][::-1]
+    if direction:
+        edge["one_way"] = direction != "two-way"
+    if role:
+        edge["roles"] = sorted(set(edge["roles"]) | {role} if allowed else set(edge["roles"]) - {role})
+        if not edge["roles"]:
+            raise ValueError("No other vehicle uses this lane: delete the lane instead")
+    return canonical(data)
+
+
+def _drop_loose_nodes(data: dict) -> dict:
+    linked = {end for e in data["edges"] for end in (e["a"], e["b"])}
+    data["nodes"] = [n for n in data["nodes"] if n["id"] in linked or n["kind"] not in ("holding", "via")]
+    return canonical(data)
+
+
+def delete_lane(net: dict, lane_id: str) -> dict:
+    """Remove a lane, and a holding point nothing else leads to. Validation then says whether every journey still has a way."""
+    lane(net, lane_id)
+    data = _edit(net)
+    data["edges"] = [e for e in data["edges"] if e["id"] != lane_id]
+    for owner in data["routes"]:
+        owner["edges"] = [e for e in owner["edges"] if e != lane_id]
+    return _drop_loose_nodes(data)
+
+
+def pick(net: dict, xy, reach: float, role: str = "pallet") -> tuple | None:
+    """What a click on the map means, within `reach` metres: ("node", id), ("point", lane, index) or ("lane", lane), in that order. Only
+    lanes `role` may use answer; a place with no lane yet does too."""
+    edges = [e for e in net["edges"] if role in e["roles"]]
+    others = {end for e in net["edges"] for end in (e["a"], e["b"])} - {end for e in edges for end in (e["a"], e["b"])}
+    found = [(math.dist(xy, (n["x"], n["y"])), ("node", n["id"])) for n in net["nodes"] if n["id"] not in others]
+    found = [f for f in found if f[0] <= reach] or [(math.dist(xy, p), ("point", e["id"], i)) for e in edges
+                                                    for i, p in enumerate(e["points"][1:-1], 1)]
+    found = [f for f in found if f[0] <= reach] or [(_nearest_on(e["points"], xy)[0], ("lane", e["id"])) for e in edges]
+    return min((f for f in found if f[0] <= reach), default=(0, None))[1]
 
 
 def set_rules(net: dict, name: str, **rules) -> dict:
@@ -98,9 +208,18 @@ def set_rules(net: dict, name: str, **rules) -> dict:
 
 
 def move_node(net: dict, node_id: str, dx: float, dy: float) -> dict:
-    """R04B: move a node; the ends of its lanes follow, so the guide regenerates."""
+    """R04B: move a node; the ends of its lanes follow, so the guide regenerates, and so does a junction's controlled area. Ports and
+    docks belong to the scene."""
     data = _edit(net)
     moved = node(data, node_id)
+    if moved["kind"] in ("port", "dock"):
+        raise ValueError(f"{node_id} is fixed to its docking pose in the scene: move the points before it")
+    if moved["kind"] == "junction":
+        network = rn.Network.from_dict(net)
+        area = network.junction_resource(network.nodes[node_id])
+        for zone in data["resources"]:
+            if zone["name"] == area:
+                zone["bounds"] = [v + (dy if i % 2 else dx) for i, v in enumerate(zone["bounds"])]
     moved["x"], moved["y"] = moved["x"] + dx, moved["y"] + dy
     for edge in data["edges"]:
         if edge["a"] == node_id:
@@ -126,9 +245,7 @@ def delete_route(net: dict, name: str, busy=()) -> dict:
     data = _edit(net)
     data["routes"] = [r for r in data["routes"] if r["name"] != name]
     data["edges"] = [e for e in data["edges"] if e["id"] not in owner["edges"]]
-    linked = {e["a"] for e in data["edges"]} | {e["b"] for e in data["edges"]}
-    data["nodes"] = [n for n in data["nodes"] if n["id"] in linked or n["kind"] not in ("holding", "via")]
-    return canonical(data)
+    return _drop_loose_nodes(data)
 
 
 def export_text(net: dict) -> str:

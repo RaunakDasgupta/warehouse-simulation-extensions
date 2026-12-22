@@ -1,6 +1,8 @@
 """What the route network has to satisfy, read from the composed fleet scene (docking poses, journeys, parking positions)."""
 from __future__ import annotations
 
+import math
+
 try:
     from . import route_network as rn
 except ImportError:  # loaded by path: the caller registers `route_network` first
@@ -16,6 +18,14 @@ def _world_xy(prim):
 
     t = UsdGeom.XformCache().GetLocalToWorldTransform(prim).ExtractTranslation()
     return float(t[0]), float(t[1])
+
+
+def _pose(prim):
+    from pxr import UsdGeom
+
+    matrix = UsdGeom.XformCache().GetLocalToWorldTransform(prim)
+    at, ahead = matrix.ExtractTranslation(), matrix.TransformDir((1.0, 0.0, 0.0))
+    return float(at[0]), float(at[1]), math.atan2(ahead[1], ahead[0])
 
 
 def _target(prim, name):
@@ -39,7 +49,8 @@ def port_headings(stage) -> dict:
 
 
 def scene_spec(stage, clearance=None, radii=None) -> rn.Spec:
-    ports = {p.GetName(): _world_xy(p) for p in stage.GetPrimAtPath(f"{FLEET}/Ports").GetChildren()}
+    poses = {p.GetName(): _pose(p) for p in stage.GetPrimAtPath(f"{FLEET}/Ports").GetChildren()}
+    ports = {name: pose[:2] for name, pose in poses.items()}
     journeys = []
     for mission in stage.GetPrimAtPath(f"{FLEET}/Missions").GetChildren():
         role = mission.GetAttribute("warehouse:role").Get()
@@ -54,4 +65,5 @@ def scene_spec(stage, clearance=None, radii=None) -> rn.Spec:
         if prim and role:
             x, y = _world_xy(prim)
             docks[f"DOCK_{vehicle.GetName()}"] = (x, y, role)
-    return rn.Spec(ports=ports, docks=docks, journeys=sorted(journeys), radii=dict(radii or ILLUSTRATIVE_RADII), clearance=clearance)
+    return rn.Spec(ports=ports, docks=docks, journeys=sorted(journeys), radii=dict(radii or ILLUSTRATIVE_RADII), clearance=clearance,
+                   poses=poses)

@@ -212,3 +212,31 @@ was counted with more floor than it holds there; and the only free place for the
 Known limits: orders carry no dispatch cutoff, so cutoff urgency is not ranked (waiting time is). Payload weight is not checked, only the vehicle type.
 Energy is the 30% floor until RB.8. A lane is two-way, so a vehicle still waits at a port while others use its only way out (AGV_01 waited minutes at
 the ASRS); alternative routes are RB.9. A vehicle that cleared the way may drive home and be asked again. Open: the Isaac run (`WINDOWS_TEST.md`, level 5).
+
+## UI: one Start button, AGV lanes edited on the map (owner, 2026-12-22; Isaac check open)
+Owner: "the UI makes the process of getting the run started too roundabout for now. REFER TO THE PPT for the present UIs, and make sure that
+the pathing for the AGV is editable through the UI" (arch 19, 20, 74–87).
+
+| Area | Before | Now |
+|---|---|---|
+| Starting on a new database | About ten clicks in two places: Discover & Validate; Setup > Routes: load, create routes, validate and save, validate, save, request activation; Initialize Run; Start | **Start simulation**, one click. `run_control.next_step` names the next open step, `_advance_start` carries it out. Each step is tried once; the first failure stops it with the reason |
+| Starting with an active graph | Discover & Validate, Initialize Run, Start | One click |
+| Starting again after Stop | Refused until the operator stopped the timeline and released the controls under Fleet > Vehicles | One click; the old run's controls are replaced |
+| Header | Six buttons | Start simulation / Resume / Cancel start, Pause, Stop. The single steps are under Run & results |
+| Overview (S00) | Chips and the vehicle table | Also a checklist: ledger, scene, route graph, run |
+| AGV lanes (R02, R04B) | A route had to be named first; two drop-downs added a straight lane, and typed dx/dy moved a point. The existing lanes could not be bent, turned or deleted | **Edit AGV lanes**: the lanes on the map of the floor. Drag points, add bends, draw lanes and holding points, one-way or two-way, close to the AGVs, delete, undo, exact x and y; the free space beside the lane is shown after each edit |
+| Route library (R01) | Empty at first; authored lanes could not be loaded again once a graph was active | One route per scene mission from the start; **Load authored lanes** at any time |
+| Which lanes an AGV takes | Always the shortest way, also when a longer route had been drawn for the journey | A named route's own lanes come first for its journey (`route_network.DRAWN_COST`) |
+| Validation | Connections, room, turns at the drawn corners. Lanes the AGV cannot steer were found during the job | Also the guided AGV's own planner on every loaded and empty trip (`agv_legs.undrivable`, about 2 s off the Kit thread) |
+| The place of a failed check (R04) | Never shown: the position was dropped before it reached the page | Circled; **Fix in editor** opens the map there |
+| Moving a junction | Its controlled area stayed behind | The area moves along |
+| Guides in the scene (arch 20) | Only a route's own lanes, all green | All AGV lanes after an edit: green one-way, blue two-way, amber controlled areas (session layer) |
+
+Gazebo, fresh database: the west trunk lane was dragged 2 m aside with the page's own mouse actions, then **Start simulation** pressed once. Lanes
+validated, saved and active as r1 with the run going a few seconds later; AGV_02 delivered a pallet order over the moved lane (8 cm from the new
+bend), shipped after 232 s, no fault. Tests: fms 303 (ROS), vehicles 162 (+6 Windows-only), simulator 240, stations 20, wms 49; Kit load test 0
+failures. The dry run now presses the same button.
+
+Known limits: the window has not been seen in Isaac; whether the map follows the mouse exactly on the PC's display scaling has to be looked at there
+(`WINDOWS_TEST.md`, step 5; the x and y fields do not depend on it). A new junction in the middle of a lane cannot be made in the UI. A route's
+maximum speed is still validated only (W1.17). Editing AMR lanes changes the floor Nav2 may use, not a fixed path.
