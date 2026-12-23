@@ -454,7 +454,8 @@ The Nova Carter's own drive graph already ramps: its DifferentialController node
 |---|---|---|
 | Ramp (`fleet_control.py`) | The asset's 2.0 m/s² | The slide's, per robot type, when the controls are installed (session layer). Braking stays 2.0. Test motion keeps 2.0 |
 | MPPI (`nav2.yaml`) | `vx_std` 0.2, PathAlign weight 14 | 0.4 and 28: it samples up to the full speed and still holds the lane |
-| Lanes changed while robots drive | A robot on a changed lane got no new stretch, so it never left it and the switch waited for ever; idle robots were kept from going home or to a charger | Jobs under way finish on their lanes, new ones wait, idle robots go home or to their charger, then the new lanes take effect. Gate 3 also counts the later legs of a job |
+| Lanes changed while robots drive | A robot on a changed lane got no new stretch, so it never left it and the switch waited for ever; idle robots were kept from going home or to a charger | Jobs under way finish on their lanes, a job that has not started is handed back, new ones wait, idle robots go home or to their charger, then the new lanes take effect. Gate 3 also counts the later legs of a job |
+| The first job after a switch | Could be planned on the old lanes: the FMS read the new ones up to a second later | Planned on the new ones from the moment the switch is recorded |
 | An AMR's Nav2 after a switch | Kept planning on the lanes it was started with | Stopped once the robot is free, when its lanes changed; its next job starts it with the new ones |
 | A lane closed for maintenance on the way of a loaded robot | It drove up to it before it looked for a way round | It turns off as soon as the closure is ahead of what it is granted; one already in the lane drives out |
 

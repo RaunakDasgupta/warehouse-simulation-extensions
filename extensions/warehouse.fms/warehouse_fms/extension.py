@@ -933,6 +933,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
             else:
                 if pending["step"] == "load":
                     candidate, active = result
+                    pending["candidate"] = candidate
                     pending["areas"] = route_activation.affected_areas(active and active["network"], candidate["network"])
                     pending["docks"] = route_activation.own_places(candidate["network"])
                 elif pending["step"] == "reconcile":
@@ -940,7 +941,10 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 elif pending["step"] == "record":
                     self.activated = (pending["number"], pending["gates"])
                     self.activation = None
-                    self.remote_at = 0.0  # read the new active revision at once
+                    # Use it from this moment on, not from the next read of the ledger: a job handed out in between would be planned on the old
+                    # lanes. A read made before the switch would bring those back
+                    self._adopt_revision({**pending["candidate"], "status": "active"})
+                    self.remote_future, self.remote_at = None, 0.0
                     self.status.text = f"Revision {pending['number']} is active"
                     return
                 pending["step"] = "wait"
@@ -954,6 +958,11 @@ class WarehouseFmsExtension(omni.ext.IExt):
                                                       f"The vehicles are not set up yet: press Start simulation, it sets them up ({error})")]
             return
         grants = dict(self.ops.traffic.grants)
+        for job in [j for j in self.ops.active if self.ops.gives_back(j) and not self._is_drive(j)]:  # not started: it is planned on the new lanes
+            for kind in ("dispatch", "dispatch_transport"):
+                self._hold((kind, job.load), now)
+            self.ops.note(job, "gives_way", to=f"route revision {pending['number']}")
+            self.ops.cancel(job.vehicle)
         # the leg it drives, and the ones after it: they were planned on the lanes of today
         paths = {j.vehicle: (list(j.granted[j.passed:]) if j.granted else list(j.points or [])) + [p for leg in j.routes[j.index + 1:] for p in leg]
                  for j in self._open_jobs()}
