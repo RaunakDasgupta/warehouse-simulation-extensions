@@ -167,6 +167,7 @@ def tab(sim, stage):
 
 def run_results_tab(sim, stage):
     overview_tab(sim, stage)
+    sim._results_view.panel(sim)
     sim._disruptions_view.panel(sim)
     logs_tab(sim, stage)
 
@@ -344,6 +345,7 @@ def configurations_page(sim, stage):
 def loads_and_stations_tab(sim, stage):
     """Both halves of the ledger: where each load is, and which station slot holds it."""
     stations_tab(sim, stage)
+    sim._results_view.operations_panel(sim)
     loads_tab(sim, stage)
 
 

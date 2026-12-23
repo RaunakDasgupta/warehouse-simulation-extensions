@@ -109,10 +109,10 @@ stock, slots, loads and transports (owner, 2026-12-11).
 | Operator requests: retry, replan, cancel | Built | FMS console |
 | Operator requests: resume; remove a vehicle from service | Built | run control; Fleet > Dispatch & traffic (`take_out`, `bring_back` after inspection, `test_console_queue.py`) |
 | Navigate, dock, transfer, depart each confirmed before the next step | Partly built | separate job states and approach / placement markers; dock settle time and tolerances not measured in Isaac |
-| Docking failure: bounded retries | Built | `fleet_operations.py`: three attempts, growing wait |
+| Docking failure: bounded retries | Built | a refused path: three attempts, growing wait (`fleet_operations.py`); a stall or a missed docking of an AMR: one more try, then the operator (`fleet_worker.follow`) |
 | Station readiness Ready / Disabled / Faulted / Recovery hold | Partly built | out of service with its reason, by the operator (`slot_block`); no recovery hold as a named state |
 | Slot occupancy Empty / Occupied / Unknown; Unknown blocks reuse | Built | ledger `reconcile_slot` |
-| Station operation phases with elapsed time and blocking reason | Not built | packing has a timer only |
+| Station operation phases with elapsed time and blocking reason | Built | Stations > What the stations do (`station_phase.py`) |
 | Never clear occupancy or a reservation on a timer, a disconnect or a reload | Built | TR-21; ledger survives a restart |
 | Station profiles: Inbound / ASRS / AutoStore sources, packing timer, staging, shipping | Built | `auto_dispatch.py` (`PACK_SECONDS`, `DISPATCH_SECONDS`) |
 | Stingray return decanting | Partly built | ledger returns and quarantine; not driven in the scene |

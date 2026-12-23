@@ -21,6 +21,8 @@ from .battery import BatteryBank, Rates
 from .fleet_operations import FleetOperations
 from .fleet_scene import RouteMap, chassis_floor, chassis_heading, chassis_position, live_field, traffic_zones
 from .fleet_traffic import CELL, CREEP_MARGIN, TRACKING_MARGIN, Zone
+from .run_results import RunResults
+from .station_phase import Phases
 from .route_preflight import FLEET, MISSIONS, ROUTES, VEHICLES, VEHICLE_ROLES, preflight_route
 
 
@@ -108,6 +110,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
 
         self.policy = sch.Policy.from_baseline(values())  # slide 17 thresholds
         self.battery, self.battery_time = BatteryBank(self._battery_rates(values())), None
+        self.results, self.phases = RunResults(), Phases()
         self.closures, self.out, self.still, self.disrupted_at = {}, set(), {}, 0.0  # area -> Closure; vehicles out of service; vehicle ->
         # (where, since when it stands there); when the closures were last looked at
         self.chargers, self.charge_since = {}, {}  # dock -> Charger (Stations); vehicle -> since when it needs a charge
@@ -233,6 +236,33 @@ class WarehouseFmsExtension(omni.ext.IExt):
             return "No order is waiting. Place one in the shop", True
         return self.auto_note or "Preparing the next order", True
 
+    def _visits(self):
+        """[(port, vehicle, load, does it stand there?)] for every vehicle with a job: where it goes, or hands its load over."""
+        visits = []
+        for job in self._open_jobs():
+            if self._is_drive(job):
+                continue
+            placing, picking = self._awaits_placement(job), job.index == 1 and not job.released and job.state != "Moving"
+            goal = job.plan["goals"][-1 if placing else 0 if picking else min(job.index, len(job.plan["goals"]) - 1)]
+            visits.append((goal["port"].rsplit("/", 1)[-1], job.vehicle, job.load, placing or picking))
+        return visits
+
+    def station_operations(self):
+        """Stations: port -> (phase, detail, seconds in it), arch slide 98."""
+        return self.phases.rows(self.timeline.get_current_time())
+
+    def run_results(self):
+        """Run & results: what this run measured, each (measured, slide 16) pair beside the other."""
+        from forklift_nav2.baseline import robot_class, values
+
+        slide, robots = values(), []
+        for vehicle, robot in sorted(self.results.vehicles.items()):
+            of = lambda name: slide[f"motion.{robot_class(VEHICLE_ROLES[vehicle])}.{name}"]
+            robots.append((vehicle, round(robot.metres), (robot.top[False], of("speed_unloaded")), (robot.top[True], of("speed_loaded")),
+                           (robot.gain, of("acceleration")), self.results.busy(vehicle)))
+        return {"run": self.results.run, "seconds": self.results.now - self.results.began, "deliveries": self.results.deliveries(),
+                "robots": robots, "test": bool(self._vehicles_flag("testMotion"))}
+
     def battery_levels(self):
         """vehicle -> percent, for the operator's fleet table."""
         return {v: level for v, level in self.battery.level.items()}
@@ -351,7 +381,11 @@ class WarehouseFmsExtension(omni.ext.IExt):
         if last is None or now <= last or not self.timeline.is_playing() or not self.stage:
             return
         charging, loaded = {c.vehicle for c in self.chargers.values() if c.charging}, set(self.carrying.values())
-        for vehicle, (xy, _) in (field or live_field(self.stage)).items():  # `field` is empty while nothing is driving
+        field = field or live_field(self.stage)  # it is empty while nothing is driving
+        self.results.observe((self.run_state or {}).get("runId"), now, {v: xy for v, (xy, _) in field.items()}, loaded,
+                             {j.vehicle: (j.load, j.placed) for j in self.ops.jobs.values() if not self._is_drive(j)})
+        self.phases.update(now, self.remote_data.get("slots") or [], self._visits(), self.timers)
+        for vehicle, (xy, _) in field.items():
             level = self.battery.advance(vehicle, xy, now - last, vehicle in loaded, vehicle in charging)
             if vehicle not in self.still or math.dist(self.still[vehicle][0], xy) > STILL_METRES:
                 self.still[vehicle] = xy, now

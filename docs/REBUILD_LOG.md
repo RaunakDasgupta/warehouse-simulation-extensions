@@ -501,5 +501,26 @@ sent back to the sorter for a trolley it had already delivered.
 Checked outside Isaac, Gazebo at the slide's speeds: sorter, buffer, dock D5, the empty trolley back, two cartons and a pallet shipped, everyone home
 (927 s of simulation). The same again with AMR_03 stopped with its trolley and sent on, and D5 out of service while the trolley was on its way there
 (909 s): each trolley fetched once, no stall, never less than 3.9 m between two robots, AMRs at most 0.41 m from their lanes. The wait at a
-destination out of service without planning again: only in unit tests. Kit load test 0 failures. Not run in Isaac itself.
+destination out of service without planning again: see the next entry. Kit load test 0 failures. Not run in Isaac itself.
 Not done: a payload weight check (TR-03), as neither deck gives weights.
+
+## Results of a run in the window, station phases, a second try at a dock (owner, 2026-12-23)
+Owner: "run the closed dock fix in Gazebo too", then "continue with the remaining items once the dock run finishes".
+
+The closed dock: D5 went out of service 6 s after AMR_03 left for it with a trolley, for 95 s. The robot stopped once, stood 10.6 m from the dock for
+61 s without planning again, and went on 0.7 s after D5 was back (619 s, no fault).
+
+| Area | Before | Now |
+|---|---|---|
+| **Run & results > Results of this run** (`run_results.py`, `results_view.py`) | Nothing in the window measured a run | Per robot: metres, top speed empty and loaded and acceleration beside slide 16's values, share of the time with a job; deliveries, how many an hour, average and P95 time (V8 slides 16, 139, 233). One photo shows whether Isaac reaches the slide |
+| **Stations > What the stations do** (`station_phase.py`) | Only empty, reserved or occupied | The operation of arch slide 98 (idle, awaiting docking, transferring, processing, ready for pickup, blocked, unresolved), for how long, and who or why |
+| A missed docking of an AMR (more than 0.25 m or 20 degrees off) | The robot stood until the operator came | One more try, then the operator (arch slide 32: bounded retry, then inspection): it turns to the dock, drives across and turns back. On the real controller this worked from 6 of 6 places up to 0.4 m off, the last metre driven again only from 2 of 6: beside its dock and facing the right way, Nav2's MPPI stands still for good |
+
+A top speed is an average over 3 s and an acceleration over 2 s of simulation; a robot that was put somewhere else, or Isaac's Stop, does not count.
+A trip counts from the job to the accepted delivery.
+
+Checked outside Isaac, Gazebo at the slide's speeds: a carton AMR and the trolley AMR, each with its load, pushed 0.4 m sideways as they docked. Both
+stood, took their second try and were in their docks about 5 s later; a carton, a pallet and the trolley loop done, everyone home, no fault (849 s).
+Two runs before it failed and led to this second try: 0.2 m of path was too short, and the last metre again did not help a sideways miss. The
+panel's values for three recorded runs are within 0.01 m/s of a separate measurement. Kit load test 0 failures. The panels have not been seen in
+Isaac. Not done: a payload weight check (no weights in either deck), the file moves and the fleet sizing (both after an Isaac run).

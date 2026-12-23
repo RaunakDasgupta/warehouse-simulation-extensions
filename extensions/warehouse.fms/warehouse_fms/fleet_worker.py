@@ -2,6 +2,7 @@
 Run directly in the ROS Jazzy Python."""
 
 from dataclasses import replace
+import copy
 import json
 import math
 import os
@@ -41,6 +42,7 @@ RUN_IN_METRES = (6.0, 5.0, 7.0, 4.0, 8.0)  # straight run into a port, best firs
 START_ROOM = 0.5  # m that must have been granted ahead before an AMR starts again
 CUSP_REPLANS = 5  # per leg: before a short piece, or after a stall, the rest is planned again from where the vehicle really is
 LONG_PIECE_METRES = 8.0  # a piece this long absorbs the error made at a cusp without a replan
+BESIDE_METRES = 1.0  # a second try from nearer to the goal than this goes straight to it and turns there
 STUB_METRES = 0.5  # shorter pieces are the planner overshooting a pose by one step and coming back; they are not driven
 REPLAN_CORRIDOR_METRES = 3.0  # a replan that strays further from the granted path than this is not worth asking for
 START_TOLERANCE = 1.5  # how far the robot may be from the first point of its authored route (a parked Carter creeps ~1 m: dry runs 11, 12)
@@ -827,8 +829,11 @@ class Navigation:
         def xy(some):
             return [(p.pose.position.x, p.pose.position.y) for p in some.poses]
 
+        q = goal["orientation"]
+        target = (*goal["position"], 2 * math.atan2(q[2], q[3]))
         granted, replans, replanned = xy(path), CUSP_REPLANS if offer else 0, False
-        once_more = watch is not None and not offer  # fixed lanes: one more try after a stall (architecture slide 32: bounded retry)
+        then = None  # the turn at the goal after a second try has driven across to it
+        once_more = watch is not None and not offer  # fixed lanes: one more try after a stall or a missed docking (arch slide 32: bounded retry)
         while True:
             pieces = direction_pieces(xy(path))
             # A first stub on the granted path is an overshoot and is skipped. On a plan from the real pose it is the move the next one
@@ -844,7 +849,7 @@ class Navigation:
             request = FollowPath.Goal()
             request.path = path if len(pieces) == 1 else type(path)(header=path.header, poses=path.poses[first:last + 1])
             request.controller_id = "FollowPath"
-            request.goal_checker_id = "goal_checker" if len(pieces) == 1 or (replanned and stub) else "cusp_checker"  # the cusp tolerance could end a stub at once
+            request.goal_checker_id = "goal_checker" if len(pieces) == 1 and not then or (replanned and stub) else "cusp_checker"  # the cusp tolerance could end a stub at once
             stalled = None
             (ax, ay), (bx, by) = xy(request.path)[0], xy(request.path)[-1]
             print(f"drive {sum(piece_lengths(xy(request.path))):.1f} m ({ax:.1f}, {ay:.1f}) -> ({bx:.1f}, {by:.1f}), "
@@ -853,6 +858,22 @@ class Navigation:
             behind = [0.0]  # metres of the whole path driven at each point of it
             for a, b in zip(xy(path), xy(path)[1:]):
                 behind.append(behind[-1] + math.dist(a, b))
+
+            def again():
+                """(path, what to drive after it) for a second try. Beside its goal and facing the right way an AMR stands still for good: it
+                cannot move sideways, and turning away costs more than it sees to gain. So it turns to the goal, drives across, and turns back."""
+                x, y, _, heading = self.pose()
+                rest = type(path)(header=path.header, poses=path.poses[min(first + passed, len(path.poses) - 2):])
+                if not XY_TOLERANCE / 2 < math.dist((x, y), target[:2]) < BESIDE_METRES:
+                    return rest, None
+                yaw = math.atan2(target[1] - y, target[0] - x)
+                if math.cos(yaw - heading) < 0:
+                    yaw += math.pi  # the goal is behind it: it backs up
+                across = type(path)(header=path.header, poses=[copy.deepcopy(path.poses[-1]) for _ in range(5)])
+                for k, pose in enumerate(p.pose for p in across.poses):
+                    pose.position.x, pose.position.y = x + (target[0] - x) * k / 4, y + (target[1] - y) * k / 4
+                    pose.orientation.z, pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+                return across, type(path)(header=path.header, poses=path.poses[-2:])
 
             def look():
                 nonlocal passed
@@ -883,13 +904,24 @@ class Navigation:
                 if once_more and "status=6 error=105" in str(error):
                     once_more = False
                     print("drive stalled; one more try from here", file=sys.stderr, flush=True)
-                    path = type(path)(header=path.header, poses=path.poses[min(passed, len(path.poses) - 2):])
+                    path, then = again()
                     continue
                 if not replans or not (isinstance(error, Overrun) or "status=6 error=105" in str(error)):
                     raise
                 stalled = error
+            if then and not stalled:
+                path, then = then, None
+                continue
             if len(pieces) == 1 and not stalled:
-                break
+                measured = self.wait(self.standstill(), DISCOVERY_SECONDS, "post-result standstill")  # Nav2 reports the goal while still rolling
+                if near_pose(measured, target, XY_TOLERANCE, YAW_TOLERANCE):
+                    return
+                if not once_more:
+                    raise RuntimeError("post-result map TF outside XY/heading tolerance")
+                once_more = False
+                print("docking missed; one more try from here", file=sys.stderr, flush=True)
+                path, then = again()
+                continue
             rest = type(path)(header=path.header, poses=path.poses[last:])
             # a long piece absorbs a small miss at the cusp, but not one past the start tolerance: a forklift on a curve at its tightest
             # radius never regains the line (Mac fleet run 2026-12-17: 0.4 m short, then 0.91 m out of its corridor)
@@ -907,11 +939,6 @@ class Navigation:
                 elif stalled:
                     raise stalled
             path = rest
-        measured = self.wait(self.standstill(), DISCOVERY_SECONDS, "post-result standstill")  # Nav2 reports the goal while still rolling
-        q = goal["orientation"]
-        target = (*goal["position"], 2 * math.atan2(q[2], q[3]))
-        if not near_pose(measured, target, XY_TOLERANCE, YAW_TOLERANCE):
-            raise RuntimeError("post-result map TF outside XY/heading tolerance")
 
 
 def guided_leg(nav, command_id, emit, offer, points, goal, loaded, test, watch=None):

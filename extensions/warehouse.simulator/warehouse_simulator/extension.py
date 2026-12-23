@@ -280,6 +280,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         self._route_workspace, self._route_schematic = route_workspace, route_schematic
         self._routes_view = _load_sibling("routes_view.py", "warehouse_simulator_routes_view")
         self._disruptions_view = _load_sibling("disruptions_view.py", "warehouse_simulator_disruptions_view")
+        self._results_view = _load_sibling("results_view.py", "warehouse_simulator_results_view")
         self._fleet_details = SimpleNamespace(text="")
         self._view.build(self, EXTENSION_TITLE, TABS)
 
@@ -884,6 +885,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         if self._overview_elapsed >= 0.5:
             self._overview_elapsed = 0.0
             self._view.refresh_overview(self)
+            self._results_view.refresh(self)
         self._poll_route()
         if self._spawn is not None:
             self._advance_spawn()
