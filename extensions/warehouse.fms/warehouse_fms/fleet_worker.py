@@ -291,7 +291,9 @@ class Navigation:
     def __init__(self, vehicle, node, commands):
         from geometry_msgs.msg import Twist
         from nav2_msgs.action import ComputePathToPose, FollowPath
+        from nav_msgs.msg import Path
         from rclpy.action import ActionClient
+        from rclpy.qos import DurabilityPolicy, QoSProfile
         from tf2_ros import Buffer, TransformListener
 
         self.node, self.commands = node, commands
@@ -302,6 +304,7 @@ class Navigation:
         self.clients = {action: ActionClient(node, action, name) for action, name in (
             (ComputePathToPose, "compute_path_to_pose"), (FollowPath, "follow_path"))}
         self.cmd_vel = node.create_publisher(Twist, "cmd_vel", 10)  # a pallet AGV is driven with it, an AMR only stopped (stand)
+        self.route = node.create_publisher(Path, "route", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))  # see show
         self.active = set()  # Nav2 servers seen ACTIVE; they stay so for the stack's life
         self.speed_limit = None
         self.max_speed = None  # the job's route may set a lower loaded speed
@@ -312,6 +315,19 @@ class Navigation:
         import rclpy
         rclpy.spin_once(self.node, timeout_sec=seconds)
         self.sense()
+
+    def show(self, points):
+        """The path this vehicle was given, for the fleet RViz view; none takes it away. Latched, so a view opened later has it too."""
+        from geometry_msgs.msg import PoseStamped
+        from nav_msgs.msg import Path
+
+        path = Path()
+        path.header.frame_id = "map"
+        for x, y in points:
+            pose = PoseStamped(header=path.header)
+            pose.pose.position.x, pose.pose.position.y = float(x), float(y)
+            path.poses.append(pose)
+        self.route.publish(path)
 
     def stand(self):
         """Zero speed from here. The wheels keep the last command they got, so a vehicle whose Nav2 died at speed would drive on (live drill,
@@ -941,6 +957,7 @@ def mission(nav, goals, commands, emit, routes=None, guided=False, test=False, w
             offered_at = time.monotonic()
             commands.offers += 1
             emit(event="path", index=index, points=points)
+            nav.show(points)
             answer = commands.receive(("grant", "replan"), GRANT_TIMEOUT, offered_at=offered_at, spin=nav.spin)
             commands.granted = answer
             return answer["command"] == "grant"
@@ -1029,6 +1046,7 @@ def serve(vehicle, commands, emit):
             except Exception as exc:
                 code = 1
                 emit(event="failed", message=str(exc))
+            nav.show([])
             emit(event="idle", code=code)
             if commands.stopped.is_set():
                 return

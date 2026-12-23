@@ -134,6 +134,7 @@ def discover_fleet(stage):
 class WarehouseSimulatorExtension(omni.ext.IExt):
     """Drive the real USD prims and publish their actual poses to the WMS."""
 
+    _check_lane_file = False  # the start under way has not looked yet whether an update brought new lanes
     _use_draft = False  # the start under way has to put the draft of Setup > Routes in use, not only the lanes that are active
     _overview_elapsed = 0.0
     _run_started = None  # the run whose robots were set up and set going in this session
@@ -430,7 +431,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         self._render_run()
 
     def _begin_start(self) -> None:
-        self._starting = set()
+        self._starting, self._check_lane_file = set(), True
         self._run_error = self._station_error = None
         self._station_elapsed = 99.0  # read the ledger now
         self._discover()
@@ -467,10 +468,27 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         return max((r["number"] for r in self._route_history if r["status"] == "draft" and (r.get("validation") or {}).get("passed")
                     and (self._draft is None or r["networkHash"] == self._draft.hash)), default=None)
 
+    def _lane_file_note(self) -> str:
+        return f"lane file {route_editor.load_draft(self._config_dir() / route_editor.DRAFT_FILE).hash}"
+
+    def _lane_file_is_new(self) -> bool:
+        """An update brought other lanes than any revision in use so far was saved with (a start may break off after saving them), and the
+        operator has no unsaved lanes on the screen. Lanes the operator saves later stay in use: they were drawn with this file present, and
+        their revision notes it."""
+        saved = {r["networkHash"] for r in self._route_history}
+        if not saved or self._draft is not None and self._draft.hash not in saved | {(self._active_revision or {}).get("networkHash")}:
+            return False
+        return self._lane_file_note() not in {r.get("note") for r in self._route_history if r["status"] != "draft"}
+
     def _advance_start(self) -> None:
         """One step of a start under way, each tried once: a step that comes round again has failed, and its own message says why."""
         if self._starting is None or self._run_future is not None or self._route_future is not None:
             return
+        if self._check_lane_file and self._slots_synced:
+            self._check_lane_file = False
+            if self._lane_file_is_new():  # else the lanes saved first would be driven for good, whatever an update brings
+                self._load_route_draft()
+                self._use_draft = True
         fms, outcome = self._fms_page(), self._route_outcome
         active = self._active_revision or {}
         if self._use_draft and self._draft is not None and self._draft.hash != active.get("networkHash"):
@@ -808,7 +826,7 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         self._setup_frame.rebuild()
 
     def _save_call(self, draft):
-        revision = self._wms.save_route(draft.network, draft.hash)
+        revision = self._wms.save_route(draft.network, draft.hash, note=self._lane_file_note())
         self._wms.validate_route(revision["number"], draft.hash, True, [])  # only a passed validation can be saved
         self._saved_revision = (revision["number"], draft.hash)
         return revision

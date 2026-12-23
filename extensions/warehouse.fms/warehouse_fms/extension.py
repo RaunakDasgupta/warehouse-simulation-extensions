@@ -518,6 +518,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
             return
         if not self.queue or now < self.assign_at or not self.stage or not self.timeline.is_playing():
             return
+        if self.activation:  # new work uses the new graph (R08); handed out now it would stand before the held lanes and hold the switch back
+            return self.queue_notes.update({r.id: "waiting for the new lanes to take effect" for r in self.queue})
         self.assign_at = now + ASSIGN_SECONDS
         field = live_field(self.stage)
         ready = [r for r in self.queue if self.blocked_until.get(r.id, 0) <= now]
@@ -890,6 +892,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 if pending["step"] == "load":
                     candidate, active = result
                     pending["areas"] = route_activation.affected_areas(active and active["network"], candidate["network"])
+                    pending["docks"] = route_activation.kept_docks(active and active["network"], candidate["network"])
                     self.ops.traffic.held = {a["name"]: (Zone(a["name"], a["bounds"]), route_activation.vehicles_concerned(a))
                                               for a in pending["areas"]}
                 elif pending["step"] == "reconcile":
@@ -913,7 +916,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
             return
         grants = dict(self.ops.traffic.grants)
         paths = {j.vehicle: list(j.granted[j.passed:]) if j.granted else list(j.points or []) for j in self._open_jobs()}
-        pending["gates"] = route_activation.gates(pending["areas"], field, grants, paths, pending["reconciled"])
+        pending["gates"] = route_activation.gates(pending["areas"], field, grants, paths, pending["reconciled"], pending.get("docks"))
         first_two = all(g.ok for g in pending["gates"][:2])
         if first_two and now - pending["checked"] > 5.0:  # the ledger's own check, every few seconds while the area is clear
             pending["checked"], pending["step"] = now, "reconcile"

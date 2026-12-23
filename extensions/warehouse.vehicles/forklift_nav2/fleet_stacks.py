@@ -9,13 +9,14 @@ import time
 from .baseline import motion
 from .coarse_map import corridor_map
 from .fleet_roster import ROLES, ROOT
+from .fleet_view import write_plan
 
 FLEET = "/World/Fleet"
 LOG_LINES = 25
 START_TIMEOUT_SECONDS, MAX_RESTARTS = 240.0, 1
 STAGGER_SECONDS = 6.0
 SCRIPT = Path(__file__).resolve().parents[1] / "config" / "fleet_nav2_launch.py"
-RVIZ_SCRIPT = SCRIPT.with_name("fleet_rviz.py")  # one RViz for the fleet: merged TF, the map, plans and the AMR camera feeds
+RVIZ_SCRIPT = SCRIPT.with_name("fleet_rviz.py")  # one RViz for the fleet: floor plan, vehicles, their paths and the AMR camera feeds
 RVIZ_CONFIG = SCRIPT.with_name("fleet.rviz")
 ESTIMATED_RADIUS = {"pallet": 1.94, "carton": 0.8, "trolley": 1.4}  # scene envelopes (incl. margin); used until commissioning measures loadedRadius
 
@@ -150,10 +151,12 @@ class FleetStacks:
             return str(error)
         return None
 
-    def open_view(self):
+    def open_view(self, stage):
         """Open the fleet RViz window (once); it closes with the stacks or when the operator closes it."""
         if self._view is None:
-            self._view = self._spawn(str(RVIZ_SCRIPT), ["--config", str(RVIZ_CONFIG)])
+            path = _map_path(stage)
+            plan = write_plan(stage, self._coarsen(path) if self._coarsen else path)
+            self._view = self._spawn(str(RVIZ_SCRIPT), ["--config", str(RVIZ_CONFIG), "--plan", plan])
 
     def _poll_view(self):
         while self._view is not None:

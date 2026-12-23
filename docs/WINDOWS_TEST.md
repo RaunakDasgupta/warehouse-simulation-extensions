@@ -321,9 +321,11 @@ The **Warehouse Simulator** window opens and loads the warehouse by itself. Wait
 
 **5. Route lanes.** Nothing to do for a new database: **Start simulation** sets up the authored lanes itself. Two cases need the page
 **Setup** → **Routes**:
-- **After pulling new code that changes the lanes** (the Simulator keeps the last active graph until you do this): **Load authored lanes** →
-  **Use these lanes**. That checks and saves them, starts the simulation if it does not run, and switches the robots over once the changed
-  lanes are clear (**Graph rN active**).
+- **After pulling new code that changes the lanes**: nothing to do. **Start simulation** checks, saves and activates the new lanes once; the
+  lanes used before stay in the list of revisions. Lanes you draw and save yourself afterwards are kept.
+  New on 2026-12-23: the AGVs drive the deck's blue lines. Pass: AGV_01 backs out of its place, then follows the blue line on the floor to
+  J2 and along the ASRS; with its pallet back round J2, down the west side of pallet processing, to J1, along the south and up at J3.
+  Photograph it from above.
 - **To change where the AGVs drive:** **Edit AGV lanes**. Drag a point or bend; **Add bend** and **Draw lane** add to the lanes; a chosen lane
   can be made one-way or deleted, a chosen point placed by its x and y. Then **Use these lanes**.
   Check on the PC that the map follows the mouse exactly (it could not be tried outside Isaac): the point must stay under the pointer. If it does
@@ -336,8 +338,9 @@ its place; the card shows what it waits for and how it ended. **Test again** tak
 **7. Run.** Press **Start orders** (after tests) or **Start simulation**. It sets up what is missing, one step after the other: lanes, run,
 controls, Play, activation. The box at the top of **Overview** names the step, and the whole reason if one fails; correct that and press again.
 **Vehicles** tab, Nav2 stacks: all five must go from *starting* to *running*; allow a few minutes. The FMS then hands out the work by itself.
-A **fleet RViz** window opens with the stacks: the map (as soon as the first stack is up), every vehicle's frames, pose arrow and planned
-path, and the three Carter front cameras in their own panels. Photograph it next to the Isaac viewport. If it does not open, the
+A **fleet RViz** window opens with the stacks: the whole warehouse from above, turned like the deck's layout, with its named areas in colour,
+every robot with its name and where it goes, the rest of its path as a dotted line in its own colour, and the three Carter front cameras on
+the left. Photograph it next to the Isaac viewport. The mouse wheel zooms, a drag with the middle button moves the picture. If it does not open, the
 **Run & results** logs show the reason under *Fleet RViz*; turn it off with `--/exts/warehouse.vehicles/fleetRviz=false` if the PC
 struggles. Do not set goals in RViz: the FMS owns the fleet.
 
@@ -352,7 +355,7 @@ $py = "C:\warehouse-simulation-extensions\storefront\backend\venv\Scripts\python
 ```
 
 The trolley leaves only once the shop has committed both orders; if a customer cancelled one first, it is refused and AMR_03 keeps waiting. From staging it goes on to the truck dock by itself, and an
-empty trolley comes back to sorting. This needs the trolley lanes: a database whose graph is older needs step 5, **Load authored lanes**.
+empty trolley comes back to sorting.
 
 **8. What you should see**
 
@@ -401,7 +404,7 @@ the vehicle, on the floor and about 1 m high, then right-click it: **Add > Physi
 job line and the Logs tab.
 
 Disruption checks (new on 2026-12-22, not yet run in Isaac), all under **Run & results > Disruptions** while a pallet or carton is being driven:
-- Choose `E041` and **Close for maintenance**. Pass: it says *closing* until it is empty, then *closed: nobody inside*; a pallet assigned after that takes the
+- Choose `E116` (the west side of the loop round pallet processing) and **Close for maintenance**. Pass: it says *closing* until it is empty, then *closed: nobody inside*; a pallet assigned after that takes the
   way round (284 m instead of 151 m). **Checked: open again** ends it.
 - Choose `J5` and **Pedestrian crossing**. Pass: vehicles wait before it, and it opens by itself 15 simulated seconds after it was clear.
 - **Fleet** tab, stop a vehicle that carries a load. Pass: only that vehicle stops and the load stays on it; **Inspected: go on** and it finishes the trip.

@@ -141,8 +141,8 @@ Known limits: an empty carton AMR cruises at about 1.2 m/s, not the slide's 1.5 
 waiting in the buffer when Isaac restarts travels on without its scene object. The changed step-aside choice has a unit test, but no run needed it.
 Open: (1) replacing an active route revision by one that moves a lane waits as long as any vehicle is parked on that lane, as R07 asks ("full
 footprint clear"). Lanes E024 and E059 end at AMR_03's and AMR_01's own places, so on a database with an older active revision the switch waits for
-ever; a first activation, and the dry run's scratch database, are not affected. Owner to decide whether an idle vehicle parked at its own unchanged
-place may count as clear. (2) The Isaac run (sorter → buffer → D5, empty trolley back).
+ever; a first activation, and the dry run's scratch database, are not affected. Since 2026-12-23 an idle vehicle parked at its own
+unchanged place counts as clear of a changed lane. (2) The Isaac run (sorter → buffer → D5, empty trolley back).
 
 ## Obstacle detection: vehicles see objects and each other (2026-12-22, code done; Isaac run open)
 
@@ -383,3 +383,27 @@ simulation**, **Put down**: the pallet was received
 1 s after the press, and it and the carton order were both dispatched; the ledger reconciles. Kit load test: 0 failures.
 Not checked: in Isaac itself, in particular reading the wheels' last command from its graphs, and the forklift gate.
 Limits: a trolley or a replenishment pallet that was on its way when Isaac closed travels on without its object or starts again from its source.
+
+## AGVs on the deck's blue lines, and a fleet view that shows it (owner, 2026-12-23)
+Owner: "do you see the blue lines in the ppt slide and the actual scene? that is the path the AGV should be following"; and on RViz: "not
+helpful at all ... make sure that the full warehouse scene along with the specific areas are highlighted and ... show the robot paths with
+dotted lines".
+
+| Area | Before | Now |
+|---|---|---|
+| Pallet lanes (`fleet_routes.usda`) | Generated from free floor: diagonals across the middle of the hall, shared with the AMRs | The blue network of slide 07 where it is painted on the scene's floor: south spine J1–J3, loop round Z03, west spine, J2, ASRS approach. Differences and reasons: simulator `README.md`, "Route network" |
+| ASRS to outbound | 156 m | 338 m: that is the length of the deck's way round |
+| Names of junctions | J1–J3 were other places than on the slide | J1, J2, J3 are the deck's; the old J2 and J3 are J20 and J21 |
+| New lanes on a PC that already ran | Never used: Start kept to the first lanes ever saved | Start takes a new lane file into use once; the lanes before stay in the list, and lanes the operator saves later are kept |
+| Switching to other lanes | Waited for ever: an idle AGV at its own parking place counted as standing in a changed lane; a junction that moved barred all floor between its two places; new jobs were handed out and then stood before the barred lanes | An idle robot at its own unchanged place does not hold back a changed lane beside it (a changed junction must still be empty); a moved junction counts as two places; new jobs wait for the new lanes (deck R08) |
+| AGV parking places | Linked to the lane on their east side only | Linked towards the west, as the deck's Z15 spur, and east through J7. Otherwise an AGV would drive 100 m backwards |
+| Traffic on a long two-way lane | Grants looked 25 m ahead for a place to wait. When all of those lay on the other AGV's way home, the second one stood at its place for the whole trip | It is let through to the next safe place, up to 75 m on |
+| RViz map | The first robot's keep-out map: everything outside its lanes black | The racks and walls of the whole hall on a light floor, turned like the slide |
+| RViz areas | None | 14 named areas of the deck in colour, where their equipment stands; the areas without equipment in the scene (Z05, Z08, Z09, Z12, Z19–Z22) are left out |
+| RViz paths | AMRs only, a thin line; forklifts showed nothing | Every robot: name, destination, the rest of its granted path as dots in its own colour, a ring at the end (the ROS worker publishes `/<ns>/route`) |
+| RViz panels | Displays and Views beside a small map | The picture and the three AMR cameras |
+
+Checked outside Isaac: all job, empty and home trips on the real scene and map; Gazebo with real Nav2 (two pallets, a carton, a replenishment, everyone
+home; both AGVs on the blue lines); 12 random traffic runs without a standstill; one press of Start on a database with the old lanes; the view in real
+RViz. Known limit: an AGV that stands **loaded on a changed lane** when Isaac closes holds the switch back; Setup > Routes names it and
+**Cancel activation** goes on with the lanes before.

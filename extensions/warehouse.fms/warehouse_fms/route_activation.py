@@ -4,6 +4,7 @@ Pure Python, so pytest covers it."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 try:
     from .fleet_traffic import CELL, Zone
@@ -12,6 +13,7 @@ except ImportError:  # loaded by path in the tests
     from fleet_traffic import CELL, Zone
     from route_preflight import VEHICLE_ROLES
 
+AT_PLACE = 1.5  # metres: this close to its dock node a vehicle stands at its own place
 MARGIN = 1.0  # metres around a changed lane: a vehicle beside it may still sweep it
 
 
@@ -35,7 +37,7 @@ def affected_areas(active: dict | None, candidate: dict) -> list[dict]:
     controlled zones are affected: the vehicles parked on the network do not hold the first activation back. A lane that only changes who
     may use it carries those "roles": it concerns no other vehicle, and one parked there for good would hold the switch back for ever."""
     kinds = (("resources", "name"), ("edges", "id")) if active is not None else (("resources", "name"),)
-    active, areas, roles = active or {}, {}, {}
+    active, areas, roles, lanes = active or {}, {}, {}, set()
     for key, ident in kinds:
         old = {item[ident]: item for item in active.get(key, [])}
         new = {item[ident]: item for item in candidate.get(key, [])}
@@ -43,16 +45,26 @@ def affected_areas(active: dict | None, candidate: dict) -> list[dict]:
             if old.get(name) == new.get(name):
                 continue
             if key == "resources":
-                corners = [(b[0], b[1]) for b in (old.get(name, {}).get("bounds"), new.get(name, {}).get("bounds")) if b]
-                corners += [(b[2], b[3]) for b in (old.get(name, {}).get("bounds"), new.get(name, {}).get("bounds")) if b]
-                areas[name] = _box(corners)
+                boxes = [item["bounds"] for item in (old.get(name), new.get(name)) if item]
+                if len(boxes) == 2 and (boxes[0][0] > boxes[1][2] or boxes[1][0] > boxes[0][2] or boxes[0][1] > boxes[1][3] or boxes[1][1] > boxes[0][3]):
+                    areas[f"{name} (old place)"] = _box([boxes[0][:2], boxes[0][2:]])
+                    boxes = boxes[1:]
+                areas[name] = _box([corner for b in boxes for corner in (b[:2], b[2:])])
             else:
+                lanes.add(name)
                 was, now = old.get(name), new.get(name)
                 areas[name] = _box([p for item in (was, now) if item for p in item["points"]], MARGIN)
                 if was and now and {**was, "roles": None} == {**now, "roles": None}:
                     roles[name] = sorted(set(was["roles"]) ^ set(now["roles"]))
-    return [{"name": name, "bounds": tuple(float(v) for v in bounds), **({"roles": roles[name]} if name in roles else {})}
+    return [{"name": name, "bounds": tuple(float(v) for v in bounds), **({"lane": True} if name in lanes else {}),
+             **({"roles": roles[name]} if name in roles else {})}
             for name, bounds in sorted(areas.items())]
+
+
+def kept_docks(active: dict | None, candidate: dict) -> dict:
+    """vehicle -> (x, y) of its own parking place, for those that are the same in both networks."""
+    places = [{n["id"][5:]: (n["x"], n["y"]) for n in (net or {}).get("nodes", []) if n["id"].startswith("DOCK_")} for net in (active, candidate)]
+    return {v: xy for v, xy in places[1].items() if places[0].get(v) == xy}
 
 
 def vehicles_concerned(area) -> set | None:
@@ -65,10 +77,15 @@ def _zones_for(areas, vehicle):
             if "roles" not in a or vehicle not in VEHICLE_ROLES or vehicle in vehicles_concerned(a)]
 
 
-def gates(areas, field, grants, paths, reconciled=(True, "")) -> list[Gate]:
+def gates(areas, field, grants, paths, reconciled=(True, ""), docks=None) -> list[Gate]:
     """field: vehicle -> ((x, y), loaded radius); grants: vehicle -> (corridor cells, zone names) held now; paths: vehicle -> the path an
-    open job still has to drive; reconciled: (the ledger agrees with the scene, why not)."""
-    occupied = next(((z.name, v) for v, (xy, radius) in sorted(field.items()) for z in _zones_for(areas, v) if z.intersects(xy, xy, radius)), None)
+    open job still has to drive; reconciled: (the ledger agrees with the scene, why not); docks: `kept_docks`. A vehicle that stands there
+    without a job or a grant drives on no lane, so a changed lane beside it is clear: it would stand there for good. A changed controlled
+    area is not."""
+    parked = {v for v, (xy, _) in field.items() if v in (docks or {}) and v not in grants and not paths.get(v) and math.dist(xy, docks[v]) <= AT_PLACE}
+    lanes = {a["name"] for a in areas if a.get("lane")}
+    occupied = next(((z.name, v) for v, (xy, radius) in sorted(field.items()) for z in _zones_for(areas, v)
+                     if z.intersects(xy, xy, radius) and not (v in parked and z.name in lanes)), None)
     held = None
     for vehicle, (cells, names) in sorted(grants.items()):
         for z in _zones_for(areas, vehicle):

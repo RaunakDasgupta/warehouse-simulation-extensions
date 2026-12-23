@@ -11,6 +11,7 @@ from .fleet_traffic import CREEP_MARGIN, TRACKING_MARGIN, FleetTraffic, corridor
 SLICE = 1.0  # m: a route is granted and given back in slices of about this length
 HORIZON = 25.0  # m a vehicle holds ahead of itself; more than its braking distance, so on a free route it never slows down
 MIN_GAIN = 3.0  # m: a shorter extension is not worth a stop and a start
+THROUGH = 75.0  # m a vehicle may be granted at once to get through a lane that another one needs later
 STOP_SHORT = 0.3  # m left before the end of a stretch; the grant itself reaches TRACKING_MARGIN further than the vehicle
 
 
@@ -68,6 +69,15 @@ class Stretch:
         self.last_junction = {z: k for k, touched in enumerate(self.touched) for z in touched}
         self.holds = [k + 1 for k, p in enumerate(self.at) if k + 1 == self.count or not (
             self.touched[k] or any(_to_line(p, line) < width + radius for line, width in keep_clear))]
+
+    def beyond(self, hold):
+        """Places to wait after `hold`, nearest first, MIN_GAIN apart, as far as THROUGH."""
+        result, last = [], hold
+        for h in self.holds:
+            if last + MIN_GAIN / SLICE <= h <= hold + (THROUGH - HORIZON) / SLICE:
+                result.append(h)
+                last = h
+        return result
 
     def span(self, first, last):
         """(cells, junctions) of the slices first .. last-1, as a grant holds them."""

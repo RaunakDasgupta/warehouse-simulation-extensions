@@ -166,8 +166,25 @@ The fleet's lanes are authored as a draft in [fleet_routes.usda](config/fleet_ro
 vehicle parking positions, lanes with a direction and the vehicle roles that fit them,
 controlled junctions (capacity-one areas) with a holding point on every approach, and
 optional narrow or one-way lane resources. `python tools\routes\generate.py` builds a first
-draft from the occupancy map and the scene; `--write` rewrites the layer. The checked-in draft
-validates with no issues against the real scene and map. The vehicle envelopes used are
+draft from the occupancy map and the scene; `--write` rewrites the layer and would undo the pallet lanes below. The checked-in draft
+validates with no issues against the real scene and map.
+
+**The pallet lanes are the deck's blue AGV network** (slide 07) where it is painted on the scene's floor, since 2026-12-23: the south
+spine J1–J3, the branch from J1, the loop round pallet processing (Z03), the west spine to J2, the ASRS approach, and the branch north
+from J3. J1, J2 and J3 are the deck's. They were measured from two photos (floor and slide, which agree to about 1 m). Where they differ
+from the paint:
+
+| Place | Why |
+|---|---|
+| South spine west of J1 and east of J3: no lane | The scene's trailers stand on it |
+| West side of the loop: 0.7 m further from Z03 | 1.5 m of room on the line, a loaded forklift needs 1.94 m |
+| Last metres to each place (at most about 45 m of a trip in all) | The scene's equipment stands up to 10 m from where the deck draws it |
+| From the J3 branch to the outbound pallet places | They lie between the ends of the Z12 and Z13 spurs |
+| Loop to `STINGRAY_IN` | The deck has no AGV route to the south end of the Stingray |
+
+**Start simulation** takes a new lane file into use once: a set of lanes saved before stays in the list of revisions, and lanes the
+operator draws and saves afterwards are kept (each revision notes the lane file it was made with).
+ The vehicle envelopes used are
 illustrative (carton 0.8 m, trolley 1.4 m, pallet 1.94 m, including a margin) until each
 vehicle's loaded radius is measured at commissioning. `python tools\commissioning\envelopes.py`
 estimates them from the scene's bounding boxes: the pallet AGV with a pallet on its forks comes
@@ -274,12 +291,11 @@ Only `AUTOSTORE_OUT`, `ASRS_OUT`, `ASRS_OUT_2`, `INBOUND_OUT`, `SORTING_OUT` and
 load (`warehouse:allowsNewLoad`). The two forklifts each have a lane (2026-12-17):
 a pallet is created at whichever ASRS conveyor is free (`ASRS_OUT` at conveyor 05, `ASRS_OUT_2` at conveyor 11), and goes to that lane's
 own outbound place (`OUTBOUND_PALLET`, `OUTBOUND_PALLET_2`). Inbound replenishment goes to `STINGRAY_IN_2` at the north end of the Stingray
-conveyor, ASRS replenishment to `STINGRAY_IN` at its south end. Each place has its own traffic zone. A forklift unloading at
-`STINGRAY_IN_2` stands inside the J9 crossing, so other vehicles wait there until it backs out. Forklifts plan their own paths (Nav2),
+conveyor, ASRS replenishment to `STINGRAY_IN` at its south end. Each place has its own traffic zone. Forklifts drive the route graph's lanes (the guided controller),
 and the only way to conveyor 11 passes in front of conveyor 05: a forklift loading at `ASRS_OUT` makes one bound for `ASRS_OUT_2` wait
 until it leaves (the floor south of the conveyors is free only to y = -111).
 Carton AMRs run two loops that no longer cross (2026-12-17): AutoStore to packing through J10, J6 and J5, and packing to shipping
-west through J14, J15 (on the sorting spur) and J3, then down to J2. Before, both used the one lane between J6 and J5 and took turns on it. `PACKING_OUT` hands off the existing
+west through J14, J15 (on the sorting spur) and J21, then down to J20. Before, both used the one lane between J6 and J5 and took turns on it. `PACKING_OUT` hands off the existing
 carton; `TROLLEY_STAGING` is a delivery port. This flag
 does not grant station capacity or authorize a transfer. The former
 `OUTBOUND_TROLLEY` port and `TrolleyToOutbound` mission were replaced by this
@@ -347,9 +363,12 @@ independent RViz motion goals while FMS owns the fleet.
 the whole fleet (`warehouse.vehicles/config/fleet_rviz.py` with `fleet.rviz`; setting
 `/exts/warehouse.vehicles/fleetRviz`). Each stack keeps its own `/<ns>/tf`, but the frames are
 prefixed per vehicle under the shared `map`, so the script relays the five trees onto
-`/fleet/tf` and `/fleet/tf_static`, republishes the first vehicle map on `/fleet/map`, and runs
-rviz2 on them with sim time: map, TF, each vehicle's odometry arrow and Nav2 plan, and the three
-Carter front cameras (Best Effort). It runs in the Jazzy pixi environment as a Zenoh client like
+`/fleet/tf` and `/fleet/tf_static`. Kit writes a floor plan first (`forklift_nav2/fleet_view.py`: the occupancy map
+in grey, the deck's areas where their equipment really stands, the load points); the script draws it, and on it every
+vehicle with its name, its destination and the rest of its path as dots. The path is the one its ROS worker was granted
+(`/<ns>/route`), so forklifts, which have no Nav2, show theirs too. Areas of the deck without equipment in the scene are
+left out, and the symbols are larger than the vehicles. The three Carter front cameras (Best Effort) are on the left;
+the frames are a display that is off (**Panels** > **Add New Panel** > **Displays**). It runs in the Jazzy pixi environment as a Zenoh client like
 the stacks and closes with Kit. The forklifts carry no camera.
 
 To observe one vehicle alone instead (for example `AGV_01`), play the fleet scene with the ROS bridge enabled, start

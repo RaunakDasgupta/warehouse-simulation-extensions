@@ -100,7 +100,7 @@ class WarehouseVehiclesExtension(omni.ext.IExt):
         message = f"Nav2 stacks starting: {started}." if started else "Nav2 stacks on standby: each starts when the FMS needs its vehicle."
         if settings.get_as_bool("/exts/warehouse.vehicles/fleetRviz"):
             try:
-                self._fleet_stacks.open_view()
+                self._fleet_stacks.open_view(stage)
             except Exception as error:  # the view is optional: the run goes on without it
                 message += f" Fleet RViz not opened: {error}."
         return message + (f" Could not configure: {', '.join(problems)}." if problems else "")

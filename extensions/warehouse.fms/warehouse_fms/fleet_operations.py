@@ -436,14 +436,15 @@ class FleetOperations:
         if j.until >= min(reach, path.count):
             return ""
         want = next(h for h in path.holds if h >= min(max(reach, j.until + gain), path.count))
-        free, reason = path.blocked(j.until, want, j.vehicle, field, zones, self.traffic, [
-            (k.vehicle, k.proposal) for k in ahead if not self._waits_for(k.vehicle, j.vehicle)])
+        waiting = [(k.vehicle, k.proposal) for k in ahead if not self._waits_for(k.vehicle, j.vehicle)]
+        free, reason = path.blocked(j.until, want, j.vehicle, field, zones, self.traffic, waiting)
         j.yields = set()
         self.radii = {v: size for v, (_, size) in field.items()}
         places, already, known, onward = {}, None, {}, ()
-        for hold in reversed(path.holds):
-            if hold > free or hold < min(j.until + gain, path.count):
-                continue
+        holds = [h for h in reversed(path.holds) if min(j.until + gain, path.count) <= h <= free]
+        if holds and holds[0] == want:  # should no place to wait up to there do: the nearest one beyond the lane another still needs
+            holds[1:1] = path.beyond(want)
+        for hold in holds:
             if len(field) > 1:
                 if already is None:
                     places = {v: self._standing(v, field, zones) for v in field
@@ -455,6 +456,8 @@ class FleetOperations:
                     j.yields = (worse | already) - {j.vehicle}
                     reason = f"Waiting for {', '.join(sorted(j.yields))} to come through first"
                     continue
+            if hold > free and path.blocked(j.until, hold, j.vehicle, field, zones, self.traffic, waiting)[0] < hold:
+                continue
             cells, touched = path.span(j.until, hold)
             old, held = self.traffic.grants.get(j.vehicle, (set(), set())) if j.until else (set(), set())
             self.traffic.grants[j.vehicle] = old | cells, held | touched
