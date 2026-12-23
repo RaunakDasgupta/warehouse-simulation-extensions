@@ -134,6 +134,7 @@ def discover_fleet(stage):
 class WarehouseSimulatorExtension(omni.ext.IExt):
     """Drive the real USD prims and publish their actual poses to the WMS."""
 
+    _lane_note = None  # _lane_file_note(), read once per session
     _check_lane_file = False  # the start under way has not looked yet whether an update brought new lanes
     _use_draft = False  # the start under way has to put the draft of Setup > Routes in use, not only the lanes that are active
     _overview_elapsed = 0.0
@@ -466,19 +467,17 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
         if self._draft is not None and self._saved_revision and self._saved_revision[1] == self._draft.hash:
             return self._saved_revision[0]
         return max((r["number"] for r in self._route_history if r["status"] == "draft" and (r.get("validation") or {}).get("passed")
-                    and (self._draft is None or r["networkHash"] == self._draft.hash)), default=None)
+                    and (r.get("note") == self._lane_file_note() if self._draft is None else r["networkHash"] == self._draft.hash)), default=None)
 
     def _lane_file_note(self) -> str:
-        return f"lane file {route_editor.load_draft(self._config_dir() / route_editor.DRAFT_FILE).hash}"
+        """Kept with every revision saved: the delivered lane file it was drawn on."""
+        if self._lane_note is None:
+            self._lane_note = f"drawn on lane file {route_editor.load_draft(self._config_dir() / route_editor.DRAFT_FILE).hash}"
+        return self._lane_note
 
     def _lane_file_is_new(self) -> bool:
-        """An update brought other lanes than any revision in use so far was saved with (a start may break off after saving them), and the
-        operator has no unsaved lanes on the screen. Lanes the operator saves later stay in use: they were drawn with this file present, and
-        their revision notes it."""
-        saved = {r["networkHash"] for r in self._route_history}
-        if not saved or self._draft is not None and self._draft.hash not in saved | {(self._active_revision or {}).get("networkHash")}:
-            return False
-        return self._lane_file_note() not in {r.get("note") for r in self._route_history if r["status"] != "draft"}
+        """The lanes in use are neither the delivered ones nor drawn on them: the delivered ones are the default (owner, 2026-12-23)."""
+        return self._active_revision is not None and self._active_revision.get("note") != self._lane_file_note()
 
     def _advance_start(self) -> None:
         """One step of a start under way, each tried once: a step that comes round again has failed, and its own message says why."""
@@ -486,8 +485,9 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
             return
         if self._check_lane_file and self._slots_synced:
             self._check_lane_file = False
-            if self._lane_file_is_new():  # else the lanes saved first would be driven for good, whatever an update brings
-                self._load_route_draft()
+            if self._lane_file_is_new():  # the screen shows the delivered lanes since this session began, perhaps with edits
+                if self._draft is None:
+                    self._load_route_draft()
                 self._use_draft = True
         fms, outcome = self._fms_page(), self._route_outcome
         active = self._active_revision or {}
@@ -893,9 +893,9 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
                 (self._slots, self._loads, self._route_history, self._active_revision, self._configuration,
                  self._configurations) = future.result()
                 self._slots_synced, self._station_error = True, None
-                if self._draft is None and self._active_revision:  # reload restores the active graph as the candidate
+                if self._draft is None and self._active_revision and not self._lane_file_is_new():  # reload restores the active graph
                     self._draft = route_editor.draft_of(self._active_revision["network"])
-                elif self._draft is None and self._saved_lanes() is None:  # nothing saved yet: the authored lanes, ready to edit
+                elif self._draft is None and self._saved_lanes() is None:  # the delivered lanes are the default
                     self._load_route_draft()
             except Exception as error:
                 self._station_error = str(error)

@@ -394,7 +394,7 @@ dotted lines".
 | Pallet lanes (`fleet_routes.usda`) | Generated from free floor: diagonals across the middle of the hall, shared with the AMRs | The blue network of slide 07 where it is painted on the scene's floor: south spine J1–J3, loop round Z03, west spine, J2, ASRS approach. Differences and reasons: simulator `README.md`, "Route network" |
 | ASRS to outbound | 156 m | 338 m: that is the length of the deck's way round |
 | Names of junctions | J1–J3 were other places than on the slide | J1, J2, J3 are the deck's; the old J2 and J3 are J20 and J21 |
-| New lanes on a PC that already ran | Never used: Start kept to the first lanes ever saved | Start takes a new lane file into use once; the lanes before stay in the list, and lanes the operator saves later are kept |
+| New lanes on a PC that already ran | Never used: Start kept to the first lanes ever saved | The delivered lanes are the default at every start of the extension; only lanes drawn on top of them are kept. (The first version took a new file only once and missed it after a broken-off start or **Load authored lanes**: owner's photo, corrected the same day.) The switch is requested before the fleet starts |
 | Switching to other lanes | Waited for ever: an idle AGV at its own parking place counted as standing in a changed lane; a junction that moved barred all floor between its two places; new jobs were handed out and then stood before the barred lanes | An idle robot at its own unchanged place does not hold back a changed lane beside it (a changed junction must still be empty); a moved junction counts as two places; new jobs wait for the new lanes (deck R08) |
 | AGV parking places | Linked to the lane on their east side only | Linked towards the west, as the deck's Z15 spur, and east through J7. Otherwise an AGV would drive 100 m backwards |
 | Traffic on a long two-way lane | Grants looked 25 m ahead for a place to wait. When all of those lay on the other AGV's way home, the second one stood at its place for the whole trip | It is let through to the next safe place, up to 75 m on |
@@ -405,5 +405,5 @@ dotted lines".
 
 Checked outside Isaac: all job, empty and home trips on the real scene and map; Gazebo with real Nav2 (two pallets, a carton, a replenishment, everyone
 home; both AGVs on the blue lines); 12 random traffic runs without a standstill; one press of Start on a database with the old lanes; the view in real
-RViz. Known limit: an AGV that stands **loaded on a changed lane** when Isaac closes holds the switch back; Setup > Routes names it and
-**Cancel activation** goes on with the lanes before.
+RViz.
+After a restart the robots stand empty at their places, so nothing holds the switch back; it was tried from every lane file ever delivered.

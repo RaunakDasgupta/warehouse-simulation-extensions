@@ -246,7 +246,9 @@ def overview_page(sim, stage):
             w.info_line("Only to look at the lanes or change them: Start needs nothing from there.")
     with ui.HStack(height=30, spacing=10):
         w.chip(f"Setup {setup['number']:02d} " + ("restored" if restored else "saved") if setup else "No saved setup yet", "ok" if restored else "off")
-        w.chip(f"Graph r{active['number']} active" if active else "No active graph yet", "ok" if active else "off")
+        newer = bool(active) and sim._lane_file_is_new()
+        w.chip((f"Graph r{active['number']} active" + (": older lanes, Start brings the new ones" if newer else "")) if active else
+               "No active graph yet", "warn" if newer else "ok" if active else "off")
         w.chip(f"{len(rows)} vehicles", "ok" if rows else "warn")
         w.info_line("Reload restores the saved setup. It never reseeds inventory or duplicates loads.")
 

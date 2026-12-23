@@ -61,10 +61,9 @@ def affected_areas(active: dict | None, candidate: dict) -> list[dict]:
             for name, bounds in sorted(areas.items())]
 
 
-def kept_docks(active: dict | None, candidate: dict) -> dict:
-    """vehicle -> (x, y) of its own parking place, for those that are the same in both networks."""
-    places = [{n["id"][5:]: (n["x"], n["y"]) for n in (net or {}).get("nodes", []) if n["id"].startswith("DOCK_")} for net in (active, candidate)]
-    return {v: xy for v, xy in places[1].items() if places[0].get(v) == xy}
+def own_places(candidate: dict) -> dict:
+    """vehicle -> (x, y) of its parking place in the new network."""
+    return {n["id"][5:]: (n["x"], n["y"]) for n in candidate.get("nodes", []) if n["id"].startswith("DOCK_")}
 
 
 def vehicles_concerned(area) -> set | None:
@@ -79,7 +78,7 @@ def _zones_for(areas, vehicle):
 
 def gates(areas, field, grants, paths, reconciled=(True, ""), docks=None) -> list[Gate]:
     """field: vehicle -> ((x, y), loaded radius); grants: vehicle -> (corridor cells, zone names) held now; paths: vehicle -> the path an
-    open job still has to drive; reconciled: (the ledger agrees with the scene, why not); docks: `kept_docks`. A vehicle that stands there
+    open job still has to drive; reconciled: (the ledger agrees with the scene, why not); docks: `own_places`. A vehicle that stands there
     without a job or a grant drives on no lane, so a changed lane beside it is clear: it would stand there for good. A changed controlled
     area is not."""
     parked = {v for v, (xy, _) in field.items() if v in (docks or {}) and v not in grants and not paths.get(v) and math.dist(xy, docks[v]) <= AT_PLACE}

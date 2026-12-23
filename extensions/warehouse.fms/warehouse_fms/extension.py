@@ -892,7 +892,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 if pending["step"] == "load":
                     candidate, active = result
                     pending["areas"] = route_activation.affected_areas(active and active["network"], candidate["network"])
-                    pending["docks"] = route_activation.kept_docks(active and active["network"], candidate["network"])
+                    pending["docks"] = route_activation.own_places(candidate["network"])
                     self.ops.traffic.held = {a["name"]: (Zone(a["name"], a["bounds"]), route_activation.vehicles_concerned(a))
                                               for a in pending["areas"]}
                 elif pending["step"] == "reconcile":

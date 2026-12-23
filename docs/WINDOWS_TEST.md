@@ -321,8 +321,8 @@ The **Warehouse Simulator** window opens and loads the warehouse by itself. Wait
 
 **5. Route lanes.** Nothing to do for a new database: **Start simulation** sets up the authored lanes itself. Two cases need the page
 **Setup** → **Routes**:
-- **After pulling new code that changes the lanes**: nothing to do. **Start simulation** checks, saves and activates the new lanes once; the
-  lanes used before stay in the list of revisions. Lanes you draw and save yourself afterwards are kept.
+- **After pulling new code that changes the lanes**: restart Isaac. The delivered lanes are the default from then on: the Overview says
+  "older lanes, Start brings the new ones" until **Start simulation** has put them in use. Lanes you draw on top of them and save are kept.
   New on 2026-12-23: the AGVs drive the deck's blue lines. Pass: AGV_01 backs out of its place, then follows the blue line on the floor to
   J2 and along the ASRS; with its pallet back round J2, down the west side of pallet processing, to J1, along the south and up at J3.
   Photograph it from above.

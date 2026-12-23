@@ -182,8 +182,9 @@ from the paint:
 | From the J3 branch to the outbound pallet places | They lie between the ends of the Z12 and Z13 spurs |
 | Loop to `STINGRAY_IN` | The deck has no AGV route to the south end of the Stingray |
 
-**Start simulation** takes a new lane file into use once: a set of lanes saved before stays in the list of revisions, and lanes the
-operator draws and saves afterwards are kept (each revision notes the lane file it was made with).
+The delivered lanes are the default whenever the extension starts: Setup > Routes opens with them and **Start simulation** puts them in use,
+whatever lanes the database holds. Only lanes the operator drew on top of the delivered ones are kept (each revision notes the lane file
+it was drawn on). Older sets stay in the list of revisions.
  The vehicle envelopes used are
 illustrative (carton 0.8 m, trolley 1.4 m, pallet 1.94 m, including a margin) until each
 vehicle's loaded radius is measured at commissioning. `python tools\commissioning\envelopes.py`

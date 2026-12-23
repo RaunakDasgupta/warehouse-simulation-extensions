@@ -101,8 +101,9 @@ def providers_error(missing) -> str | None:
 def next_step(run, *, error, setup_ready, synced, active, saved, has_draft, passed, activation, stopped, clock="", loading="") -> Step:
     """What still stands between this state and a running simulation (deck slides 74-86: author, validate, save, activate). The Simulator
     carries the steps out one by one after a single press of Start. active / saved: the active revision's number and that of a saved,
-    validated one; passed: the draft's validation (None: not validated); stopped: the timeline is stopped. The graph is activated after
-    Play, because its gates read where the vehicles really stand."""
+    validated one; passed: the draft's validation (None: not validated); stopped: the timeline is stopped. The switch to the graph is
+    requested before the fleet starts, so that no robot sets off on the lanes before; it completes once its gates have read where the
+    vehicles really stand."""
     state = run["state"] if run else "stopped"
     if error:
         return Step("stop", error)
@@ -130,12 +131,12 @@ def next_step(run, *, error, setup_ready, synced, active, saved, has_draft, pass
         return Step("initialize", "initializing the run")
     if state == "ready" and not stopped:
         return Step("rewind", "stopping the timeline of the previous run")
+    if active is None and (activation is None or activation["number"] != saved):  # one for older lanes gives way to these
+        return Step("activate", f"activating route graph r{saved}")
     if state in ("ready", "paused"):
         return Step("start", "starting the fleet")
     if active is not None:
         return Step("done", f"running on route graph r{active}")
-    if activation is None or activation["number"] != saved:  # one for older lanes gives way to these
-        return Step("activate", f"activating route graph r{saved}")
     if activation.get("state") == "active":
         return Step("done", f"running on route graph r{activation['number']}")
     area, vehicle = activation.get("waiting") or (None, None)
