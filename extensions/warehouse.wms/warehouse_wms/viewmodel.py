@@ -184,6 +184,12 @@ def movement_rows(snapshot):
     return rows
 
 
+def trolley_orders(snapshot):
+    """The orders a trolley can take now: open retail orders that are on none yet. The ledger has the last word."""
+    taken = {code for t in getattr(snapshot, "transports", []) if t["kind"] == "trolley" for code in t.get("orderIds") or []}
+    return [o["id"] for o in snapshot.orders if o.get("channel") == "retail" and o.get("commitment", "open") == "open" and o["id"] not in taken]
+
+
 def return_rows(snapshot):
     """[(code, order, state, text)]; quarantined states are spelled out so they are never read as stock."""
     texts = {"requested": "Awaiting the warehouse's decision", "accepted": "Back in stock",

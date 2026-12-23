@@ -31,7 +31,7 @@ Last update: 2026-12-23. Rebuild around the decks (`REBUILD_PLAN.md`; before/now
 | Gap | Row |
 |---|---|
 | No complete journey has been seen in Isaac Sim since the rebuild (RB.4–RB.9); docking accuracy unmeasured | W1.7, W2.5, W2.6 |
-| Nothing requests a trolley in the demo database, so AMR_03 waits for a manual call (`WINDOWS_TEST.md` level 5) | W2.6 |
+| The shop asks for no trolley, so AMR_03 waits until the operator presses **Send a trolley** (Orders & inventory > Transport requests) | W2.6 |
 | Lidar disabled (Isaac 6.0.1 crash); obstacle detection uses PhysX ray casts instead, not yet run in Isaac. Loads standing on the floor have no collision shape, so it does not see them | L.6 |
 | No rule-profile comparison (slide 120 #07) | W1.17 |
 | The Carter cameras render and publish every frame (640×360); no rate cap yet: where 6.0.1 reads the camera tick rate is unconfirmed (`frameSkipCount` is deprecated) | Not in the plan |

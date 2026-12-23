@@ -209,6 +209,15 @@ def transport_tab(ext, snapshot):
             w.TextBlock("Loads unavailable: " + snapshot.errors["loads"], "amber", 125)
         with w.panel("Loads (movement is executed by the FMS)", height=w.table_height(len(loads) or 1, 32)):
             w.table([("Load", 160), ("Order", 140), ("State", 170), ("Mission status", 0)], loads or [["no loads", "", "", ""]], row_height=32)
+        waiting = vm.trolley_orders(snapshot)
+        with w.panel("Trolley", height=84):
+            with ui.HStack(height=34, spacing=10):
+                button = w.IconButton("Send a trolley", "play", lambda codes=waiting: ext._send_trolley(codes), primary=True)
+                button.enabled = bool(waiting)
+                button.build()
+                w.label("AMR_03 takes one trolley with " + ", ".join(waiting) + " from sorting to the truck dock and brings an empty one back." if waiting else
+                        "No open retail order to put on a trolley: place one in the shop. An order a vehicle has picked up already goes by itself.",
+                        "muted", height=34, word_wrap=True)
         with w.panel("Replenishment and trolley runs", height=w.table_height(len(moves) or 1, 32)):
             w.table([("Code", 140), ("Kind", 150), ("State", 150), ("Movement", 0)], moves or [["none", "", "", ""]], row_height=32)
         with w.panel("Returns (stock again only after acceptance)", height=w.table_height(len(returns) or 1, 40)):

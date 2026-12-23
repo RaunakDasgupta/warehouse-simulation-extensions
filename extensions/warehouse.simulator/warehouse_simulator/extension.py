@@ -671,6 +671,10 @@ class WarehouseSimulatorExtension(omni.ext.IExt):
             return action, self._wms.current_run()
         if action == "initialize":
             config_dir = Path(__file__).resolve().parents[1] / "config"
+            sheet = carb.settings.get_settings().get_as_string("/exts/warehouse.wms/inventoryCsv") or ""
+            problem = run_control.sheet_problem(Path(sheet).name, self._wms.validate_inventory_file(sheet)) if sheet else None
+            if problem:
+                raise ValueError(problem)
             manifest, scene = run_control.checkpoint_fingerprints(self._scene_path, config_dir)
             return action, self._wms.create_run(manifest, scene)
         return action, self._wms.run_action("stop" if action == "reset" else action)

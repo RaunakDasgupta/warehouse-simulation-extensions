@@ -303,7 +303,7 @@ def inventory_page(sim, stage):
                 [[name, sim._setup_view.point_form(stage, name, sim._slots)["System"], "one identified load per approved release"]
                  for name, _, _ in rows] or [["no source may create loads", "", ""]], row_height=32)
         w.info_line(f"Inventory owner: WMS ledger   |   inventory sheet: {Path(csv).name if csv != 'not set' else csv}", "doc")
-        w.info_line("A sheet whose systems, SKUs or access points do not resolve in the scene blocks initialization (Orders & inventory).")
+        w.info_line("A sheet with problem rows blocks initialization. Choose and check it under Orders & inventory > Inventory.")
 
 
 def traffic_page(sim, stage):

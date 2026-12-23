@@ -828,6 +828,7 @@ class Navigation:
             return [(p.pose.position.x, p.pose.position.y) for p in some.poses]
 
         granted, replans, replanned = xy(path), CUSP_REPLANS if offer else 0, False
+        once_more = watch is not None and not offer  # fixed lanes: one more try after a stall (architecture slide 32: bounded retry)
         while True:
             pieces = direction_pieces(xy(path))
             # A first stub on the granted path is an overshoot and is skipped. On a plan from the real pose it is the move the next one
@@ -879,6 +880,11 @@ class Navigation:
                 path = self.hold(left, goal, watch, around)
                 continue
             except RuntimeError as error:  # 105: no progress
+                if once_more and "status=6 error=105" in str(error):
+                    once_more = False
+                    print("drive stalled; one more try from here", file=sys.stderr, flush=True)
+                    path = type(path)(header=path.header, poses=path.poses[min(passed, len(path.poses) - 2):])
+                    continue
                 if not replans or not (isinstance(error, Overrun) or "status=6 error=105" in str(error)):
                     raise
                 stalled = error

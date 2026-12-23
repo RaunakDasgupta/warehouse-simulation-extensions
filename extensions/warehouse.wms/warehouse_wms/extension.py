@@ -1,4 +1,4 @@
-"""Warehouse operator view. Panels only read, except the return decisions the warehouse makes and the inventory-sheet check; no
+"""Warehouse operator view. Panels only read, except the return decisions, the trolley request and the inventory-sheet check; no
 action claims or updates missions."""
 
 import asyncio
@@ -129,6 +129,7 @@ class WarehouseWmsExtension(omni.ext.IExt):
 
     def _set_csv(self, path):
         self._csv_path = path.strip()
+        carb.settings.get_settings().set("/exts/warehouse.wms/inventoryCsv", self._csv_path)  # Initialize checks this sheet too
         self._import_result = None
         self._redraw()
 
@@ -162,6 +163,20 @@ class WarehouseWmsExtension(omni.ext.IExt):
                 self._message = f"{code}: {outcome}"
             except (OSError, ValueError, RuntimeError) as error:
                 self._message = f"{code}: {error}"
+            self._refresh()
+
+        asyncio.ensure_future(run())
+
+    def _send_trolley(self, codes):
+        """Ask the ledger for one trolley with these orders, all or none. The FMS sends the trolley AMR; the shop hears of it at the pick-up."""
+        url = self._url()
+
+        async def run():
+            try:
+                made = await asyncio.get_running_loop().run_in_executor(None, lambda: self._api(url).request_trolley(codes))
+                self._message = f"{made['id']} asked for: {', '.join(codes)}"
+            except (OSError, ValueError, RuntimeError) as error:
+                self._message = f"No trolley: {error}"
             self._refresh()
 
         asyncio.ensure_future(run())

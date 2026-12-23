@@ -30,7 +30,7 @@ dry runs on the agreed hardware (`docs/WINDOWS_TEST.md`). Numeric tolerances and
 
 | # | Target | Status | Where | Evidence still needed |
 |---|---|---|---|---|
-| 01 | Inventory and scene agree; invalid references block initialization | Partly built: the ports, systems and templates the scene binds are checked (Setup chips, run preflight). The sheet check runs in the shop (`client.check_inventory`). A sheet that names an access point missing from the scene does not yet block Initialize Run | `setup_view.chips`, `run_control`, WMS sheet check | Isaac Initialize with a bad sheet |
+| 01 | Inventory and scene agree; invalid references block initialization | Partly built: the ports, systems and templates the scene binds are checked (Setup chips, run preflight). A chosen inventory sheet with problem rows blocks Initialize, with the first row named. The sheet has no access points, so those are only checked in the scene | `setup_view.chips`, `run_control.sheet_problem`, `client.validate_inventory_file` | Isaac Initialize with a bad sheet |
 | 02 | Source-only creation, one identified load | Built | ledger `slot_spawn`, `load_spawn.py` | dry run trace |
 | 03 | Same load to the end; inventory changes once | Built | ledger `slot_departure` / `slot_placement`, `load_carry.py` | dry run trace |
 | 04 | No over-reservation; retries create nothing twice | Built: shop checkout, retry-safe accept and commit, a mission claimed once | storefront `test_orders.py`, ledger `concurrent_claims…`, `two_connections…` | — |
@@ -107,7 +107,7 @@ stock, slots, loads and transports (owner, 2026-12-11).
 | Simulator → FMS: validated route revision, scene and load state, battery | Built | route activation gates, `load_carry.py`, `battery.py` |
 | Operator view: mission progress, vehicle and load IDs, held zones, blocking reason | Built | Setup → Overview and Fleet → Dispatch & traffic |
 | Operator requests: retry, replan, cancel | Built | FMS console |
-| Operator requests: resume; remove a vehicle from service | Partly built / Not built | resume is the run control; no removal from service |
+| Operator requests: resume; remove a vehicle from service | Built | run control; Fleet > Dispatch & traffic (`take_out`, `bring_back` after inspection, `test_console_queue.py`) |
 | Navigate, dock, transfer, depart each confirmed before the next step | Partly built | separate job states and approach / placement markers; dock settle time and tolerances not measured in Isaac |
 | Docking failure: bounded retries | Built | `fleet_operations.py`: three attempts, growing wait |
 | Station readiness Ready / Disabled / Faulted / Recovery hold | Partly built | out of service with its reason, by the operator (`slot_block`); no recovery hold as a named state |
@@ -135,19 +135,19 @@ stock, slots, loads and transports (owner, 2026-12-11).
 | Requirement | Status | Where / what is missing |
 |---|---|---|
 | Cancel allowed until a carton enters a trolley or anything dispatches | Built | shop `cancel`, ledger commit at pickup; refused with 409 |
-| Named result `CANCELLATION_CUTOFF_REACHED` | Not built | the 409 carries a message, not that code |
+| Named result for a cancel after the cutoff | Built | API v1.0 answers 409 with `CANCELLATION_CUTOFF`, the name on slide 64; slide 104 calls it `CANCELLATION_CUTOFF_REACHED` |
 | A cancelled load in transit recovers through the return flow | Partly built | ledger discards the load and restocks; the physical return trip is not driven |
 | Returns: separate slot roles, non-orderable status, quarantine | Partly built | ledger returns and `items.quarantined`; no return slot roles in the scene |
-| Requested → RecoveryInProgress → Completed | Partly built | cancelling / cancelled; no RecoveryInProgress state |
+| Requested → RecoveryInProgress → Completed | Built | `GET /cancellations/{id}`: RETURNING, COMPLETED or REJECTED with the reason (the names of slide 63) |
 | Replenishment abort before collection | Built | ledger `abort_transport` |
 | Pallet carried by an AGV: redirect to compatible receiving capacity | Not built | |
 
 ### Transportation rules TR-01–TR-24 (slides 107–108)
 | Rule | Status | Note |
 |---|---|---|
-| TR-01 Validated configuration | Partly built | route validation gates activation; unresolved sheet references do not yet block Initialize |
+| TR-01 Validated configuration | Built | route validation gates activation; a sheet with problem rows blocks Initialize |
 | TR-02 Direction, TR-06 Entry permission, TR-07 Zone capacity, TR-08 Exit space, TR-09 Two-way access | Built | `fleet_traffic.py`, `route_network.py` |
-| TR-03 Compatibility | Partly built | role per mission and lane, and a permitted route on the vehicle's own lanes before assignment; no payload weight check |
+| TR-03 Compatibility | Partly built | role per mission and lane, and a permitted route on the vehicle's own lanes before assignment. No payload weight check: neither deck gives weights |
 | TR-04 Closures | Built | `disruptions.py`, `test_disruptions.py`: junction, station or lane; clear before closed, reopened only after the operator's check |
 | TR-05 Movement limits | Partly built | role speed caps; a route's maximum loaded speed holds on the loaded leg (`route_network.loaded_speed`) |
 | TR-10 Separation | Built | a vehicle follows another one stretch by stretch and never overtakes; the distance is the grant's margin around both |

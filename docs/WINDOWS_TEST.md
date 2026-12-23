@@ -345,8 +345,10 @@ or waits for. Photograph it next to the Isaac viewport. The mouse wheel zooms, a
 **Run & results** logs show the reason under *Fleet RViz*; turn it off with `--/exts/warehouse.vehicles/fleetRviz=false` if the PC
 struggles. Do not set goals in RViz: the FMS owns the fleet.
 
-**7. Trolley AMR.** Nothing in the shop asks for a trolley yet, so AMR_03 waits until you do. Terminal D, after Start (the database
-is read from the backend's `.env`, as in step 4); the first three lines are needed once per terminal, and steps 10 and 11 use them too:
+**7. Trolley AMR.** Nothing in the shop asks for a trolley, so AMR_03 waits until you do: **Orders & inventory > Transport requests > Send a trolley**.
+It takes the open retail orders shown beside the button; an order whose carton was picked up already goes by itself, so place two or three
+orders and press it early. The same in terminal D (the database is read from the backend's `.env`, as in step 4); the first three
+lines are needed once per terminal, and steps 10 and 11 use them too:
 
 ```powershell
 $env:WAREHOUSE_LEDGER_URL = ((Get-Content C:\warehouse-simulation-extensions\storefront\backend\.env | Select-String '^DATABASE_URL=').Line -split '=', 2)[1].Trim()

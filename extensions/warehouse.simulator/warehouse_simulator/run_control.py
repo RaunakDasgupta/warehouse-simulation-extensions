@@ -181,6 +181,15 @@ def checklist(run, *, error, vehicles: int, ports: int, setup_ready: bool, activ
             (f"Run {state}" if state != "stopped" else "No run: Start opens one", state == "running")]
 
 
+def sheet_problem(name: str, result: dict[str, Any]) -> str | None:
+    """Why the chosen inventory sheet keeps the run from being initialized (arch slides 88, 107), or None."""
+    issues = result.get("issues") or []
+    if not result.get("fatal") and not issues:
+        return None
+    what = result.get("fatal") or f"{len(issues)} problem row{'s' if len(issues) > 1 else ''}, first row {issues[0]['line']}: {issues[0]['message']}"
+    return f"Inventory sheet {name}: {what}. Correct it, or clear its path under WMS > Inventory to start without a sheet"
+
+
 def _sha256(path: Path) -> str:
     try:
         return hashlib.sha256(path.read_bytes()).hexdigest()
