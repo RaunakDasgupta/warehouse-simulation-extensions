@@ -134,12 +134,12 @@ stops them all and shows a status per vehicle (`stopped`, `standby`, `starting`,
 `running` means every server reports the lifecycle state ACTIVE; a stack that is not active after 240 s is restarted once, then reported
 as failed. A vehicle that cannot be configured or started does not block the others.
 
-Each vehicle runs `config/fleet_nav2_launch.py --vehicle <ns> --map <map.yaml> --radius <m> --drive guided|diff [--speed] [--accel]` through
+Each vehicle runs `config/fleet_nav2_launch.py --vehicle <ns> --map <map.yaml> --radius <m> --drive guided|diff [--speed]` through
 `RosProcess`, inside the pixi ROS workspace (`FORKLIFT_NAV2_PIXI_WORKSPACE`, default `C:\IsaacSim-ros_workspaces\jazzy_ws`; `pixi` must be
 on `PATH`). The map is `/World/Fleet.warehouse:map`, planned on a 3x coarser copy (`coarse_map.py`, never freer than the original). The radius
 is `warehouse:loadedRadius` on the vehicle record, or pallet 1.94 m, carton 0.8 m, trolley 1.4 m until commissioning measures it.
-`config/nav2.yaml` holds the AMR parameters; the launch only fills in what differs per vehicle (map, frames, radius, speed, acceleration).
-Speeds and accelerations come from the parameter baseline (`warehouse.simulator/config/parameters_v8.json`).
+`config/nav2.yaml` holds the AMR parameters; the launch only fills in what differs per vehicle (map, frames, radius, speed).
+Speeds come from the parameter baseline (`warehouse.simulator/config/parameters_v8.json`), and so does the AGVs' acceleration; the AMRs' `ax_max` stays at 3.0 (the slide's value there stops them, see `nav2.yaml`).
 
 The `map -> <ns>/odom` transform is the identity (the map frame is the world frame), published as a **static** transform. The simulator's own
 dynamic `MapTF` nodes are switched off (`lidar_guard.suspend_map_tf`) because they stopped refreshing a few seconds into a run, after which

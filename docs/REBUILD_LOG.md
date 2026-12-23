@@ -407,3 +407,31 @@ Checked outside Isaac: all job, empty and home trips on the real scene and map; 
 home; both AGVs on the blue lines); 12 random traffic runs without a standstill; one press of Start on a database with the old lanes; the view in real
 RViz.
 After a restart the robots stand empty at their places, so nothing holds the switch back; it was tried from every lane file ever delivered.
+
+## The AMRs drive at the deck's speeds, and the fleet view says why a robot stands (owner, 2026-12-23)
+Owner, with a photo of Isaac and RViz: "there is no visibility or movement again". In the photos the AMRs had turned towards their paths but
+never left their places.
+
+Cause: RB.2 passed the slide's acceleration (carton 0.5, trolley 0.3 m/s²) to Nav2's MPPI controller as `ax_max`. MPPI does not use it as
+"how fast to gain speed" but as how far a sampled speed may differ from the measured one per step. With 0.5 the robot turned, crept at
+0.05 m/s and gave up after 10 s (Nav2 error 105). The Gazebo runs missed it because test motion leaves `nav2.yaml`'s own 3.0; only a normal
+**Start simulation** used the slide's value.
+
+| MPPI `ax_max`, real controller, path to the robot's left | Result |
+|---|---|
+| 0.5 | 0.4 m, then gave up (error 105); the same with and without wheel losses |
+| 1.0 / 1.5 / 2.0 (0.1 s lag, 0.04 m/s loss) | Creeps: at most 0.09 / 0.25 / 0.70 m/s |
+| 3.0 (same losses) | Drives, 1.18 m/s; gains 0.67 m/s in its fastest second |
+
+| Area | Before | Now |
+|---|---|---|
+| AMR acceleration | The slide's value as `ax_max` (`--accel`) | `nav2.yaml`'s 3.0 on every start; `--accel` removed. Speeds stay the slide's |
+| Fleet RViz, top line | Nothing | The Overview's words: how many robots drive, or what holds them up (red when it needs the operator), and how much slower than real time Isaac runs |
+| Fleet RViz, label of a robot | Name and destination | Also what it does or waits for, or why its last job stopped |
+| Isaac busy or closed | The view stood still without a word | "Isaac has said nothing for … s" |
+| A robot whose last job failed | "Available" in the fleet table | "Its last job stopped: …" until it drives again |
+
+Differs from the deck: the AMRs speed up faster than slide 16 says (0.67 against 0.5 and 0.3 m/s²). Keeping to it needs a speed ramp after
+the controller (Nav2's velocity smoother), not built. The AGVs keep the slide's 0.3.
+Checked outside Isaac: the controller alone (table above); Gazebo with the deck's speeds instead of test motion (a carton delivered, four robots driving
+at once, no error 105); the view in real RViz; Kit load test 0 failures. Not run in Isaac itself.

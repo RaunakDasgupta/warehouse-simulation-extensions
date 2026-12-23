@@ -47,11 +47,11 @@ TEST_SPEED, TEST_FORKLIFT_SPEED = 3.0, 2.5  # m/s, the dry-run speeds of 2026-12
 
 
 def motion_for(role, cruise, forklift, test=False):
-    """Speed and acceleration for a vehicle's Nav2 stack: the slide values, except in tests and dry runs, which run fast (owner,
-    2026-12-21): the test speeds unless the run sets its own, and nav2.yaml's own acceleration (3.0)."""
+    """The speed for a vehicle's Nav2 stack: the slide value, except in tests and dry runs, which run fast (owner, 2026-12-21). Not the
+    slide's acceleration: see ax_max in nav2.yaml."""
     if test:
         return {"speed": speed_for(role, cruise or TEST_SPEED, forklift or TEST_FORKLIFT_SPEED)}
-    return {"speed": speed_for(role, cruise, forklift), "accel": motion(role)["accel"]}
+    return {"speed": speed_for(role, cruise, forklift)}
 
 
 def drive_for(role):
@@ -109,8 +109,6 @@ class FleetStacks:
         arguments = ["--vehicle", spec["namespace"], "--map", map_path, "--radius", str(spec["radius"]), "--drive", spec["drive"]]
         if "speed" in spec:
             arguments += ["--speed", str(spec["speed"])]
-        if "accel" in spec:
-            arguments += ["--accel", str(spec["accel"])]
         if spec.get("monitor"):
             arguments += ["--monitor"]
         return self._spawn(str(SCRIPT), arguments)

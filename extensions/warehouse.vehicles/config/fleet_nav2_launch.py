@@ -78,7 +78,7 @@ def monitor_installed():
 REVERSE_SPEED = 0.5  # m/s; nobody looks behind a reversing vehicle, so it backs up slowly
 
 
-def parameter_rewrites(vehicle, map_yaml, radius, speed=1.5, accel=None):
+def parameter_rewrites(vehicle, map_yaml, radius, speed=1.5):
     """What differs per AMR in nav2.yaml. RewrittenYaml: a bare key is replaced everywhere, a dotted path (relative to the root key) once."""
     odom, base = f"{vehicle}/odom", f"{vehicle}/base_link"
     return {
@@ -97,8 +97,6 @@ def parameter_rewrites(vehicle, map_yaml, radius, speed=1.5, accel=None):
         f"collision_monitor{ROS}Body.radius": str(radius),
         f"controller_server{ROS}FollowPath.vx_max": str(speed),
         f"controller_server{ROS}FollowPath.vx_min": str(-min(speed, REVERSE_SPEED)),
-        # acceleration from the parameter baseline (V8 slide 16); braking (ax_min) is not on the slide and stays as configured
-        **({f"controller_server{ROS}FollowPath.ax_max": str(accel)} if accel else {}),
     }
 
 
@@ -161,7 +159,6 @@ def main():
     parser.add_argument("--map", required=True)
     parser.add_argument("--radius", type=float, required=True)
     parser.add_argument("--speed", type=float, default=1.5)
-    parser.add_argument("--accel", type=float, help="MPPI ax_max in m/s2, from the parameter baseline (V8 slide 16)")
     parser.add_argument("--drive", choices=("guided", "diff"), required=True,
                         help="diff: a differential-drive AMR on Nav2; guided: a pallet AGV, driven by its FMS worker")
     parser.add_argument("--monitor", action="store_true", help="run Nav2's Collision Monitor; it stops the vehicle when no obstacle scan comes in")
@@ -170,8 +167,6 @@ def main():
         parser.error("--vehicle must be a lowercase ROS namespace such as agv_01")
     if not 0.2 <= args.speed <= 3.0:
         parser.error("--speed must be 0.2-3.0 m/s")
-    if args.accel is not None and not 0.05 <= args.accel <= 3.0:
-        parser.error("--accel must be 0.05-3.0 m/s2")
     if not Path(args.map).is_file() or not 0 < args.radius < 10:
         parser.error("Provide an existing map.yaml and a positive vehicle radius below 10 m")
     namespace = "/" + args.vehicle
@@ -207,7 +202,7 @@ def main():
     params = RewrittenYaml(
         source_file=str(Path(__file__).with_name("nav2.yaml")),
         root_key=args.vehicle,
-        param_rewrites=parameter_rewrites(args.vehicle, args.map, args.radius, args.speed, args.accel),
+        param_rewrites=parameter_rewrites(args.vehicle, args.map, args.radius, args.speed),
         convert_types=True,
     )
     nodes = [

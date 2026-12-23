@@ -65,6 +65,14 @@ def grid(yaml_path):
             "height": cells.shape[0], "data": base64.b64encode(cells.tobytes()).decode("ascii")}
 
 
+def write_status(status, folder=None):
+    """What the FMS says about the fleet now ({line, fine, vehicles: {id: text}}), for the same view; written beside the floor plan."""
+    path = Path(folder or Path(tempfile.gettempdir()) / "warehouse_fleet_maps") / "fleet_status.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(status), encoding="utf-8")
+    return str(path)
+
+
 def write_plan(stage, map_yaml, folder=None):
     """Write the floor plan to the temp folder (a file inside an extension makes Kit reload it) and return its path."""
     target = Path(folder or Path(tempfile.gettempdir()) / "warehouse_fleet_maps")

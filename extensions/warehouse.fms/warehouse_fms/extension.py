@@ -98,6 +98,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.routes = sorted(ROUTES)
         # route revision, run and queue state; network calls run on the worker thread, never in the Kit update
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="warehouse-fms")
+        self.view_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="warehouse-fms-view")  # a hanging shop must not silence the view
         self.wms = _wms_client(self._api_url)
         self.network = self.revision = None
         self.run_state = None
@@ -119,6 +120,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.driven = []  # the robots already tested, the latest last: the next test takes another one
         self.orders_held = False  # the run was started to test robots: no order work until the operator starts it
         self.free_since = {}  # vehicle -> since when (simulation time) nothing but itself keeps it from driving
+        self.pace_from, self.pace, self.view_at = None, None, 0.0  # (wall, simulation) seconds of the last measurement, its result; see view_status
         self.failures = {}  # vehicle -> why its last job failed, until it drives again
         self.reserving = None  # (request, vehicle, future) while the destination slot is being reserved
         self.slot_future = None
@@ -168,7 +170,26 @@ class WarehouseFmsExtension(omni.ext.IExt):
             xy = chassis_position(record) if record else None
             states[vehicle] = fleet_status.vehicle_state(jobs.get(vehicle), xy, zones, charging.get(vehicle), vehicle in self.charge_since,
                                                          vehicle in self.out, stacks.get(vehicle, ""))
+            if states[vehicle] == "Available" and vehicle in self.failures:
+                states[vehicle] = f"Its last job stopped: {fleet_status.plain(self.failures[vehicle])}"
         return states
+
+    def view_status(self, now):
+        """The Overview's words for the fleet RViz view, which hides the Overview: {line, fine, vehicles}. `now`: wall seconds; the simulation
+        runs slower than real time, and a robot that drives at a fifth of its speed looks as if it stood."""
+        sim, (before, sim_before) = self.timeline.get_current_time(), self.pace_from or (now, self.timeline.get_current_time())
+        if self.pace_from is None or now - before >= 5.0 or sim < sim_before:
+            self.pace = (sim - sim_before) / (now - before) if now > before and sim > sim_before else None
+            self.pace_from = (now, sim)
+        states = self.vehicle_states()
+        if not self._running():
+            return {"line": "The robots stand still: the simulation is not running. See the Warehouse Simulator tab, Setup > Overview", "fine": False,
+                    "vehicles": states}
+        held, driving = self.holdup(), sum(j.state == "Moving" for j in self.ops.active)
+        line, fine = held or (f"{driving} robot{' is' if driving == 1 else 's are'} driving", True)
+        if self.pace is not None and self.pace < 0.7:
+            line += f". Isaac runs at {self.pace:.1f}x real time, so everything moves that much slower"
+        return {"line": line, "fine": fine, "vehicles": states}
 
     def holdup(self):
         """Why no robot drives, for the Overview: (one line, whether that is normal); None while one drives or the clock stands."""
@@ -1975,6 +1996,14 @@ class WarehouseFmsExtension(omni.ext.IExt):
         except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
             self.auto_note = str(error)
         try:
+            if now >= self.view_at and self.stage is not None:
+                from forklift_nav2.fleet_view import write_status
+
+                self.view_at = now + 1.0
+                self.view_executor.submit(write_status, self.view_status(now))
+        except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
+            self.auto_note = f"Fleet view: {error}"
+        try:
             self._display(field)
         except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
             self.status.text = f"Fleet display unavailable: {error}"
@@ -2071,6 +2100,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         hub.unregister("FMS", self)
         self.update = None
         self.executor.shutdown(wait=False, cancel_futures=True)
+        self.view_executor.shutdown(wait=False, cancel_futures=True)
         for job in self.ops.active:
             self.ops.interlock(job, "FMS shutting down")
         deadline = time.monotonic() + 4

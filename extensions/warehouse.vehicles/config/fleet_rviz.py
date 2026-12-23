@@ -9,10 +9,13 @@ import array
 import base64
 import json
 import math
+from pathlib import Path
 import shutil
 import subprocess
 import sys
+import textwrap
 import threading
+import time
 
 # one colour per vehicle, for its symbol, its name and its path; far enough apart on a light floor
 VEHICLES = {"agv_01": (0.90, 0.33, 0.02), "agv_02": (0.76, 0.10, 0.36), "amr_01": (0.10, 0.50, 0.20), "amr_02": (0.05, 0.35, 0.75),
@@ -24,6 +27,10 @@ DOT, GAP, STEP, REACH = 0.9, 2.2, 0.5, 8.0  # metres: a dot, from dot to dot, al
 SYMBOL = ((2.8, 0.0), (-2.0, 1.9), (-1.0, 0.0), (-2.0, -1.9))  # an arrowhead, larger than the vehicle: this view shows 230 m
 LETTER = 0.9  # m: the width of a letter of a vehicle's name, 2 m high
 REFRESH_SECONDS = 0.2
+LABEL_WIDTH = 34  # letters per line of a vehicle's label
+SILENT_SECONDS = 8.0  # without news from Isaac this long, the view says so
+LINE_AT, LINE_WIDTH = (47.0, -163.0), 90  # the status line: the free strip along the top of the floor plan, and letters per line
+WARNING = (0.80, 0.10, 0.05)
 PORT_NEAR = 3.0
 
 
@@ -116,23 +123,38 @@ def floor(plan):
     return MarkerArray(markers=out)
 
 
+def read_status(path, now):
+    """What the FMS wrote last (fleet_view.write_status); empty before it wrote anything or while it writes."""
+    try:
+        status, age = json.loads(Path(path).read_text(encoding="utf-8")), now - Path(path).stat().st_mtime
+    except (OSError, ValueError):
+        return {"line": "", "fine": True, "vehicles": {}}
+    if age > SILENT_SECONDS:
+        return {"line": f"Isaac has said nothing for {age:.0f} s: it is busy or was closed", "fine": False, "vehicles": {}}
+    return status
+
+
+def label_of(name, goal, status):
+    """A vehicle's name, where it goes, and what it does or waits for."""
+    doing = textwrap.wrap(status["vehicles"].get(name.upper(), "").replace(" · ", ", "), LABEL_WIDTH)  # RViz's font has no middle dot
+    return "\n".join([name.upper(), *([f"to {goal}"] if goal else []), *doing])
+
+
 def goal_of(path, ports):
     """The load point a path leads to, or "" (a way home or to a charger)."""
     near = min(ports, key=lambda p: math.dist((p["x"], p["y"]), path[-1]), default=None)
     return port_name(near["name"]) if near and math.dist((near["x"], near["y"]), path[-1]) <= PORT_NEAR else ""
 
 
-def vehicle_markers(name, color, pose, path, ports):
-    """One vehicle: its symbol, its name with where it goes, and the rest of its path."""
+def vehicle_markers(name, color, pose, path, ports, status):
+    """One vehicle: its symbol, its name with where it goes and what it does, and the rest of its path."""
     x, y, heading = pose
     turn = lambda px, py: (px * math.cos(heading) - py * math.sin(heading), px * math.sin(heading) + py * math.cos(heading))
     nose, left, back, right = (turn(*p) for p in SYMBOL)
-    label = name.upper()
+    label = label_of(name, goal_of(path, ports) if len(path) > 1 else "", status)
     out = [marker(f"{name} symbol", "TRIANGLE_LIST", color, (1, 1, 1), (x, y), 2.0, points=(nose, left, back, nose, back, right))]
     rest = dots(path)
     if len(path) > 1:
-        goal = goal_of(path, ports)
-        label += f"\nto {goal}" if goal else ""
         out.append(marker(f"{name} end", "CYLINDER", color, (2.6, 2.6, 0.02), path[-1], 0.6))
         out.append(marker(f"{name} end hole", "CYLINDER", (1, 1, 1), (1.4, 1.4, 0.02), path[-1], 0.7))
     else:
@@ -144,7 +166,7 @@ def vehicle_markers(name, color, pose, path, ports):
     return out
 
 
-def relay(plan):
+def relay(plan, status_file=None):
     from geometry_msgs.msg import TransformStamped  # noqa: F401 - the buffer needs its type support loaded
     from nav_msgs.msg import OccupancyGrid, Path
     from rclpy.node import Node
@@ -189,7 +211,9 @@ def relay(plan):
         paths[namespace] = [dense([(p.pose.position.x, p.pose.position.y) for p in message.poses]), 0]
 
     def draw():
-        out = []
+        status = read_status(status_file or "", time.time())
+        line = textwrap.fill(status["line"], LINE_WIDTH)
+        out = [marker("status", "TEXT_VIEW_FACING", INK if status["fine"] else WARNING, (0, 0, 3.4), LINE_AT, 6.0, text=line)] if line else [gone("status")]
         for namespace, color in VEHICLES.items():
             try:
                 # from odom, which is the map frame here (fleet_nav2_launch.py): a parked vehicle whose Nav2 does not run yet has no map frame
@@ -203,9 +227,8 @@ def relay(plan):
             if path:
                 start = paths[namespace][1] = ahead(path, at, start)
             heading = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
-            out += vehicle_markers(namespace, color, (*at, heading), path[start:], plan["ports"])
-        if out:
-            vehicles.publish(MarkerArray(markers=out))
+            out += vehicle_markers(namespace, color, (*at, heading), path[start:], plan["ports"], status)
+        vehicles.publish(MarkerArray(markers=out))
 
     for namespace in VEHICLES:
         node.create_subscription(TFMessage, f"/{namespace}/tf", on_tf, 100)
@@ -229,7 +252,7 @@ def main():
     import rclpy
 
     rclpy.init()
-    node = relay(plan)
+    node = relay(plan, Path(args.plan).with_name("fleet_status.json"))
     threading.Thread(target=rclpy.spin, args=(node,), daemon=True).start()
     view = subprocess.Popen([rviz, "-d", args.config, "--ros-args", "-p", "use_sim_time:=true",
                              "-r", "/tf:=/fleet/tf", "-r", "/tf_static:=/fleet/tf_static"])

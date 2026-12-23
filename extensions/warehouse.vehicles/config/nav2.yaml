@@ -1,5 +1,5 @@
 # Nav2 parameters of an AMR stack (map, planner and controller server; the pallet AGVs drive on the guided controller).
-# fleet_nav2_launch.parameter_rewrites sets what differs per vehicle: map, frames, radius, costmap resolution, speed and acceleration.
+# fleet_nav2_launch.parameter_rewrites sets what differs per vehicle: map, frames, radius, costmap resolution and speed.
 map_server:
   ros__parameters:
     use_sim_time: true
@@ -67,6 +67,8 @@ controller_server:
       vx_min: -0.5
       vy_max: 0.0
       wz_max: 1.9
+      # not how fast it really gains speed (0.7 m/s in the first second, measured), but how far a sampled speed may differ from the measured
+      # one per step. The slide's 0.5 m/s2 here: it turned to its path, crept at 0.05 m/s and gave up (Nav2 error 105; owner, 2026-12-23)
       ax_max: 3.0
       ax_min: -3.0
       ay_max: 3.0

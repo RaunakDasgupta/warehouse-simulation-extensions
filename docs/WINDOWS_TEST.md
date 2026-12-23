@@ -340,7 +340,8 @@ controls, Play, activation. The box at the top of **Overview** names the step, a
 **Vehicles** tab, Nav2 stacks: all five must go from *starting* to *running*; allow a few minutes. The FMS then hands out the work by itself.
 A **fleet RViz** window opens with the stacks: the whole warehouse from above, turned like the deck's layout, with its named areas in colour,
 every robot with its name and where it goes, the rest of its path as a dotted line in its own colour, and the three Carter front cameras on
-the left. Photograph it next to the Isaac viewport. The mouse wheel zooms, a drag with the middle button moves the picture. If it does not open, the
+the left. The line along its top says how many robots drive, or what holds them up (red: it needs you), and beside each robot stands what it does
+or waits for. Photograph it next to the Isaac viewport. The mouse wheel zooms, a drag with the middle button moves the picture. If it does not open, the
 **Run & results** logs show the reason under *Fleet RViz*; turn it off with `--/exts/warehouse.vehicles/fleetRviz=false` if the PC
 struggles. Do not set goals in RViz: the FMS owns the fleet.
 
