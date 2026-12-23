@@ -9,6 +9,7 @@ import omni.timeline
 import omni.usd
 from pxr import Sdf, Usd, UsdPhysics
 
+from .baseline import motion
 from .control import CommandGate, wheel_command
 from .fleet_roster import ROOT, ROLES, roster
 
@@ -153,7 +154,7 @@ def _forklift(graph_path, robot, ns):
     })
 
 
-def _carter(robot, ns):
+def _carter(robot, ns, role):
     started = time.monotonic()
     variants = robot.GetVariantSet("ROS")
     if variants.GetVariantSelection() != "Disabled" or "Enabled" not in variants.GetVariantNames():
@@ -203,9 +204,15 @@ def _carter(robot, ns):
     stripped = _visual_only(robot.GetChild("chassis_link").GetChild("WarehouseCarter"))
     carb.log_warn(f"{robot.GetPath()}: removed physics from {stripped} prims of its warehouse look for this run "
                   f"({switched - started:.1f} s ROS variant, {looked - switched:.1f} s drive checks, {time.monotonic() - looked:.1f} s look)")
-    limit = drive_graph.GetChild("differential_controller_01").GetAttribute("inputs:maxLinearSpeed")
+    settings, controller = carb.settings.get_settings(), drive_graph.GetChild("differential_controller_01")
+    ramp = controller.GetAttribute("inputs:maxAcceleration")
+    # Slide 16's acceleration, ramped by the robot's own drive node. Only where the asset ramps already (2.0 m/s2 both ways in Isaac 6.0):
+    # without its dt or its maxDeceleration the node would stand still or ignore the limit. Braking stays the asset's
+    if ramp and ramp.Get() and not settings.get_as_bool("/exts/warehouse.vehicles/testMotion"):
+        ramp.Set(motion(role)["accel"])
+    limit = controller.GetAttribute("inputs:maxLinearSpeed")
     if limit and limit.Get():
-        speed = carb.settings.get_settings().get_as_float("/exts/warehouse.vehicles/cruiseSpeed") or 1.5
+        speed = settings.get_as_float("/exts/warehouse.vehicles/cruiseSpeed") or 1.5
         if limit.Get() < speed:
             limit.Set(speed)  # session layer, like the rest of commissioning
 
@@ -293,7 +300,7 @@ def commission_fleet_controls(stage, approved_ids):
                     _forklift(path, robot, ns)
                     session.gates[path] = CommandGate(timeout=COMMAND_TIMEOUT)
                 else:
-                    _carter(robot, ns)
+                    _carter(robot, ns, ROLES[name])
         for gate in session.gates.values():
             gate.arm(True)
         _session = session

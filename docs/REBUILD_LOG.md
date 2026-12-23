@@ -431,7 +431,32 @@ Cause: RB.2 passed the slide's acceleration (carton 0.5, trolley 0.3 m/s²) to N
 | Isaac busy or closed | The view stood still without a word | "Isaac has said nothing for … s" |
 | A robot whose last job failed | "Available" in the fleet table | "Its last job stopped: …" until it drives again |
 
-Differs from the deck: the AMRs speed up faster than slide 16 says (0.67 against 0.5 and 0.3 m/s²). Keeping to it needs a speed ramp after
+Differs from the deck (corrected in the next entry): the AMRs speed up faster than slide 16 says (0.67 against 0.5 and 0.3 m/s²). Keeping to it needs a speed ramp after
 the controller (Nav2's velocity smoother), not built. The AGVs keep the slide's 0.3.
-Checked outside Isaac: the controller alone (table above); Gazebo with the deck's speeds instead of test motion (a carton delivered, four robots driving
-at once, no error 105); the view in real RViz; Kit load test 0 failures. Not run in Isaac itself.
+Checked outside Isaac: the controller alone (table above); Gazebo without test motion (a carton delivered, four robots driving at once, no error 105;
+its AMR stacks still had the test cruise of 3.0 m/s, a fault of the test harness, corrected in the next entry); the view in real RViz; Kit load test 0 failures. Not run in Isaac itself.
+
+## AMRs on slide 16's speeds and acceleration; new lanes in the middle of a run (owner, 2026-12-23)
+Owner: "build the speed ramp so the AMRs match slide 16, and continue working on the remaining items".
+
+The Nova Carter's own drive graph already ramps: its DifferentialController node limits the speed to 1.0 m/s and gains and brakes with 2.0 m/s²
+(read in the 6.0 asset; the rule read in the node's 6.0.1 source). So the slide's value goes there and needs no extra node or package.
+
+| Slide 16 | Before | Now (real Nav2 controller) |
+|---|---|---|
+| Carton AMR, acceleration 0.5 m/s² | 0.67 | 0.50 |
+| Trolley AMR, acceleration 0.3 m/s² | 0.65 | 0.30 |
+| Carton AMR, 1.5 m/s empty / 1.2 loaded | 1.2 empty | 1.51 / 1.21 in Gazebo |
+| Trolley AMR, 1.2 m/s empty | 0.97 | 1.20 |
+| Off its path at a rounded corner | 0.16 m | 0.14 m |
+
+| Area | Before | Now |
+|---|---|---|
+| Ramp (`fleet_control.py`) | The asset's 2.0 m/s² | The slide's, per robot type, when the controls are installed (session layer). Braking stays 2.0. Test motion keeps 2.0 |
+| MPPI (`nav2.yaml`) | `vx_std` 0.2, PathAlign weight 14 | 0.4 and 28: it samples up to the full speed and still holds the lane |
+| Lanes changed while robots drive | A robot on a changed lane got no new stretch, so it never left it and the switch waited for ever; idle robots were kept from going home or to a charger | Jobs under way finish on their lanes, new ones wait, idle robots go home or to their charger, then the new lanes take effect. Gate 3 also counts the later legs of a job |
+| An AMR's Nav2 after a switch | Kept planning on the lanes it was started with | Stopped once the robot is free, when its lanes changed; its next job starts it with the new ones |
+| A lane closed for maintenance on the way of a loaded robot | It drove up to it before it looked for a way round | It turns off as soon as the closure is ahead of what it is granted; one already in the lane drives out |
+
+Not done, and why: moving files into the deck's folder layout (RB.10, RB.12) changes no behaviour and waits for the Isaac run, or a fault there
+would be harder to trace; fleet sizing (RB.13) comes after validation and needs the owner's approach.

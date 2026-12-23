@@ -30,14 +30,13 @@ Last update: 2026-12-23. Rebuild around the decks (`REBUILD_PLAN.md`; before/now
 ## Known gaps
 | Gap | Row |
 |---|---|
-| Forklifts cannot follow the authored lanes (corners too sharp): with a route revision active they keep Nav2's own plans and only the AMRs use the lanes | W2.1 |
-| No journey has run in Isaac Sim; docking accuracy unmeasured | W1.7, W2.5, W2.6 |
+| No complete journey has been seen in Isaac Sim since the rebuild (RB.4–RB.9); docking accuracy unmeasured | W1.7, W2.5, W2.6 |
 | Nothing requests a trolley in the demo database, so AMR_03 waits for a manual call (`WINDOWS_TEST.md` level 5) | W2.6 |
 | Lidar disabled (Isaac 6.0.1 crash); obstacle detection uses PhysX ray casts instead, not yet run in Isaac. Loads standing on the floor have no collision shape, so it does not see them | L.6 |
 | No rule-profile comparison (slide 120 #07) | W1.17 |
 | The Carter cameras render and publish every frame (640×360); no rate cap yet: where 6.0.1 reads the camera tick rate is unconfirmed (`frameSkipCount` is deprecated) | Not in the plan |
 | FMS queue and grants not durable; a load on a vehicle is not continued after a stop or restart | L.2, L.3 |
-| An AMR stopped more than 3 m from a lane node gets no lane job; one left about 0.4 m beside its port can fail the short move back | Not in the plan |
+| An AMR left about 0.4 m beside its port can fail the short move back | Not in the plan |
 
 ## Step log
 Rows before 2026-12-15 use the old plan's phase numbers (Phase 0–5).

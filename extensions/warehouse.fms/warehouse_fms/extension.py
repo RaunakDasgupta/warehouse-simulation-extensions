@@ -120,6 +120,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         self.driven = []  # the robots already tested, the latest last: the next test takes another one
         self.orders_held = False  # the run was started to test robots: no order work until the operator starts it
         self.free_since = {}  # vehicle -> since when (simulation time) nothing but itself keeps it from driving
+        self.stack_lanes, self.stacks_checked = {}, None  # AMR -> the corridor its Nav2 was started with; the network they were last compared with
         self.pace_from, self.pace, self.view_at = None, None, 0.0  # (wall, simulation) seconds of the last measurement, its result; see view_status
         self.failures = {}  # vehicle -> why its last job failed, until it drives again
         self.reserving = None  # (request, vehicle, future) while the destination slot is being reserved
@@ -594,10 +595,31 @@ class WarehouseFmsExtension(omni.ext.IExt):
     def _start_stack(self, vehicle):
         from warehouse_ui import hub
 
-        # shortcut: a stack keeps the corridor it started with; stop and start it after activating a revision that moves AMR lanes
-        role = VEHICLE_ROLES.get(vehicle)
-        corridors = {vehicle: rn.corridor(self.network, role)} if self.network and role != "pallet" else {}
+        corridors = self._corridor(vehicle)
         hub.get("Vehicles").start_stacks([vehicle], corridors=corridors)
+        if VEHICLE_ROLES.get(vehicle) != "pallet":
+            self.stack_lanes[vehicle] = corridors
+
+    def _corridor(self, vehicle):
+        """{vehicle: the floor its Nav2 may plan on}; empty for a guided AGV and without a route revision."""
+        role = VEHICLE_ROLES.get(vehicle)
+        return {vehicle: rn.corridor(self.network, role)} if self.network and role != "pallet" else {}
+
+    def _renew_stacks(self):
+        """An AMR's Nav2 plans on a map of the lanes it was started with. Where a new revision moved them, stop it once the vehicle is free;
+        the next job starts it again with the new ones."""
+        if not self.stack_lanes or self.network is self.stacks_checked:
+            return
+        busy = {j.vehicle for j in self._open_jobs()} | ({self.reserving[1]} if self.reserving else set())
+        old = [v for v, lanes in self.stack_lanes.items() if lanes != self._corridor(v)]
+        for vehicle in old:
+            if vehicle not in busy:
+                from warehouse_ui import hub
+
+                hub.get("Vehicles").stop_stack(vehicle)
+                del self.stack_lanes[vehicle]
+        if not set(old) & busy:
+            self.stacks_checked = self.network
 
     def _wake(self, vehicle):
         """Start one vehicle's Nav2 stack: on standby only the vehicles the FMS needs run one (dry run 6: five stacks starved the PC)."""
@@ -727,7 +749,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
             else:
                 charger.reserve(order.vehicle, VEHICLE_ROLES[order.vehicle], sim_now)
                 carb.log_info(f"[warehouse.fms] {order.vehicle} reserved charger {order.dock}")
-        if not away or self.reserving or self.activation or any(j.state == "Waiting" for j in self.ops.jobs.values()):
+        if not away or self.reserving or any(j.state == "Waiting" for j in self.ops.jobs.values()):
             return
         from forklift_nav2.fleet_control import commissioned_fleet_ids
 
@@ -887,7 +909,6 @@ class WarehouseFmsExtension(omni.ext.IExt):
         if pending["step"] == "record" and not pending["future"].done():
             raise ValueError("The activation is being recorded; it cannot be cancelled now")
         self.activation = None
-        self.ops.traffic.held = {}
         self.executor.submit(self.wms.route_event, pending["number"], "activation cancelled")
         self.status.text = f"Revision {pending['number']}: activation cancelled, the active revision is unchanged"
 
@@ -914,14 +935,11 @@ class WarehouseFmsExtension(omni.ext.IExt):
                     candidate, active = result
                     pending["areas"] = route_activation.affected_areas(active and active["network"], candidate["network"])
                     pending["docks"] = route_activation.own_places(candidate["network"])
-                    self.ops.traffic.held = {a["name"]: (Zone(a["name"], a["bounds"]), route_activation.vehicles_concerned(a))
-                                              for a in pending["areas"]}
                 elif pending["step"] == "reconcile":
                     pending["reconciled"] = (bool(result.get("ok")), "; ".join(result.get("issues") or [])[:200])
                 elif pending["step"] == "record":
                     self.activated = (pending["number"], pending["gates"])
                     self.activation = None
-                    self.ops.traffic.held = {}
                     self.remote_at = 0.0  # read the new active revision at once
                     self.status.text = f"Revision {pending['number']} is active"
                     return
@@ -936,7 +954,9 @@ class WarehouseFmsExtension(omni.ext.IExt):
                                                       f"The vehicles are not set up yet: press Start simulation, it sets them up ({error})")]
             return
         grants = dict(self.ops.traffic.grants)
-        paths = {j.vehicle: list(j.granted[j.passed:]) if j.granted else list(j.points or []) for j in self._open_jobs()}
+        # the leg it drives, and the ones after it: they were planned on the lanes of today
+        paths = {j.vehicle: (list(j.granted[j.passed:]) if j.granted else list(j.points or [])) + [p for leg in j.routes[j.index + 1:] for p in leg]
+                 for j in self._open_jobs()}
         pending["gates"] = route_activation.gates(pending["areas"], field, grants, paths, pending["reconciled"], pending.get("docks"))
         first_two = all(g.ok for g in pending["gates"][:2])
         if first_two and now - pending["checked"] > 5.0:  # the ledger's own check, every few seconds while the area is clear
@@ -1312,9 +1332,10 @@ class WarehouseFmsExtension(omni.ext.IExt):
             if vehicle in busy or sim_now < self.idle_since.get(vehicle, 0):  # working, or the timeline went back to zero
                 self.idle_since[vehicle] = sim_now
             self.idle_since.setdefault(vehicle, sim_now)
-        if self.reserving or self.activation or any(j.state == "Waiting" for j in self.ops.jobs.values()):
+        if self.reserving or any(j.state == "Waiting" for j in self.ops.jobs.values()):
             return
-        wanted = {request.role for request in self.queue}
+        # While new lanes wait to take effect the queue is not served, and the robots clear the lanes by going home
+        wanted = set() if self.activation else {request.role for request in self.queue}
         controls, held = commissioned_fleet_ids(self.stage), self._stacks_not_ready(now)
         standby = {v for v, state in self._stack_status().items() if state == "standby"}
         charging = {c.vehicle for c in self.chargers.values() if c.in_use}
@@ -1851,13 +1872,14 @@ class WarehouseFmsExtension(omni.ext.IExt):
             if port in self.network.nodes and heading:
                 bars += [(Zone(f"{port} (out of service)", box), heading) for box in disruptions.boxes(self.network, port)]
         self.ops.traffic.closed = tuple(bars)
-        for job in [j for j in self.ops.active if j.detail.endswith("which is closed") and disruptions.KINDS["crossing"] not in j.detail]:
+        for job in [j for j in self.ops.active if j.detail.endswith("which is closed") and disruptions.KINDS["crossing"] not in j.detail
+                    or self._leads_into_closed(j)]:
             if self.ops.gives_back(job):
                 for kind in ("dispatch", "dispatch_transport"):
                     self._hold((kind, job.load), now)
                 self.ops.note(job, "gives_way", to=job.detail)
                 self.ops.cancel(job.vehicle)
-            elif self._loaded(job) and self._stands_still(job.vehicle) and self.cooldown.get(("reroute", job.vehicle), 0) <= now:
+            elif self._loaded(job) and (job.state == "Moving" or self._stands_still(job.vehicle)) and self.cooldown.get(("reroute", job.vehicle), 0) <= now:
                 self._hold(("reroute", job.vehicle), now, YIELD_COOLDOWN_SECONDS)
                 try:
                     self._rest_of(job)
@@ -1867,6 +1889,15 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 self.ops.cancel(job.vehicle)
                 job.rerouting = True
                 self._say(f"{job.vehicle} takes the way round a closed area with {job.load}")
+
+    def _leads_into_closed(self, job):
+        """Whether a vehicle under way has a lane closed for maintenance ahead, beyond what it is already granted."""
+        if job.state != "Moving" or job.stretch is None:
+            return False
+        rest = job.stretch.at[max(job.until - 1, 0):]
+        return any(zone.intersects(a, b, job.radius) for c in self.closures.values() if c.kind == "maintenance"
+                   for zone in c.zones() if not zone.intersects(rest[0], rest[0], job.radius)  # in it already: it drives out
+                   for a, b in zip(rest, rest[1:]))
 
     def _go_round(self):
         """The worker confirmed the stop of a loaded vehicle that takes another way: it goes on from where it stands."""
@@ -1972,6 +2003,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
         try:
             self._poll_route_tests()
             self._poll_activation(now)
+            self._renew_stacks()
             self._advance_drives(now)
         except (ValueError, KeyError, TypeError, RuntimeError, OSError, ImportError) as error:
             self.status.text = f"Route activation: {error}"

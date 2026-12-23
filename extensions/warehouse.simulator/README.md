@@ -210,7 +210,7 @@ located issue (**R04**, for example a loaded turn tighter than the forklift's 2.
 editor** moves (**R04B**). Every edit makes a new candidate hash, so an old validation never carries
 over. **Only save** (**R06**) stores it in the ledger without touching live traffic. **Use these
 lanes** does everything still open with one press: validate, save, start the simulation if it does not
-run (the gates read where the vehicles really stand) and request the activation (**R07**): the FMS holds new grants into the affected areas and wait for the full
+run (the gates read where the vehicles really stand) and request the activation (**R07**): new jobs wait, running ones finish and the robots drive home; the FMS waits for the full
 footprint to clear, reservations to release and state to reconcile; **R08** shows the recorded
 switch and runs the guided route test. Pure logic: `route_workspace.py`, `route_schematic.py`;
 layout: `routes_view.py`.

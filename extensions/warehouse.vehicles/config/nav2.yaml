@@ -60,7 +60,7 @@ controller_server:
       iteration_count: 1
       temperature: 0.3
       gamma: 0.015
-      vx_std: 0.2
+      vx_std: 0.4  # at 0.2 the AMRs drove about 80 % of the slide's speed; PathAlign is doubled with it, to hold the lane (measured)
       vy_std: 0.2
       wz_std: 0.4
       vx_max: 1.5
@@ -87,7 +87,7 @@ controller_server:
                    near_goal_distance: 1.0, trajectory_point_step: 2}
       # offset_from_furthest counts path points. Ours are 0.15-0.2 m apart (FMS lanes, coarse planning map), not the 0.05 m Nav2's defaults
       # assume: with 20 points PathAlign needed 4 m of horizon, so below 1 m/s it was off and the vehicle left its lane at corners
-      PathAlignCritic: {enabled: true, cost_power: 1, cost_weight: 14.0, max_path_occupancy_ratio: 0.05, trajectory_point_step: 4,
+      PathAlignCritic: {enabled: true, cost_power: 1, cost_weight: 28.0, max_path_occupancy_ratio: 0.05, trajectory_point_step: 4,
                         threshold_to_consider: 0.5, offset_from_furthest: 5, use_path_orientations: false}
       PathFollowCritic: {enabled: true, cost_power: 1, cost_weight: 5.0, offset_from_furthest: 2, threshold_to_consider: 1.4}
       PathAngleCritic: {enabled: true, cost_power: 1, cost_weight: 2.0, offset_from_furthest: 1, threshold_to_consider: 0.5,

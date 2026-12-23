@@ -105,6 +105,9 @@ class WarehouseVehiclesExtension(omni.ext.IExt):
                 message += f" Fleet RViz not opened: {error}."
         return message + (f" Could not configure: {', '.join(problems)}." if problems else "")
 
+    def stop_stack(self, vehicle):
+        self._fleet_stacks.stop_one(vehicle)
+
     def stop_stacks(self):
         running = bool(self._fleet_stacks.snapshot())
         self._fleet_stacks.stop()

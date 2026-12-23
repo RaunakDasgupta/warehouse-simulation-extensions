@@ -801,7 +801,7 @@ def _waiting(sim, pending, active):
     title = f"Waiting for {area}" if area else "Recording the activation" if pending["state"] == "recording" else "Checking clearance"
     with w.panel(title, height=300, subtitle=f"affected: {', '.join(pending['areas']) or '…'}"):
         if vehicle:
-            w.label(f"FMS holds new affected grants. {vehicle} still occupies {area}, so "
+            w.label(f"FMS holds new affected grants: running jobs finish on their lanes, new ones wait. {vehicle} still occupies {area}, so "
                     f"{('r' + str(active['number'])) if active else 'the active graph'} remains active while r{pending['number']} waits.",
                     "", word_wrap=True, height=0)
         w.label("Activation gates", "section", height=26)

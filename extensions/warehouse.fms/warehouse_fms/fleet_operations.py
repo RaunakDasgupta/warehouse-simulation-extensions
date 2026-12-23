@@ -25,6 +25,7 @@ class Movement:
     state: str = "Planning"
     detail: str = ""
     points: list | None = None
+    routes: list = dataclass_field(default_factory=list)  # the lanes of every leg, when a route revision gives them
     proposal: tuple | None = None  # the cells and junctions it asks for and does not have: the whole path, or its next stretch
     granted: list | None = None  # the path the current grant was given for; a path planned again on the way replaces `points` first
     passed: int = 0  # how far along `granted` the vehicle has come (an index, never back)
@@ -140,7 +141,7 @@ class FleetOperations:
             self.workers.pop(vehicle, None)
             worker.close()
             raise
-        job = self.jobs[vehicle] = Movement(vehicle, load, plan, radius, worker, since=self.clock())
+        job = self.jobs[vehicle] = Movement(vehicle, load, plan, radius, worker, since=self.clock(), routes=extra.get("routes", []))
         self.note(job, "assigned", route=str(plan.get("route", "")).rsplit("/", 1)[-1])
         return job
 

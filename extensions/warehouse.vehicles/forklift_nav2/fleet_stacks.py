@@ -149,6 +149,14 @@ class FleetStacks:
             return str(error)
         return None
 
+    def stop_one(self, vehicle):
+        """Stop one vehicle's stack; the FMS starts it again when it needs the vehicle."""
+        self._pending = collections.deque(spec for spec in self._pending if spec["vehicle"] != vehicle)
+        if vehicle in self._processes:
+            self._close(vehicle)
+        self._launched.pop(vehicle, None)
+        self._state.pop(vehicle, None)
+
     def open_view(self, stage):
         """Open the fleet RViz window (once); it closes with the stacks or when the operator closes it."""
         if self._view is None:
