@@ -60,7 +60,7 @@ dry runs on the agreed hardware (`docs/WINDOWS_TEST.md`). Numeric tolerances and
 | 02 | Traffic and docking | Built: no conflicting zone grants, new jobs wait during activation. Docking alignment and transfer are confirmed separately (arrival check, then ledger) |
 | 03 | Load and resource consistency | Built: an effects table stops duplicate pickup or delivery. A zone is released only when the full footprint leaves it |
 | 04 | Charging and availability | Built: reserve, dock, connect, charge, disconnect, depart (`operations/charging.py`); no connection means no charging. Seven bays in the slide, five positions here |
-| 05 | Fault and cancellation | Partly built: blocked routes (replan, step-aside, hand-back), interlock, inspection and going on with the load, and cancellation are handled. Lost feedback, docking failure and destination failure are not yet injected in a test run |
+| 05 | Fault and cancellation | Partly built: blocked routes (replan, step-aside, hand-back), interlock, inspection and going on with the load, and cancellation are handled. In Gazebo: a vehicle stopped with its load (AGV, trolley AMR), a destination out of service while a load is on its way, an AMR's Nav2 killed while it drives. A docking failure is not yet injected |
 | 06 | Restart and stale events | Built: epoch fencing, obsolete commands rejected, a duplicate transfer event changes nothing |
 | 07 | Scenario comparison across rule profiles | Not built: one profile today (Setup > Traffic profiles shows it). Editable profiles and toggles are W1.17; replay comparison comes after |
 | 08 | Implementation and calibration | In progress: these wireframes are now built; controller limits are partly calibrated (forklift RPP, Carter MPPI) |

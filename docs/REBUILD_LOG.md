@@ -461,8 +461,45 @@ The Nova Carter's own drive graph already ramps: its DifferentialController node
 
 Checked outside Isaac: the ramp with the node's own rule on the real Nav2 controller; Gazebo at the deck's speeds with one AGV lane and one AMR lane
 moved while both types drove: in use after 280 s of simulation, when AGV_01 had passed; then two pallets and two cartons shipped, everyone home, no
-fault; AMRs at most 0.29 m from their lanes. The trolley AMR only on the controller. The turn-off before a closed lane only in unit tests.
+fault; AMRs at most 0.29 m from their lanes. The trolley AMR only on the controller (its run is in the next entry). The turn-off before a closed lane only in unit tests.
 Kit load test 0 failures. Not run in Isaac itself.
 
 Not done, and why: moving files into the deck's folder layout (RB.10, RB.12) changes no behaviour and waits for the Isaac run, or a fault there
 would be harder to trace; fleet sizing (RB.13) comes after validation and needs the owner's approach.
+
+## The trolley AMR's full loop at slide 16's motion; calling a trolley from the window (owner, 2026-12-23)
+Owner: "run the trolley AMR in a full Gazebo test too", then "continue working on the remaining items once the trolley run finishes".
+
+The first run found a fault: AMR_03 stood still with its trolley 2.1 m before the buffer (Nav2 error 105). Cause: the entry above doubled MPPI's lane
+keeping (PathAlign 14 to 28). Near the end of a path that could weigh more than the metres still to go, so standing still was the cheapest choice.
+The carton AMRs use the same setting. Doubling the pull along the path (PathFollow) as well did not cure it and made corners twice as wide.
+A second run, with a breakdown, found two more: AMR_03 stood still sideways while it turned out of dock D5 (the second try got it going), and it was
+sent back to the sorter for a trolley it had already delivered.
+
+| From rest about 2 m before the goal, real controller | Before | Now |
+|---|---|---|
+| Stuck with error 105 / took 10 s or more, of 6 starts | 1 / 1 | 0 / 0 |
+| Off the path at a rounded corner, carton / trolley | 0.14 / 0.12 m | 0.15 to 0.20 / 0.16 m |
+| Out of dock D5 and 12 m on, six starting headings | 22.9 to 25.7 s | 19.0 to 21.3 s |
+
+| Area | Before | Now |
+|---|---|---|
+| Lane keeping (`nav2.yaml`, PathAlign) | Weight 28, on until 0.5 m before the goal | Weight 14 again, off for the last 2.5 m, where the goal itself pulls. `vx_std` 0.4 stays: it gives the slide's speeds |
+| A load on a vehicle that broke down (`_auto`) | Counted as free: a trolley or a replenishment pallet was queued a second time and fetched again after its delivery | Counts as taken as long as a vehicle carries it |
+| A loaded robot whose destination is out of service | Stopped to plan the same way again, about once a minute | Drives up to it and waits there until it is back in service |
+| A stall on the fixed lanes (`fleet_worker.follow`) | The robot stood until the operator came | One more try from where it stands, then the operator (arch slide 32: bounded retry) |
+| Calling a trolley | Only `ledger_cli.py`; AMR_03 stood still in every normal run | **Orders & inventory > Transport requests > Send a trolley**, with the open retail orders |
+| Inventory sheet with problem rows | Only reported when checked | Blocks Initialize and names the first row (arch slides 88, 107); no sheet chosen: nothing changes |
+| `ACCEPTANCE_MATRIX.md` | Called built things not built (taking a vehicle out of service, cancellation results) | Corrected |
+
+| Slide 16, trolley AMR in Gazebo | Slide | Measured |
+|---|---|---|
+| Empty / with the trolley | 1.2 / 1.0 m/s | 1.21 / 1.01 m/s |
+| Acceleration | 0.3 m/s² | 0.31 |
+| Distance from its lanes over 752 m | - | median 0.03, most 0.39 m |
+
+Checked outside Isaac, Gazebo at the slide's speeds: sorter, buffer, dock D5, the empty trolley back, two cartons and a pallet shipped, everyone home
+(927 s of simulation). The same again with AMR_03 stopped with its trolley and sent on, and D5 out of service while the trolley was on its way there
+(909 s): each trolley fetched once, no stall, never less than 3.9 m between two robots, AMRs at most 0.41 m from their lanes. The wait at a
+destination out of service without planning again: only in unit tests. Kit load test 0 failures. Not run in Isaac itself.
+Not done: a payload weight check (TR-03), as neither deck gives weights.

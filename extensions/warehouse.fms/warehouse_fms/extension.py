@@ -1888,6 +1888,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
                     self._hold((kind, job.load), now)
                 self.ops.note(job, "gives_way", to=job.detail)
                 self.ops.cancel(job.vehicle)
+            elif "(out of service)" in job.detail:
+                continue  # the station it is going to: no way leads round that
             elif self._loaded(job) and (job.state == "Moving" or self._stands_still(job.vehicle)) and self.cooldown.get(("reroute", job.vehicle), 0) <= now:
                 self._hold(("reroute", job.vehicle), now, YIELD_COOLDOWN_SECONDS)
                 try:
