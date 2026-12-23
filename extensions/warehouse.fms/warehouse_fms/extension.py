@@ -1609,7 +1609,7 @@ class WarehouseFmsExtension(omni.ext.IExt):
             if not self._work_exists():
                 self._auto_job("seed", self._seed_call, auto_dispatch.Action("seed", "demo"))
                 return
-        busy = {r.load for r in self.queue} | {j.load for j in self._open_jobs()}
+        busy = {r.load for r in self.queue} | {j.load for j in self._open_jobs()} | set(self.carrying)  # also on a vehicle that broke down
         data, sim_now = self.remote_data, self.timeline.get_current_time()
         self._restore_loads(data.get("loads"), now)
         for action in auto_dispatch.plan_actions(data.get("loads"), data.get("slots"), busy, sim_now, self.timers, data.get("transports"),
