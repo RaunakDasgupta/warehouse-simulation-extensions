@@ -459,5 +459,10 @@ The Nova Carter's own drive graph already ramps: its DifferentialController node
 | An AMR's Nav2 after a switch | Kept planning on the lanes it was started with | Stopped once the robot is free, when its lanes changed; its next job starts it with the new ones |
 | A lane closed for maintenance on the way of a loaded robot | It drove up to it before it looked for a way round | It turns off as soon as the closure is ahead of what it is granted; one already in the lane drives out |
 
+Checked outside Isaac: the ramp with the node's own rule on the real Nav2 controller; Gazebo at the deck's speeds with one AGV lane and one AMR lane
+moved while both types drove: in use after 280 s of simulation, when AGV_01 had passed; then two pallets and two cartons shipped, everyone home, no
+fault; AMRs at most 0.29 m from their lanes. The trolley AMR only on the controller. The turn-off before a closed lane only in unit tests.
+Kit load test 0 failures. Not run in Isaac itself.
+
 Not done, and why: moving files into the deck's folder layout (RB.10, RB.12) changes no behaviour and waits for the Isaac run, or a fault there
 would be harder to trace; fleet sizing (RB.13) comes after validation and needs the owner's approach.
