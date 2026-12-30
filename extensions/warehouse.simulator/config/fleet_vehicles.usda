@@ -18,8 +18,25 @@ over "World"
         }
     }
 
+    # What the vehicles stand on: an unseen plane, not the floor's mesh. On one mesh that large the contacts of the Nova Carters' thin wheels jump
+    # about: with zero wheel speed they turned and slid, and drove up to 2.7 m aside in 10 m (PhysX, 2026-12-30). The floor looks the same
+    over "Refrence_plane"
+    {
+        bool physics:collisionEnabled = false
+    }
+
     def Xform "Fleet"
     {
+        def Plane "Floor" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            token visibility = "invisible"
+            double3 xformOp:translate = (0, 0, -0.7382)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
         def OmniGraph "Clock" (
             prepend references = @../../warehouse.vehicles/scenes/fleet_ros.usda@</Clock>
         ) {}

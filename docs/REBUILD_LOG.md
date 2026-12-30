@@ -538,4 +538,24 @@ cartons and two pallets delivered, everyone home, no fault.
 
 Open: in Isaac AMR_01 stopped for safety 0.68 m off its path as it left SHIPPING_IN for home. Likely cause, not proven: parked Nova Carters slide in
 Isaac with a zero command (dry runs of 2026-12-16 and 17, up to 5.7 m, never solved). With that slide imitated here (0.05 m/s) AMR_01 left its own starting
-place and could not begin its route. It needs the physics itself to be looked at.
+place and could not begin its route. Solved in the next entry.
+
+## AMRs no longer slide: the floor the robots stand on (owner, 2026-12-30)
+The slide of the dry runs of 2026-12-16 and 17 is found. NVIDIA's own PhysX (`ovphysx`) with NVIDIA's own Nova Carter shows it on a Mac, without
+Isaac and without any of our code. The cause is the floor's collision shape: one mesh of 229 x 154 m. On it the contacts under the Carter's thin wheels
+jump about and push the robot. The forklifts have spheres as wheels and stand still on either floor, which is why only AMRs slid.
+
+| Nova Carter, zero or given wheel speeds | Floor mesh (before) | Plane (now) |
+|---|---|---|
+| Standing 18 s at 60 / 120 steps a second | Turns 40 / 147 degrees, slides up to 0.72 m | Turns 0.4 degrees (60 steps) |
+| Standing 58 s, headings 37 and 90 degrees | Turns 97 degrees; slides 0.49 m backwards | Turns at most 0.7 degrees, rolls 0.07 m |
+| Driving 10.5 m straight | Up to 2.71 m aside | At most 0.21 m aside |
+
+| Area | Before | Now |
+|---|---|---|
+| `config/fleet_vehicles.usda` | The vehicles stood on the mesh `/World/Refrence_plane` | They stand on `/World/Fleet/Floor`, an unseen plane at the same height; the mesh is only looked at. `Final_Assembly.usd` is unchanged |
+
+Tried without effect: the second physics scene in the file, solver iterations, joint friction and armature, sleep thresholds (Isaac writes a wheel
+command every step, which keeps the robot awake). What is left on the plane, 0.07 m a minute, is the wheels turning very slowly at zero command.
+Not proven: that this is what took AMR_01 off its path at SHIPPING_IN; it fits, and the Isaac run has to show it. `ovphysx` runs on the CPU, Isaac may use
+the GPU.
