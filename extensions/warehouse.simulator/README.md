@@ -99,7 +99,8 @@ The single steps stay under
 4. **Automatic operation** (FMS tab, *Run the journeys automatically*, on by default). Orders come from the order source
    (`/exts/warehouse.wms/orderSource`: the shop's thin order API, or a scenario file); the extensions keep the warehouse ledger themselves
    (warehouse.wms `ledger.py`, in the schema `warehouse` of the store's database, which `WAREHOUSE_LEDGER_URL` names; it must be set). When the run has no work, the FMS
-   seeds demo work once per run (`demoReplenish` replenishment pallets; orders come from the order source). Then every 2 s it reads loads, slots and transports and:
+   asks for `demoReplenish` replenishment pallets, at the start of a run and whenever cartons move and no AGV has a pallet (orders come from
+   the order source). Then every 2 s it reads loads, slots and transports and:
    claims each retail mission, asks the Simulator to create the load at its source port, queues the leg, reserves the destination slot,
    plans a Nav2 path, grants a non-conflicting corridor, follows it, confirms pickup and placement against the live chassis and the ledger,
    carries the load object with the vehicle, emulates packing (6 s, as the pseudo-vehicle `PACKING`), runs the second retail leg, posts the
@@ -120,7 +121,7 @@ The single steps stay under
 | `WAREHOUSE_STOREFRONT_TOKEN` | Isaac environment | Optional storefront login for order and product views |
 | `exts."warehouse.wms".apiUrl` | setting | Storefront API base URL (default `http://localhost:8001/api/v1`) |
 | `FORKLIFT_NAV2_PIXI_WORKSPACE` | Isaac environment | Pixi ROS workspace holding Nav2 and the FMS workers |
-| `exts."warehouse.fms".demoRetail / demoBulk / demoReplenish` | settings | Demo work placed once per run (2 / 1 / 2) |
+| `exts."warehouse.fms".demoRetail / demoBulk / demoReplenish` | settings | Demo work. `demoReplenish` (1) is how many pallets are asked for when a run starts, and again whenever cartons move and no AGV has a pallet; 0 turns it off. Orders come from the shop |
 | `exts."warehouse.fms".dispatchSeconds` | setting | Simulated seconds a received load stands at its port before it is dispatched (10) |
 | `exts."warehouse.simulator".enableLidar` | setting | Default `false`: the planar lidar crashes this Isaac build when the timeline plays |
 | `RMW_IMPLEMENTATION=rmw_zenoh_cpp`, `ROS_DOMAIN_ID` | pixi environment | Set by `pixi run`; Isaac, the stacks and the workers must share them |

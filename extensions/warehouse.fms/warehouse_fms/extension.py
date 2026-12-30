@@ -44,6 +44,7 @@ REST = "#rest"  # the route ID suffix of a job that goes on to its destination a
 STUCK_SECONDS = 10.0  # a vehicle with a free path that has stood for so long (simulation time) does not drive
 STILL_SECONDS, STILL_METRES = 2.0, 0.05  # a vehicle that moved less than this for so long (simulation time) stands still
 CONNECT_NEAR = 1.0  # m: this close to a charging position, with no movement open, a vehicle is docked
+SEED_SECONDS = 30.0  # before another pallet is asked for: the last request is in the ledger by then, and an empty store is not asked all the time
 HOME_AFTER_SECONDS = 15.0  # simulation seconds without a job before it goes: longer than the packing step, so it can take the next leg
 HOME_NEAR = 1.5  # m: this close to its dock node a vehicle is on its holding position (the forklifts stand 0.8 m from theirs)
 # what a robot reports when none of its ROS messages come through (fleet_worker's waits, and a command refused for want of a pose)
@@ -896,6 +897,10 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 marker = self._marker(port)
                 if marker and self.stage:
                     load_carry.snap_to(self.stage, job.load, marker)  # the same object is set down on the destination's marker
+                if self.stage and self._transport_kind(job.load) == "replenishment":
+                    for old in self.remote_data["transports"]:  # the store has taken in the pallet that stood here
+                        if old["kind"] == "replenishment" and old["state"] == "accepted" and old["destination"] == port and old["id"] != job.load:
+                            load_carry.remove(self.stage, old["id"])
                 if self.stage and self._transport_kind(job.load) == "empty_trolley":
                     load_carry.remove(self.stage, job.load)  # the sorter fills it again; the next full trolley is made at this place
 
@@ -1620,16 +1625,21 @@ class WarehouseFmsExtension(omni.ext.IExt):
     def _seed_call(self):
         # Worker thread: place the demo orders and replenishment requests (counts can be set with /exts/warehouse.fms/demoRetail, demoBulk, demoReplenish).
         result = self.wms.seed_demo(*[self._setting(name, default) for name, default in
-                                      (("demoRetail", 2), ("demoBulk", 1), ("demoReplenish", 2))])
+                                      (("demoRetail", 0), ("demoBulk", 0), ("demoReplenish", 1))])
         if result and result.get("skipped"):
             self.auto_note = "demo: " + "; ".join(result["skipped"])
         return result
 
-    def _work_exists(self):
-        data = self.remote_data
-        live = {"planned", "placed", "in_transit"}
-        return (any(row.get("state") in live for row in data.get("loads", []))
-                or any(row.get("state") == "requested" or auto_dispatch.in_buffer_or_dock(row) for row in data.get("transports", [])))
+    def _work_exists(self, kind=None):
+        """Whether a load or trip is open: any, a "carton" for an AMR, or a "pallet" for an AGV."""
+        data, live = self.remote_data, {"planned", "placed", "in_transit"}
+        return (any(row.get("state") in live and kind in (None, auto_dispatch.kind_of(row["id"])) for row in data.get("loads", []))
+                or any(row.get("state") == "requested" and (kind is None or (kind, row.get("kind")) == ("pallet", "replenishment"))
+                       or kind is None and auto_dispatch.in_buffer_or_dock(row) for row in data.get("transports", [])))
+
+    def _agv_wants_work(self, run_code):
+        """Once at the start of a run, then as long as cartons move: an AGV and an AMR drive together (owner, 2026-12-30)."""
+        return run_code != self.demo_run or self._work_exists("carton") and not self._work_exists("pallet")
 
     def _auto(self, now):
         self._auto_poll(now)
@@ -1638,9 +1648,10 @@ class WarehouseFmsExtension(omni.ext.IExt):
             return
         self.auto_at = now + AUTO_SECONDS
         run_code = (self.run_state or {}).get("runId")
-        if run_code != self.demo_run and self.cooldown.get(("seed", "demo"), 0) <= now:
-            self.demo_run = run_code  # once per run, and only when the storefront has no work of its own to show
-            if not self._work_exists():
+        if self._agv_wants_work(run_code) and self.cooldown.get(("seed", "demo"), 0) <= now:
+            self.demo_run = run_code
+            if self._setting("demoReplenish", 1) > 0 and not self._work_exists("pallet"):
+                self._hold(("seed", "demo"), now, SEED_SECONDS)
                 self._auto_job("seed", self._seed_call, auto_dispatch.Action("seed", "demo"))
                 return
         busy = {r.load for r in self.queue} | {j.load for j in self._open_jobs()} | set(self.carrying)  # also on a vehicle that broke down

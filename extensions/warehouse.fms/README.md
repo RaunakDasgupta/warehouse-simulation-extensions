@@ -118,8 +118,8 @@ With **Run the journeys automatically** ticked (default) and the run running wit
 Every warehouse call goes, off the Kit thread, to the extensions' own ledger (warehouse.wms `service.py`; `WAREHOUSE_LEDGER_URL` must be
 set, or the FMS shows "The warehouse ledger is not set up"):
 
-- Once per run, if the run has no work, demo work is seeded (counts: `exts."warehouse.fms".demoRetail`, `demoBulk`, `demoReplenish`;
-  default 2, 1, 2). Only the replenishment pallets are made: orders come from the order source (the shop or a scenario file).
+- When a run starts, and again whenever cartons move and no AGV has a pallet, `exts."warehouse.fms".demoReplenish` replenishment pallets
+  (default 1; 0 turns it off) are asked for, so an AGV and an AMR drive together. Orders come from the order source (the shop or a scenario file).
 - Every 2 s it reads loads, slots and transports. A retail load whose mission is not claimed is claimed (the ledger's `claim_order`),
   the Simulator is asked to create the load at its source port, and the leg is queued (`auto_dispatch.plan_actions`, a pure function: spawn,
   dispatch, packing start and end, receipt, shipping dispatch, transport dispatch).

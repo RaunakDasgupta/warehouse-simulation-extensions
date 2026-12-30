@@ -524,3 +524,18 @@ stood, took their second try and were in their docks about 5 s later; a carton, 
 Two runs before it failed and led to this second try: 0.2 m of path was too short, and the last metre again did not help a sideways miss. The
 panel's values for three recorded runs are within 0.01 m/s of a separate measurement. Kit load test 0 failures. The panels have not been seen in
 Isaac. Not done: a payload weight check (no weights in either deck), the file moves and the fleet sizing (both after an Isaac run).
+
+## An AGV and an AMR drive together; first drives of the rebuild in Isaac (owner, 2026-12-30)
+Owner, with a photo of the run: "why is agv not moving? the run should be such that one agv and one amr are mocing together".
+
+| Area | Before | Now |
+|---|---|---|
+| Pallets for the AGVs (`_agv_wants_work`) | Two asked for once per run, and only when there was no work at all: one carton order from the shop left both AGVs parked | One when a run starts, and another whenever cartons move and no AGV has a pallet. A customer's bulk order counts. `demoReplenish` 0 turns it off |
+| The pallet delivered before | Stayed at the Stingray place, and the next one was set down into it | Goes when the next one arrives |
+
+Gazebo at the slide's speeds, two carton orders: an AGV and an AMR moving at the same time for 92% of the 596 s in which cartons were open; two
+cartons and two pallets delivered, everyone home, no fault.
+
+Open: in Isaac AMR_01 stopped for safety 0.68 m off its path as it left SHIPPING_IN for home. Likely cause, not proven: parked Nova Carters slide in
+Isaac with a zero command (dry runs of 2026-12-16 and 17, up to 5.7 m, never solved). With that slide imitated here (0.05 m/s) AMR_01 left its own starting
+place and could not begin its route. It needs the physics itself to be looked at.
