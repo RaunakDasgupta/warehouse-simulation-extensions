@@ -33,6 +33,15 @@ class StorefrontOrders:
             raise RuntimeError("Storefront API URL is not configured")
         return page["orders"], page["cursor"]
 
+    def demo_order(self, channel: str) -> dict:
+        """An order the shop places itself, so a run has a carton (retail) or a pallet (bulk) to move."""
+        try:
+            return self._request("POST", "/simulation/demo-orders", {"channel": channel})
+        except RuntimeError as error:
+            if "HTTP 404" in str(error):
+                raise RuntimeError("the running shop does not know demo orders yet: restart the shop's backend after a pull") from error
+            raise
+
     def report_run(self, run: str, state: str) -> None:
         self._request("PUT", "/simulation/run", {"runId": run, "state": state})
 
@@ -64,6 +73,16 @@ class ScenarioOrders:
         self.orders: dict[str, dict] = {}
         self.told: list[tuple] = []
         self._changed: set[str] = set()
+
+    def demo_order(self, channel: str) -> dict:
+        """One unit of the first item of `channel`, as the shop does it."""
+        sku = next((row["sku"] for row in self.inventory if row.get("channel", "retail") == channel), None)
+        if sku is None:
+            raise ConflictError(f"No {channel} product is in stock.")
+        taken = [int(code[4:]) for code in [*self.orders, *(e["code"] for kind, e in self._events if kind == "order")]]
+        code = f"ORD_{max(taken, default=1000) + 1}"
+        self._events.append(("order", {"at": 0, "code": code, "channel": channel, "lines": [{"sku": sku, "qty": 1}]}))
+        return {"code": code}
 
     def _touch(self, order, **fields):
         order.update(fields, version=order["version"] + 1)

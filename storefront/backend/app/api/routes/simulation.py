@@ -46,6 +46,17 @@ class Run(CamelModel):
     state: str = Field(min_length=1, max_length=20)
 
 
+class DemoOrder(CamelModel):
+    channel: Literal["retail", "bulk"]
+
+
+@router.post("/demo-orders", summary="Place a one-unit order for the warehouse's demo customer",
+             description="So a run always has a carton for an AMR and a pallet for an AGV. The best stocked product of the channel; 409 when nothing "
+                         "is in stock. While the warehouse has not accepted the last one, that one is returned again.")
+def demo_order(body: DemoOrder, db: Session = Depends(get_db)):
+    return order_api.demo_order(db, body.channel)
+
+
 @router.put("/run", summary="The warehouse's current run and its state (GET /session passes it on)")
 def report_run(body: Run, db: Session = Depends(get_db)):
     return checkouts.report_run(db, body.run_id, body.state)

@@ -559,3 +559,19 @@ Tried without effect: the second physics scene in the file, solver iterations, j
 command every step, which keeps the robot awake). What is left on the plane, 0.07 m a minute, is the wheels turning very slowly at zero command.
 Not proven: that this is what took AMR_01 off its path at SHIPPING_IN; it fits, and the Isaac run has to show it. `ovphysx` runs on the CPU, Isaac may use
 the GPU.
+
+## Start keeps one AMR and one AGV at work, the AGV from ASRS to outbound (owner, 2026-12-30)
+Owner, with a photo ("No order is waiting. Place one in the shop"): "the amr doesn't run when the agv runs, and vice versa. when run is pressed, at one
+time, one amr and one agv should be executing tasks, and the agv path should be from asrs to the outbound area right?"
+
+| Area | Before | Now |
+|---|---|---|
+| Work for the AMRs | Only customers' orders; without one they stood | When no carton is left to move, the shop places a demo order for one (`_keep_busy`) |
+| Work for the AGVs | Since this morning a replenishment, ASRS to the Stingray (179 m), and only at the start or while cartons moved | A demo bulk order: ASRS to the outbound place, 328 m along the blue lines (C2, J2, C1, J1, J3, C4). Replenishments only when asked for |
+| Whose orders | The FMS asked the ledger for pallets | The shop's: `POST /simulation/demo-orders`, one unit of the best stocked product for its customer "Warehouse demo". Customers' orders count, so with enough of them none is added |
+| Setting | `demoRetail`, `demoBulk`, `demoReplenish` | `/exts/warehouse.fms/keepBusy` (1); 0: only customers' orders |
+| A shop not restarted after the pull | - | The Overview says to restart its backend |
+
+Gazebo at the slide's speeds, started with an empty shop, demo orders for the first 900 s: never more than one AMR and one AGV with a task, both at once for
+93% of that time; three cartons and two pallets delivered, everyone home, no fault. The AGV drove 340 m with its pallet, from ASRS along the blue lines
+to the outbound place. Orders came from the scenario shop there; the real shop's call is tested with the ledger. Not yet run in Isaac.

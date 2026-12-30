@@ -46,6 +46,10 @@ class Warehouse:
         self.transport_departure(code)  # already done at the pick-up, unless an operator accepts a trolley no vehicle carried
         return self.ledger.accept_transport(code, location)
 
+    def demo_order(self, channel: str) -> dict:
+        """Orders stay the shop's: it places this one, and the next order sync brings it here."""
+        return self.sync.source.demo_order(channel)
+
     def step(self, now: float) -> dict:
         """One order-sync pass (worker thread). The first one also gives a new ledger the scenario's stock."""
         if not self._seeded:

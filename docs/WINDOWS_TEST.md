@@ -301,7 +301,8 @@ pixi run zenoh
 
 Without it no robot hears anything and none moves. **Start simulation** checks for it and says so.
 
-**3. Terminal C, shop API** on port 8001 (8000 is taken on this PC). http://localhost:8001/docs must open.
+**3. Terminal C, shop API** on port 8001 (8000 is taken on this PC). http://localhost:8001/docs must open. Restart it after every pull: since
+2026-12-30 it also places the demo orders that keep one AMR and one AGV at work without anybody shopping.
 
 ```powershell
 cd C:\warehouse-simulation-extensions\storefront\backend

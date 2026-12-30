@@ -161,3 +161,25 @@ def test_the_order_api_needs_the_warehouse_token(client, admin, customer, monkey
     monkeypatch.delitem(client.headers, "Authorization")
     assert client.post(f"{SIM}/orders/{made['id']}/accept").status_code == 401
     assert client.get(f"{SIM}/stock/locations").status_code == 401
+
+
+def test_the_warehouse_can_ask_for_a_demo_order_of_each_kind(client, admin):
+    # owner, 2026-12-30: when a run starts, one AMR and one AGV have a task each, without anybody placing orders
+    add_product(client, admin, "R-1", 100, 3, "retail")
+    add_product(client, admin, "R-2", 100, 9, "retail")
+    add_product(client, admin, "B-1", 900, 5, "bulk")
+    carton, pallet = (post(client, "/demo-orders", {"channel": c}).json() for c in ("retail", "bulk"))
+    assert (carton["channel"], carton["lines"][0]["sku"], carton["lines"][0]["qty"]) == ("retail", "R-2", 1)  # the best stocked
+    assert (pallet["channel"], pallet["lines"][0]["sku"]) == ("bulk", "B-1") and stock(client, "R-2") == 8 and stock(client, "B-1") == 4
+    assert {o["code"] for o in feed(client)["orders"]} == {carton["code"], pallet["code"]}
+    assert post(client, "/demo-orders", {"channel": "retail"}).json()["code"] == carton["code"]  # a retry: the warehouse has not taken it yet
+    post(client, f"/orders/{carton['code']}/accept")
+    assert post(client, "/demo-orders", {"channel": "retail"}).json()["code"] != carton["code"]
+    dispatched(client, pallet["code"])  # and it goes its way like any other order
+
+
+def test_a_demo_order_needs_stock_a_known_kind_and_the_token(client, admin):
+    assert post(client, "/demo-orders", {"channel": "bulk"}).status_code == 409
+    assert post(client, "/demo-orders", {"channel": "gold"}).status_code == 422
+    client.headers["Authorization"] = "Bearer wrong"
+    assert post(client, "/demo-orders", {"channel": "retail"}).status_code == 401

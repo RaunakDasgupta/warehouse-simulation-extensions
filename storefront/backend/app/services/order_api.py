@@ -10,12 +10,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.errors import ApiError
-from app.models import Order, Product, StockLocation
+from app.models import Order, OrderItem, Product, StockLocation, User
 from app.models.returns import JourneyEvent, ReturnRequest
 from app.services import orders as order_service
 
 OVERLAP = timedelta(seconds=10)  # a change committed just behind the cursor is read again; the version tells the warehouse it saw it
 LIMIT = 500
+DEMO_EMAIL = "demo@warehouse.invalid"  # the customer of the orders the warehouse asks for; nobody can sign in as them
 
 
 def _now() -> datetime:
@@ -114,6 +115,34 @@ def feed(db: Session, since: str | None) -> dict:
     skus = dict(db.execute(select(Product.id, Product.sku).where(Product.id.in_(ids))).all()) if ids else {}
     cursor = max((_changed(o) for o in orders), default=None)
     return {"orders": [order_out(db, o, skus) for o in orders], "cursor": cursor.isoformat() if cursor else since}
+
+
+def demo_order(db: Session, channel: str) -> dict:
+    """One unit of the best stocked product of `channel`, so a run has work without anybody shopping. Without payment and address, like the
+    simulated checkout of API v1.0."""
+    user = db.scalar(select(User).where(User.email == DEMO_EMAIL))
+    if user is None:
+        user = User(name="Warehouse demo", email=DEMO_EMAIL, password_hash="!", is_active=False)
+        db.add(user)
+        db.flush()
+    waiting = db.scalar(select(Order).where(Order.user_id == user.id, Order.channel == channel, Order.accepted_at.is_(None),
+                                            Order.commitment == "open", Order.deleted_at.is_(None)).order_by(Order.id))
+    if waiting is not None:
+        return order_out(db, waiting)
+    best = db.scalar(select(Product.id).where(Product.channel == channel, Product.deleted_at.is_(None), Product.stock > 0)
+                     .order_by(Product.stock.desc(), Product.id))
+    product = _lock_products(db, [best])[best] if best else None
+    if product is None or product.stock < 1:
+        raise ApiError(409, f"No {channel} product is in stock.")
+    order = Order(user_id=user.id, channel=channel, step=0, total=product.price, customer_name=user.name, customer_email=user.email,
+                  ship_full_name=user.name, ship_phone="", ship_line1="", ship_city="", ship_state="", ship_pin="", created_at=_now())
+    order.items.append(OrderItem(product_id=product.id, name=product.name, size=product.size, unit_price=product.price, qty=1))
+    order_service._take_stock(product, 1)
+    db.add(order)
+    db.flush()
+    log(db, order.code, "placed", channel=channel, demo=True)
+    db.commit()
+    return order_out(db, order)
 
 
 def _order(db: Session, code: str) -> Order:

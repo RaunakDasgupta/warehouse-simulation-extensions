@@ -44,7 +44,7 @@ REST = "#rest"  # the route ID suffix of a job that goes on to its destination a
 STUCK_SECONDS = 10.0  # a vehicle with a free path that has stood for so long (simulation time) does not drive
 STILL_SECONDS, STILL_METRES = 2.0, 0.05  # a vehicle that moved less than this for so long (simulation time) stands still
 CONNECT_NEAR = 1.0  # m: this close to a charging position, with no movement open, a vehicle is docked
-SEED_SECONDS = 30.0  # before another pallet is asked for: the last request is in the ledger by then, and an empty store is not asked all the time
+DEMO_ORDER_SECONDS = 20.0  # before the same kind is asked for again: the order sync has brought the last one by then
 HOME_AFTER_SECONDS = 15.0  # simulation seconds without a job before it goes: longer than the packing step, so it can take the next leg
 HOME_NEAR = 1.5  # m: this close to its dock node a vehicle is on its holding position (the forklifts stand 0.8 m from theirs)
 # what a robot reports when none of its ROS messages come through (fleet_worker's waits, and a command refused for want of a pose)
@@ -135,7 +135,6 @@ class WarehouseFmsExtension(omni.ext.IExt):
         # automatic operation while a run is running: ledger rows, the one background step in flight, packing clock, carried loads
         self.remote_data = {}
         self.auto_busy, self.auto_at, self.auto_note = None, 0.0, ""
-        self.demo_run = None
         self.timers, self.cooldown, self.carrying = {}, {}, {}
         self.last_spawn = {}  # load kind -> the source port its last load was created at (pallets take turns between conveyors)
         self.missions, self.mission_sent, self.mission_future, self.mission_key = {}, set(), None, None
@@ -233,6 +232,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
             return None
         if not self._auto_on():
             return "Automatic work is switched off under Fleet > Dispatch & traffic", False
+        if self.auto_note.startswith("demo order") and "failed" in self.auto_note:
+            return self.auto_note, False
         if not self._work_exists():
             return "No order is waiting. Place one in the shop", True
         return self.auto_note or "Preparing the next order", True
@@ -1587,8 +1588,6 @@ class WarehouseFmsExtension(omni.ext.IExt):
         except Exception as error:
             self.auto_note = f"{name} {action.load} failed: {error}"
             self._hold((action.kind, action.load), now)
-            if name == "seed":
-                self.demo_run = None  # try again after the hold
             return
         self.auto_note = f"{name} {action.load} done"
         if name == "prepare":
@@ -1622,14 +1621,6 @@ class WarehouseFmsExtension(omni.ext.IExt):
             value = None
         return default if value is None else int(value)
 
-    def _seed_call(self):
-        # Worker thread: place the demo orders and replenishment requests (counts can be set with /exts/warehouse.fms/demoRetail, demoBulk, demoReplenish).
-        result = self.wms.seed_demo(*[self._setting(name, default) for name, default in
-                                      (("demoRetail", 0), ("demoBulk", 0), ("demoReplenish", 1))])
-        if result and result.get("skipped"):
-            self.auto_note = "demo: " + "; ".join(result["skipped"])
-        return result
-
     def _work_exists(self, kind=None):
         """Whether a load or trip is open: any, a "carton" for an AMR, or a "pallet" for an AGV."""
         data, live = self.remote_data, {"planned", "placed", "in_transit"}
@@ -1637,9 +1628,16 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 or any(row.get("state") == "requested" and (kind is None or (kind, row.get("kind")) == ("pallet", "replenishment"))
                        or kind is None and auto_dispatch.in_buffer_or_dock(row) for row in data.get("transports", [])))
 
-    def _agv_wants_work(self, run_code):
-        """Once at the start of a run, then as long as cartons move: an AGV and an AMR drive together (owner, 2026-12-30)."""
-        return run_code != self.demo_run or self._work_exists("carton") and not self._work_exists("pallet")
+    def _keep_busy(self, now):
+        """While a run goes, one AMR and one AGV have a task each (owner, 2026-12-30): when no carton, or no pallet, is left to move, the shop
+        places a demo order of that kind. Customers' orders count, so with enough of them it asks for none."""
+        for kind, channel in (("carton", "retail"), ("pallet", "bulk")):
+            key = ("demo_order", kind)
+            if self._setting("keepBusy", 1) and not self._work_exists(kind) and self.cooldown.get(key, 0) <= now:
+                self._hold(key, now, DEMO_ORDER_SECONDS)
+                self._auto_job("demo order", lambda: self.wms.demo_order(channel), auto_dispatch.Action(*key))
+                return True
+        return False
 
     def _auto(self, now):
         self._auto_poll(now)
@@ -1647,13 +1645,8 @@ class WarehouseFmsExtension(omni.ext.IExt):
                 or not self.remote_data):
             return
         self.auto_at = now + AUTO_SECONDS
-        run_code = (self.run_state or {}).get("runId")
-        if self._agv_wants_work(run_code) and self.cooldown.get(("seed", "demo"), 0) <= now:
-            self.demo_run = run_code
-            if self._setting("demoReplenish", 1) > 0 and not self._work_exists("pallet"):
-                self._hold(("seed", "demo"), now, SEED_SECONDS)
-                self._auto_job("seed", self._seed_call, auto_dispatch.Action("seed", "demo"))
-                return
+        if self._keep_busy(now):
+            return
         busy = {r.load for r in self.queue} | {j.load for j in self._open_jobs()} | set(self.carrying)  # also on a vehicle that broke down
         data, sim_now = self.remote_data, self.timeline.get_current_time()
         self._restore_loads(data.get("loads"), now)
